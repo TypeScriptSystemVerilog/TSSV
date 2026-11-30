@@ -779,6 +779,14 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       (caller !== undefined ? ` (${caller})` : ''))
   }
 
+  // The error for a name declared twice. When a view holds either declaration, it says why two
+  // branches that are never compiled together still can't share the name
+  private duplicateName (message: string, existing: ViewScope | undefined): Error {
+    if (existing === undefined && this.currentView === undefined) return Error(message)
+    return Error(`${message}: a name is unique across a module's views, even in branches that are never ` +
+      'compiled together (doc/framework/concepts.md §9)')
+  }
+
   // Records that `name` was declared in the current scope
   private tagSignal (name: string): void {
     if (this.currentView !== undefined) this.signalViews.set(name, this.currentView)
@@ -814,7 +822,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   addInterface (
     instanceName: string,
     _interface: Interface): Interface {
-    if (this.interfaces[instanceName]) throw Error(`${instanceName} interface already exists`)
+    if (this.interfaces[instanceName]) throw this.duplicateName(`${instanceName} interface already exists`, this.interfaceViews.get(instanceName))
     if (this.currentView !== undefined) {
       if (_interface.role) throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
       this.interfaceViews.set(instanceName, this.currentView)
@@ -955,7 +963,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign
      * extended if it is signed and zero extended if not, binds to the port. Outputs aren't extended
      * @returns returns the resulting submodule instance
-     * @throws `submodule with instance name <instanceName> already exists`
+     * @throws `submodule with instance name <instanceName> already exists`, which says names are
+     * unique across a module's views when a view holds either instance
      * @throws `unbound input on <submodule>: <port>` or `unbound interface on <submodule>: <port>`
      * when `autoBind` finds no match and `createMissing` is false
      * @throws `<port> not found on module <submodule>` for a binding to a port the submodule doesn't have
@@ -984,7 +993,9 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     autoBind: boolean = true,
     createMissing: boolean = false,
     autoWidthExtension: boolean = false): Module {
-    if (this.submodules[instanceName] !== undefined) throw Error(`submodule with instance name ${instanceName} already exists`)
+    if (this.submodules[instanceName] !== undefined) {
+      throw this.duplicateName(`submodule with instance name ${instanceName} already exists`, this.submoduleViews.get(instanceName))
+    }
     const thisModule = {
       module: submodule,
       bindings
@@ -1310,7 +1321,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @param signal parameters of the signal: `{}` for a 1-bit `logic`
      * @returns signal that can be passed to other add* functions to make connections
      * @throws `<name> signal already exists` if the module already has a port, signal or
-     * interface member of that name
+     * interface member of that name. Names are unique across a module's views: when a view holds
+     * either declaration, the error says so
      * @example A signed internal signal
      * {@includeCode ../../doc-examples/core/addSignal.ts#example}
      *
@@ -1323,7 +1335,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     // Names are unique across every view, so this looks a name up without the view check
     const [ifName, member] = name.split('.')
     if (this.IOs[name] || this.signals[name] || (member !== undefined && this.interfaces[ifName]?.signals[member])) {
-      throw Error(`${name} signal already exists`)
+      throw this.duplicateName(`${name} signal already exists`, this.signalViews.get(name) ?? (member !== undefined ? this.interfaceViews.get(ifName) : undefined))
     }
     this.signals[name] = signal
     this.tagSignal(name)
@@ -1377,7 +1389,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       const dSig = this.findSignal(io.d, true, this.addRegister, true)
       if (io.q === undefined) {
         qName = `${io.d.toString()}_q`
-        if (this.signals[qName] || this.IOs[qName]) throw Error(`${qName} signal already exists`)
+        if (this.signals[qName] || this.IOs[qName]) throw this.duplicateName(`${qName} signal already exists`, this.signalViews.get(qName))
         // q describes a different net from d, so it doesn't inherit d's attributes
         const { attributes: _dAttributes, ...dDef } = dSig
         this.signals[qName] = { ...dDef, type: 'logic' }
@@ -1987,6 +1999,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     } else {
       result = `${nameMap[op].name}_${a.auto}x${b.auto}`
       width = naturalWidth
+      // The same operation again in the same scope redeclares its result, as it always has; in
+      // another scope, the declaration would move there, so it throws
+      if (this.signals[result] !== undefined && this.signalViews.get(result) !== this.currentView) {
+        throw this.duplicateName(`${result} signal already exists`, this.signalViews.get(result))
+      }
       this.signals[result] = { type: 'logic', isSigned: signed, width }
       this.tagSignal(result)
     }

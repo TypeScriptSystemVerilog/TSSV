@@ -424,7 +424,8 @@ or untyped signal from an always block or a register turns it into `logic`.
 ###### Throws
 
 `<name> signal already exists` if the module already has a port, signal or
-interface member of that name
+interface member of that name. Names are unique across a module's views: when a view holds
+either declaration, the error says so
 
 ###### Example
 
@@ -1566,7 +1567,8 @@ Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has 
 
 ###### Throws
 
-`submodule with instance name <instanceName> already exists`
+`submodule with instance name <instanceName> already exists`, which says names are
+unique across a module's views when a view holds either instance
 
 ###### Throws
 

@@ -10,7 +10,8 @@
  * Test 2: what the SV looks like: one `ifdef chain per group, the OR list repeated, a register in
  *         a view in an always_ff of its own, a file reached only through views included under them
  * Test 3: a build without TSSV_SIM never reads the simulation-only check's file
- * Test 4: activeViews, and the errors: a signal used outside its view, a port in a view
+ * Test 4: activeViews, and the errors: a signal used outside its view, a port in a view, a
+ *         name declared in two branches, the same operation in two scopes
  * Test 5: a view with lint off (#232): a module reached only through it is written unchecked,
  *         with the unchecked marker, and the same module reached from the top level throws
  * Test 6: the null view: Heavy's stub, and both ways a build picks it up in place of Heavy;
@@ -237,6 +238,39 @@ const portError = errorOf(() => {
 })
 check('an interface port declared in a view throws', portError.includes("interface port mem can't be declared in a view"), portError)
 check('a bad view name throws', errorOf(() => { new Module({ name: 'BadView' }).inView(['NOT-A-MACRO'], () => {}) }).includes('not a legal macro name'))
+// Names are unique across a module's views, sibling branches included
+const UNIQUE = "a name is unique across a module's views, even in branches that are never compiled together (doc/framework/concepts.md §9)"
+const siblingInstance = errorOf(() => {
+  const ram = new Module({ name: 'Ram' }, { d: BYTE_IN, q: BYTE_OUT })
+  ram.addAssign({ in: new Expr('d'), out: 'q' })
+  const m = new Module({ name: 'SiblingInstance' }, { d: BYTE_IN, q: BYTE_OUT })
+  m.views({
+    TSSV_XILINX: () => { m.addSubmodule('u_ram', ram, { d: 'd', q: 'q' }) },
+    default: () => { m.addSubmodule('u_ram', ram, { d: 'd', q: 'q' }) }
+  })
+})
+check('an instance name in two sibling branches throws, saying names are unique across views',
+  siblingInstance === `submodule with instance name u_ram already exists: ${UNIQUE}`, siblingInstance)
+const siblingSignal = errorOf(() => {
+  const m = new Module({ name: 'SiblingSignal' }, { d: BYTE_IN, q: BYTE_OUT })
+  m.views({ TSSV_XILINX: () => { m.addSignal('t', {}) }, default: () => { m.addSignal('t', {}) } })
+})
+check('a signal name in two sibling branches throws, saying names are unique across views',
+  siblingSignal === `t signal already exists: ${UNIQUE}`, siblingSignal)
+const topSignal = errorOf(() => {
+  const m = new Module({ name: 'TopSignal' }, { d: BYTE_IN, q: BYTE_OUT })
+  m.addSignal('t', {})
+  m.addSignal('t', {})
+})
+check('a name declared twice outside views keeps its message', topSignal === 't signal already exists', topSignal)
+// An auto-named operation result, declared at the top level, then again in a view
+const operationTwice = errorOf(() => {
+  const m = new Module({ name: 'OperationTwice' }, { d: BYTE_IN, e: BYTE_IN })
+  m.addAdder({ a: 'd', b: 'e' })
+  m.inView(['TSSV_XILINX'], () => { m.addAdder({ a: 'd', b: 'e' }) })
+})
+check('the same operation at the top level and in a view throws, rather than moving its result into the view',
+  operationTwice.endsWith(`signal already exists: ${UNIQUE}`), operationTwice)
 
 // ---- Test 5: a view with lint off ---------------------------------------------------------
 /** A check with a flop and no reset: it breaks RST-5, which a simulation-only view doesn't mind */
