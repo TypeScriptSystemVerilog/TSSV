@@ -25,6 +25,7 @@
  */
 import { Module, Expr, TSSV_ROOT, type TSSVParameters, type ViewCondition } from 'tssv/lib/core/TSSV'
 import { Memory } from 'tssv/lib/interfaces/Memory'
+import { writeLintFilelist } from 'tssv/test/models/lintFilelist'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { spawnSync } from 'child_process'
 
@@ -422,6 +423,11 @@ class MemoryTop extends Module {
 const MEM_GEN = `${OUT}/null_view_interface/gen`
 const MEM_NULL = `${OUT}/null_view_interface/null`
 const memFiles = new MemoryTop().writeSystemVerilogFiles(MEM_GEN, { nullViewDir: MEM_NULL })
+// The stub has an interface port, so it can't be linted on its own, and it includes the
+// interface's file from gen/. CI lints it through this filelist instead: the read-first route,
+// with gen/ on the include path. The filelist names both files, so neither is a lint top of its
+// own; the real build's lint is below
+writeLintFilelist(`${OUT}/null_view_interface`, 'MemoryTop', ['null/MemoryServer.sv', 'gen/MemoryTop.sv'], 'ts/test/test_views.ts', ['gen'])
 const memStub = readFileSync(`${MEM_NULL}/MemoryServer.sv`, 'utf8')
 // The sink: the plain inputs, then the modport's
 const memSink = "&{1'b0, clk, rst_b, mem.ADDR, mem.RE, 1'b0}"
@@ -445,6 +451,10 @@ if (haveVerilator) {
     { label: 'read-first route with USE_INCLUDES', args: ['+define+USE_INCLUDES', `+incdir+${MEM_GEN}`, `${MEM_NULL}/MemoryServer.sv`, `${MEM_GEN}/MemoryTop.sv`] },
     { label: 'read-first route without USE_INCLUDES', args: [`${MEM_NULL}/MemoryServer.sv`, ...memFiles] }
   ]
+  const realLint = verilator([...lintArgs, '--top-module', 'MemoryTop', '+define+USE_INCLUDES', `+incdir+${MEM_GEN}`, `${MEM_GEN}/MemoryTop.sv`])
+  check('MemoryTop with the real MemoryServer lints clean', realLint.ok, realLint.out)
+  const filelistLint = verilator([...lintArgs, '-F', `${OUT}/null_view_interface/MemoryTop.f`])
+  check('the filelist CI lints MemoryTop\'s null view through lints clean', filelistLint.ok, filelistLint.out)
   for (const { label, args } of memRoutes) {
     const r = memReads(args)
     check(`interface null view, ${label}: compiles the stub, not the real MemoryServer`, r.stub && !r.real, JSON.stringify(r))

@@ -875,7 +875,9 @@ in `dir`. The stub has the file header of §7.
 - **Interface ports.** The stub declares an interface port as the module does, and treats its
   signals by its modport: outputs are tied, inputs and inouts gathered. A tie names an interface
   output as `<port>.<signal>`. The stub includes its interfaces' files under `USE_INCLUDES`, and
-  they are in `dir`.
+  they are in `dir`. So such a stub can't be linted on its own: lint it through a build that
+  reads it, with `dir` on the include path. `ts/test/test_views.ts` writes a filelist for CI
+  that does (`writeLintFilelist()`, `ts/test/models/lintFilelist.ts`).
 - **How a build picks the stub up**, in place of the module and everything below it:
   - **The include path:** `+define+USE_INCLUDES +incdir+<nullViewDir> +incdir+<dir> <dir>/<top>.sv`.
     The parent's `` `include "<name>.sv" `` finds the stub first. The reverse order picks the real
