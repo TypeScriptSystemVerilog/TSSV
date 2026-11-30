@@ -389,13 +389,13 @@ const MEM_GEN = `${OUT}/null_view_interface/gen`
 const MEM_NULL = `${OUT}/null_view_interface/null`
 const memFiles = new MemoryTop().writeSystemVerilogFiles(MEM_GEN, { nullViewDir: MEM_NULL })
 const memStub = readFileSync(`${MEM_NULL}/MemoryServer.sv`, 'utf8')
-// The sink: `&{1'b0, clk, rst_b, mem.ADDR, mem.RE, 1'b0}`, the plain inputs, then the modport's
-const memSink = /&\{1'b0, clk, rst_b, mem\.ADDR, mem\.RE, 1'b0\}/
+// The sink: the plain inputs, then the modport's
+const memSink = "&{1'b0, clk, rst_b, mem.ADDR, mem.RE, 1'b0}"
 // Each include line's file: `include "<file>", capturing <file>
 const includeLine = /`include "([^"]+)"/g
 check('a null view with an interface port declares it through its modport, ties its outputs and gathers its inputs',
   memStub.includes('memory_rd_only_32_32.inward mem') && memStub.includes("assign mem.READY = 1'd1;") &&
-    memStub.includes("assign mem.DATA_RD = '0;") && memSink.test(memStub), memStub)
+    memStub.includes("assign mem.DATA_RD = '0;") && memStub.includes(memSink), memStub)
 check('it includes its interface\'s file, and nothing else',
   [...memStub.matchAll(includeLine)].map(m => m[1]).join(', ') === 'memory_rd_only_32_32.sv', memStub)
 check('a tie on an interface signal that isn\'t an output throws when the null view is written',
