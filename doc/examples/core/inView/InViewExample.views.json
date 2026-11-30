@@ -1,0 +1,10 @@
+{
+  "module": "InViewExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_SIM"
+      ]
+    }
+  ]
+}

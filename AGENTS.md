@@ -31,7 +31,7 @@ doc/tools/            CLI tool docs
 doc/ideas/            Design notes and spike specs, each marked with its status
 doc/rtl-style/        Style guides for the emitted SV and for the TypeScript, with their checks
 doc/process/          Repo process specs (issue-workflow.md)
-scripts/              Helper scripts, among them gen-sv (regenerate SV and diff it against a base), rtl-pr (open an issue's RTL PR) and the other rtl-* scripts behind the "Generated RTL reviewed" check and the rtl-main job, test-skips.sh (tests runAllTests.sh and gen-sv skip), the testbench checks check-harness.mjs and check-test-structure.mjs, and check-port-contracts.mjs, which checks the port contracts modules declare; a project runs all three through its link to TSSV
+scripts/              Helper scripts, among them gen-sv (regenerate SV and diff it against a base), rtl-pr (open an issue's RTL PR) and the other rtl-* scripts behind the "Generated RTL reviewed" check and the rtl-main job, test-skips.sh (tests runAllTests.sh and gen-sv skip), the testbench checks check-harness.mjs and check-test-structure.mjs, and check-port-contracts.mjs, which checks the port contracts modules declare; a project runs all three through its link to TSSV. view-sets.mjs gives lint-sv.sh the sets of views to lint each unit with
 ci/image/             CI toolchain image (tssv-ci): Dockerfile, VERSION tag, smoke test
 .github/              Issue forms, PR template, commit template, workflows (test.yml, ci-image.yml, docs-reference.yml, dco.yml)
 ```
@@ -47,7 +47,7 @@ folder, `ts/src/modules/<Module>/`, however many files it holds.
 |---|---|
 | `ts/src/core/Base.ts` | All builder APIs: `addSignal`, `addRegister`, `addSubmodule`, `addCombAlways`, etc. |
 | `doc/reference/README.md` | The core's API reference (`Base.ts`, `Registers.ts`, `SVModuleHeader.ts`, `SVFileList.ts`, `Paths.ts`): one markdown page per file, generated from the JSDoc by `npm run docs`. Never hand-edit |
-| `doc/framework/concepts.md` | How a module is elaborated and emitted: parameters and module naming, `Sig`/`Expr` and signal metadata, interfaces and binding checks, submodule binding (`autoBind`, `createMissing`, `autoWidthExtension`), `addRegister` grouping, emission one guarded file per module (`writeSystemVerilogFiles`) and building it with `USE_INCLUDES`, port contracts and their check, the Verible formatter, importing SV. Read before changing `ts/src/core/` |
+| `doc/framework/concepts.md` | How a module is elaborated and emitted: parameters and module naming, `Sig`/`Expr` and signal metadata, interfaces and binding checks, submodule binding (`autoBind`, `createMissing`, `autoWidthExtension`), `addRegister` grouping, emission one guarded file per module (`writeSystemVerilogFiles`) and building it with `USE_INCLUDES`, port contracts and their check, the Verible formatter, importing SV, views (RTL under `` `ifdef ``: `inView`, `views`, named builds, the checks and `views.json` for each view, the null view). Read before changing `ts/src/core/` |
 | `doc/framework/registers.md` | `RegisterBlock`: register types and the logic they generate, the YAML → `scripts/gen_regblock.sh` flow, RALF output (`writeRALF`), current limitations |
 | `doc/interfaces/adding-an-interface.md` | Writing an interface class: the signal/modport pattern (`AXI4.ts`), AMBA file naming, generating a draft from IP-XACT XML with `xml_interface_build` |
 | `doc/framework/simulation.md` | The `verilatorTB/` flow: TS → SV → Verilator → VCD → GTKWave, Makefile variables, driver macros |
@@ -62,7 +62,7 @@ folder, `ts/src/modules/<Module>/`, however many files it holds.
 | `doc/rtl-style/sv-style/sv-coding-style.md` | SV guide: rules for the SystemVerilog a module emits (`COMB`, `SEQ`, `RST`, `LATCH`, `WIDTH`, `SYN`, `LINT` rule IDs) |
 | `doc/rtl-style/tssv-style/tssv-coding-style.md` | TSSV guide: rules for the TypeScript that generates it: parameters and widths, module structure, builder choice, naming, tests (`PARAM`, `MOD`, `BUILD`, `IDENT`, `TEST` rule IDs) |
 | `doc/ideas/body-formatting-spike-spec.md`, `doc/ideas/body-formatting-spike-implementation-plan.md` | Why and how `addBody()` and the Verible formatter were added (implemented) |
-| `doc/ideas/scoped-views-spike.md` | Scoped views (#109, proposal): RTL that only some builds compile, under `` `ifdef ``. The API (`inView`, `views`, `activeViews`, `defineView`, `setNullView`) and the emission rule for each open point, each with an example and the SV it emits; the null view and how a build picks it up; the alternatives; and the Task that lands it |
+| `doc/ideas/scoped-views-spike.md` | Scoped views (#109 proposal, implemented by #247): RTL that only some builds compile, under `` `ifdef ``. The API and the emission rule for each open point, each with an example and the SV it emits; the null view and how a build picks it up; the alternatives considered. `doc/framework/concepts.md` §9 describes the code |
 | `doc/process/issue-workflow.md` | Issue-driven workflow: Issue Types, templates, branch/commit/PR conventions, AC gating, the merge method, stacked PRs |
 | `README.md` | Machine setup (agent-first; pinned Node/Verible/Verilator), quick-start demo, roadmap |
 | `CONTRIBUTING.md` | The license (Apache-2.0) and the DCO sign-off every commit needs, including the rule for commits an agent writes |
@@ -189,7 +189,7 @@ Builder methods add logic inside the constructor. Nothing is emitted until `writ
 
 | Area | Status | Notes |
 |---|---|---|
-| Core framework (`Base.ts`, `Registers.ts`) | Complete | `Module` base class with the full builder API. Emits SV one guarded file per module and interface with `USE_INCLUDES` submodule includes (`writeSystemVerilogFiles()`, #172), the only way to emit SV since the single-string API was removed (#188) |
+| Core framework (`Base.ts`, `Registers.ts`) | Complete | `Module` base class with the full builder API. Emits SV one guarded file per module and interface with `USE_INCLUDES` submodule includes (`writeSystemVerilogFiles()`, #172), the only way to emit SV since the single-string API was removed (#188). Views: RTL under `` `ifdef `` that only some builds compile, checked and linted with each set of views, and null views (#247; `doc/framework/concepts.md` §9) |
 | AMBA 2–5 interfaces | Complete | 100+ files across AHB, APB, ATB, AXI, AXI4, ACE, CHI, CXS, LPI, GFB, LTI, P/Q-Channel |
 | TileLink + Memory interfaces | Complete | |
 | Built-in modules | Complete | FIR, SRAM, SFIFO, AFIFO, TwoClockRegFile, GrayPointer, CDCSynchronizer, ROM, LZC, LFSR, AXI4XBar, shift, IpXactComponent, APB_to_Memory |

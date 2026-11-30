@@ -8,6 +8,9 @@ import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } fro
 import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
+import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, type ViewsManifest, UNCHECKED_MARKER, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
+
+export { type ViewCondition, type ViewOptions } from './View.js'
 
 export type { ResetWaiver } from './ModuleCheck.js'
 
@@ -132,17 +135,21 @@ function attributePrefix (declName: string, attributes: SVAttributes | undefined
  * `USE_INCLUDES` builds, under the file's header. Only generated SV gets this guard: an imported
  * file gets its own `SVIMPORT__` guard instead (`guardSVImport()`).
  * @param name the module or interface name; the guard macro is `DEF__<name>__`
- * @param includes the names of the files to include, with their extensions
+ * @param includes the names of the files to include, with their extensions; one reached only
+ *   through a view carries the conditions it is included under
  * @param sv the definition
  * @param header the comment lines above the guard, each ending in a newline (`generatedHeader()`);
  *   none for a port contract's wrapper, which carries its own comment
  * @returns the contents of `<name>.sv`
  */
-function guardSVFile (name: string, includes: string[], sv: string, header = ''): string {
+function guardSVFile (name: string, includes: Array<string | { file: string, under: ViewCondition[] }>, sv: string, header = ''): string {
   const guard = `DEF__${name}__`
+  // A file reached only through a view is included under that view's conditions
+  const include = (i: string | { file: string, under: ViewCondition[] }): string =>
+    typeof i === 'string' ? `\`include "${i}"` : wrapInConditions(i.under, `\`include "${i.file}"`)
   const includeBlock = includes.length === 0
     ? ''
-    : ['`ifdef USE_INCLUDES', ...includes.map(i => `\`include "${i}"`), '`endif //USE_INCLUDES', ''].join('\n')
+    : ['`ifdef USE_INCLUDES', ...includes.map(include), '`endif //USE_INCLUDES', ''].join('\n')
   // Drop the blank lines at the start (one or more runs of whitespace ending in a newline), so
   // the definition starts right after the guard, and the whitespace at the end
   const body = sv.replace(/^(\s*\n)+/, '').trimEnd()
@@ -591,6 +598,200 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     Module.formatterConfig = config
   }
 
+  /**
+   * Declares how a view's RTL is checked, for every module. A view that is never declared is
+   * linted. A simulation-only view sets `lint: false`: the modules reached only through it are
+   * written without the SV-guide check, and the per-view checks leave it out.
+   * @param name the view's macro
+   * @param options how the view's RTL is checked
+   * @example A simulation-only view, not checked against the SV guide
+   * {@includeCode ../../doc-examples/core/defineView.ts#example}
+   *
+   * The SystemVerilog it emits. CycleTracer.sv is written without the SV-guide check:
+   *
+   * {@includeCode ../../../doc/examples/core/defineView/DefineViewExample.sv}
+   * @group Views
+   */
+  static defineView (name: string, options: ViewOptions): void {
+    defineView(name, options)
+  }
+
+  /**
+   * Declares a named build: views that a project defines together, such as a vendor's view and
+   * a low-latency view. Each module that uses any of them is also checked against the SV guide with the
+   * whole set defined, and its `<name>.views.json` lists the build, so CI lints it. A build that
+   * defines an unlinted view ({@link defineView}) isn't checked.
+   * @param name the build's name, which messages give
+   * @param views the views the build defines
+   * @throws for an illegal name or view, an empty list, a view named twice, or a name already
+   *   defined with other views
+   * @example A low-latency view that FPGA builds define with the vendor's view
+   * {@includeCode ../../doc-examples/core/defineBuild.ts#example}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/defineBuild/DefineBuildExample.sv}
+   *
+   * The views.json it writes beside it, DefineBuildExample.views.json:
+   *
+   * {@includeCode ../../../doc/examples/core/defineBuild/DefineBuildExample.views.json}
+   * @group Views
+   */
+  static defineBuild (name: string, views: readonly string[]): void {
+    defineBuild(name, views)
+  }
+
+  /**
+   * Builds RTL that is compiled only when one of `views` is defined. Every add* call made inside
+   * `build` is tagged with the view, and emission wraps what it wrote in `` `ifdef `` (several
+   * views: `` `ifdef `` / `` `elsif ``, with the RTL repeated). Calls nest: an `inView()` inside
+   * another needs both. A signal declared inside a view can be used only inside it.
+   * @param views the macros, any one of which selects the RTL
+   * @param build the add* calls to make in the view
+   * @throws `view <name> is not a legal macro name`, or `inView: no views` for an empty list
+   * @example A monitor that only a simulation build compiles
+   * {@includeCode ../../doc-examples/core/inView.ts#example}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/inView/InViewExample.sv}
+   * @example Either of two views
+   * {@includeCode ../../doc-examples/core/inView.ts#list}
+   *
+   * The SystemVerilog it emits, with the RTL repeated:
+   *
+   * {@includeCode ../../../doc/examples/core/inView/ViewListExample.sv}
+   * @group Views
+   */
+  inView (views: string[], build: () => void): void {
+    if (views.length === 0) throw Error('inView: no views')
+    views.forEach(checkViewName)
+    this.openViewGroup([{ condition: { anyOf: [...views] }, build }])
+  }
+
+  /**
+   * Builds RTL for several views, one of which is compiled: `` `ifdef A `` / `` `elsif B `` /
+   * `` `else ``. Each key but `default` is a view's macro; `default` is built for a build that
+   * defines none of them, so it can tie off what the other branches drive.
+   * @param branches the add* calls for each view, and for `default`
+   * @throws `views: no views` without a branch other than `default`
+   * @example A check's fail, tied to 0 in every build but simulation
+   * {@includeCode ../../doc-examples/core/views.ts#example}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/views/ViewsExample.sv}
+   * @example A view nested in another
+   * {@includeCode ../../doc-examples/core/views.ts#nested}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/views/NestedViewsExample.sv}
+   * @group Views
+   */
+  views (branches: Record<string, () => void>): void {
+    const named = Object.keys(branches).filter(k => k !== 'default')
+    if (named.length === 0) throw Error('views: no views')
+    named.forEach(checkViewName)
+    const list: Array<{ condition: ViewCondition, build: () => void }> =
+      named.map(v => ({ condition: { anyOf: [v] }, build: branches[v] }))
+    const fallback = branches.default
+    if (fallback !== undefined) list.push({ condition: { noneOf: named }, build: fallback })
+    this.openViewGroup(list)
+  }
+
+  /**
+   * The conditions of the view scope the next add* call goes in, outermost first; empty at the
+   * module's top level. Framework code reads it to tag what it records, such as a check that
+   * exists only in a simulation-only view.
+   * @example A harness's check() that records which checks only simulation has
+   * {@includeCode ../../doc-examples/core/activeViews.ts#example}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/activeViews/ActiveViewsExample.sv}
+   * @example The conditions at each level of nesting
+   * {@includeCode ../../doc-examples/core/activeViews.ts#values}
+   * @group Views
+   */
+  get activeViews (): readonly ViewCondition[] {
+    return this.currentView?.path() ?? []
+  }
+
+  /**
+   * Opts this module into a null view: a stub with the same ports and include guard, which
+   * {@link writeSystemVerilogFiles} writes to `options.nullViewDir` when it is given. A build that
+   * reads the stub first, or finds it first on `+incdir+`, uses it in place of the module and
+   * reads nothing below it but the interfaces of its ports.
+   *
+   * Each output is tied to a constant, and the inputs are gathered into one `unused_inputs` net.
+   * An interface port's signals are tied or gathered by the directions its modport gives them;
+   * the stub includes the interface's file, as the module's own file does.
+   * @param options `ties`: the value each output is tied to; the default is 0. A key is a port's
+   *   name, or `<port>.<signal>` for an output signal of an interface port
+   * @throws `<module>: null view: ...` for a tie that names no output port. A tie on an
+   *   interface signal is checked when the null view is written, since the interface may be
+   *   added after this call
+   * @example A stub with one output tied to 1
+   * {@includeCode ../../doc-examples/core/setNullView.ts#example}
+   *
+   * The null view it writes, null/NullViewExample.sv:
+   *
+   * {@includeCode ../../../doc/examples/core/setNullView/null/NullViewExample.sv}
+   * @example An interface port, its outputs tied through its modport
+   * {@includeCode ../../doc-examples/core/setNullView.ts#interface-ports}
+   *
+   * The null view it writes, null/MemoryServer.sv:
+   *
+   * {@includeCode ../../../doc/examples/core/setNullView/null/MemoryServer.sv}
+   * @group Views
+   */
+  setNullView (options: { ties?: Record<string, bigint> } = {}): void {
+    for (const port of Object.keys(options.ties ?? {})) {
+      if (port.includes('.')) continue // an interface signal: checked when the null view is written
+      if (this.IOs[port]?.direction !== 'output') throw Error(`${this.name}: null view: ${port} is not an output port`)
+    }
+    this.nullView = { ties: { ...options.ties } }
+  }
+
+  // Opens one view group in the current scope, and runs each branch's build inside its own scope
+  private openViewGroup (list: Array<{ condition: ViewCondition, build: () => void }>): void {
+    const parent = this.currentView
+    const group: ViewGroup = { branches: [] }
+    ;(parent?.groups ?? this.viewGroups).push(group)
+    for (const { condition, build } of list) {
+      const scope = new ViewScope(parent, condition)
+      group.branches.push(scope)
+      this.currentView = scope
+      try {
+        build()
+      } finally {
+        this.currentView = parent
+      }
+    }
+  }
+
+  // Throws unless an item tagged with `scope` can be used from the current scope
+  private checkVisible (what: string, scope: ViewScope | undefined, caller?: string): void {
+    if (scope === undefined || (this.currentView?.isWithin(scope) ?? false)) return
+    throw Error(`${this.name}: ${what} is declared in ${[...scope.path()].reverse().map(describeCondition).join(', within ')}, ` +
+      `so it can't be used ${this.currentView === undefined ? 'outside it' : 'in ' + describeCondition(this.currentView.condition)}` +
+      (caller !== undefined ? ` (${caller})` : ''))
+  }
+
+  // The error for a name declared twice. When a view holds either declaration, it says why two
+  // branches that are never compiled together still can't share the name
+  private duplicateName (message: string, existing: ViewScope | undefined): Error {
+    if (existing === undefined && this.currentView === undefined) return Error(message)
+    return Error(`${message}: a name is unique across a module's views, even in branches that are never ` +
+      'compiled together (doc/framework/concepts.md §9)')
+  }
+
+  // Records that `name` was declared in the current scope
+  private tagSignal (name: string): void {
+    if (this.currentView !== undefined) this.signalViews.set(name, this.currentView)
+  }
+
   /** @internal */
   protected bindingRules = {
     input: ['input', 'wire', 'reg', 'const logic', 'logic', 'enum'],
@@ -621,7 +822,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   addInterface (
     instanceName: string,
     _interface: Interface): Interface {
-    if (this.interfaces[instanceName]) throw Error(`${instanceName} interface already exists`)
+    if (this.interfaces[instanceName]) throw this.duplicateName(`${instanceName} interface already exists`, this.interfaceViews.get(instanceName))
+    if (this.currentView !== undefined) {
+      if (_interface.role) throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
+      this.interfaceViews.set(instanceName, this.currentView)
+    }
     this.interfaces[instanceName] = _interface
     return _interface
   }
@@ -685,6 +890,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * @group Signals and ports
    */
   addNoCombinationalPathContract (from: string, to: string): void {
+    if (this.currentView !== undefined) throw Error(`${this.name}: a port contract can't be declared in a view: ports are the same in every view`)
     const contract = { from, to }
     resolveContract(this.name, this.ports(), contract)
     if (this.contracts.some(c => c.from === from && c.to === to)) {
@@ -757,7 +963,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign
      * extended if it is signed and zero extended if not, binds to the port. Outputs aren't extended
      * @returns returns the resulting submodule instance
-     * @throws `submodule with instance name <instanceName> already exists`
+     * @throws `submodule with instance name <instanceName> already exists`, which says names are
+     * unique across a module's views when a view holds either instance
      * @throws `unbound input on <submodule>: <port>` or `unbound interface on <submodule>: <port>`
      * when `autoBind` finds no match and `createMissing` is false
      * @throws `<port> not found on module <submodule>` for a binding to a port the submodule doesn't have
@@ -786,12 +993,15 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     autoBind: boolean = true,
     createMissing: boolean = false,
     autoWidthExtension: boolean = false): Module {
-    if (this.submodules[instanceName] !== undefined) throw Error(`submodule with instance name ${instanceName} already exists`)
+    if (this.submodules[instanceName] !== undefined) {
+      throw this.duplicateName(`submodule with instance name ${instanceName} already exists`, this.submoduleViews.get(instanceName))
+    }
     const thisModule = {
       module: submodule,
       bindings
     }
     this.submodules[instanceName] = thisModule
+    if (this.currentView !== undefined) this.submoduleViews.set(instanceName, this.currentView)
     if (autoBind) {
       for (const thisPort in submodule.IOs) {
         if (!thisModule.bindings[thisPort]) {
@@ -897,6 +1107,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         const boundName = bindings[port].toString()
         const thisInt = this.interfaces[boundName]
         if (thisInt === undefined) throw Error(`${port}: interface '${boundName}' not found in ${this.name}`)
+        this.checkVisible(`interface ${boundName}`, this.interfaceViews.get(boundName), 'addSubmodule()')
         // An interface's SV type is its name plus its parameter values, so two instances of the
         // same class with different parameters (widths, or a parameter that selects the signal
         // set) are different SV types and cannot be connected.
@@ -1055,6 +1266,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   protected findSignal (sig: Sig | string | bigint, throwOnFalse: boolean = false, caller: ((...args: any[]) => any) | string | null = null, throwOnArray?: boolean): Signal | IOSignal {
     const sigString = (typeof sig === 'bigint') ? this.bigintToSigName(sig) : sig.toString()
     const thisSig = this.IOs[sigString] || this.signals[sigString]
+    const callerName = typeof caller === 'function' ? `${caller.name}()` : caller ?? undefined
+
+    if (thisSig && this.IOs[sigString] === undefined) {
+      this.checkVisible(`signal ${sigString}`, this.signalViews.get(sigString), callerName)
+    }
 
     if (!thisSig) {
       const sigParts = sigString.split('.')
@@ -1065,6 +1281,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         if (interfaceObj) {
           const interfaceSignal = interfaceObj.signals[signalName]
           if (interfaceSignal) {
+            this.checkVisible(`interface ${interfaceName}`, this.interfaceViews.get(interfaceName), callerName)
             return interfaceSignal
           }
         }
@@ -1104,7 +1321,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @param signal parameters of the signal: `{}` for a 1-bit `logic`
      * @returns signal that can be passed to other add* functions to make connections
      * @throws `<name> signal already exists` if the module already has a port, signal or
-     * interface member of that name
+     * interface member of that name. Names are unique across a module's views: when a view holds
+     * either declaration, the error says so
      * @example A signed internal signal
      * {@includeCode ../../doc-examples/core/addSignal.ts#example}
      *
@@ -1114,8 +1332,13 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @group Signals and ports
      */
   addSignal (name: string, signal: Signal): Sig {
-    if (this.findSignal(name)) throw Error(`${name} signal already exists`)
+    // Names are unique across every view, so this looks a name up without the view check
+    const [ifName, member] = name.split('.')
+    if (this.IOs[name] || this.signals[name] || (member !== undefined && this.interfaces[ifName]?.signals[member])) {
+      throw this.duplicateName(`${name} signal already exists`, this.signalViews.get(name) ?? (member !== undefined ? this.interfaceViews.get(ifName) : undefined))
+    }
     this.signals[name] = signal
+    this.tagSignal(name)
     return new Sig(name)
   }
 
@@ -1166,10 +1389,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       const dSig = this.findSignal(io.d, true, this.addRegister, true)
       if (io.q === undefined) {
         qName = `${io.d.toString()}_q`
-        if (this.signals[qName] || this.IOs[qName]) throw Error(`${qName} signal already exists`)
+        if (this.signals[qName] || this.IOs[qName]) throw this.duplicateName(`${qName} signal already exists`, this.signalViews.get(qName))
         // q describes a different net from d, so it doesn't inherit d's attributes
         const { attributes: _dAttributes, ...dDef } = dSig
         this.signals[qName] = { ...dDef, type: 'logic' }
+        this.tagSignal(qName)
       }
     }
     if (io.q) {
@@ -1283,6 +1507,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     }
     if (this.waivers.some(w => w.register === name)) throw Error(`${this.name}: reset waiver for ${name} is already declared`)
     this.waivers.push({ register: name, reason })
+    if (this.currentView !== undefined) this.waiverViews.set(name, this.currentView)
   }
 
   /**
@@ -1774,7 +1999,13 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     } else {
       result = `${nameMap[op].name}_${a.auto}x${b.auto}`
       width = naturalWidth
+      // The same operation again in the same scope redeclares its result, as it always has; in
+      // another scope, the declaration would move there, so it throws
+      if (this.signals[result] !== undefined && this.signalViews.get(result) !== this.currentView) {
+        throw this.duplicateName(`${result} signal already exists`, this.signalViews.get(result))
+      }
       this.signals[result] = { type: 'logic', isSigned: signed, width }
+      this.tagSignal(result)
     }
 
     // Plain `a op b`, with no operand cast to the result's width (WIDTH-3). In a signed
@@ -1895,11 +2126,30 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     const resolvedWidth = (width === undefined) ? minWidth : width
     if (value < 0) isSigned = true
     if (resolvedWidth < minWidth) throw Error(`width:${resolvedWidth} is insufficient for value: ${value}`)
-    if (name === undefined) {
-      name = this.bigintToSigName(value, isSigned, resolvedWidth)
+    const autoNamed = name === undefined
+    name ??= this.bigintToSigName(value, isSigned, resolvedWidth)
+    const scope = this.signalViews.get(name)
+    if (this.signals[name] !== undefined && scope !== undefined && !(this.currentView?.isWithin(scope) ?? false)) {
+      // A constant is shared by name, and this one was declared in a view this scope can't see
+      if (this.currentView === undefined || scope.isWithin(this.currentView)) {
+        // This scope encloses that view: the constant moves out to here, and is used wherever it's compiled
+        if (this.currentView === undefined) this.signalViews.delete(name)
+        else this.signalViews.set(name, this.currentView)
+      } else if (autoNamed) {
+        // A view beside it: a copy of its own, which is used wherever it's compiled
+        const base = name
+        for (let k = 2; ; k++) {
+          name = `${base}_v${k}`
+          const copy = this.signalViews.get(name)
+          if (this.signals[name] === undefined || (copy !== undefined && (this.currentView?.isWithin(copy) ?? false))) break
+        }
+      } else {
+        this.checkVisible(`signal ${name}`, scope, 'addConstSignal()')
+      }
     }
     if (this.signals[name] === undefined) {
       this.signals[name] = { type: 'const logic', value, isSigned, width: resolvedWidth }
+      this.tagSignal(name)
     }
     return new Sig(name)
   }
@@ -2352,6 +2602,21 @@ ${caseAssignments}
    * `<outDir>/<name>.contracts.json`, which holds the wrappers scripts/check-port-contracts.mjs
    * lints to check them. It isn't SV, so it isn't among the paths returned.
    *
+   * **Views** ({@link inView}, {@link views}; `doc/framework/concepts.md` §9). A file that only
+   * views reach is included under those views' `` `ifdef ``s, so a module with views must be
+   * built with `USE_INCLUDES`: then a build reads only the files its views need. The returned
+   * paths are every file, including those only a view needs, so a build that names every file
+   * reads them all.
+   * - A module with views also gets `<outDir>/<name>.views.json`: the sets of macros, besides
+   *   none, that its views are checked with ({@link defineBuild}). `npm run check:generated-sv`
+   *   and `npm run lint:sv` lint each top with every set of every module it reaches. It isn't
+   *   SV, so it isn't among the paths returned.
+   * - A module that only unlinted views reach ({@link defineView}) is written without the
+   *   SV-guide check, and its header has one more line, `// tssv: unchecked: ...`, which
+   *   `npm run check:generated-sv`'s scans skip it by.
+   * - `options.nullViewDir` names a folder for the null view of each module this call writes
+   *   that opted into one ({@link setNullView}).
+   *
    * Generated names must be legal SystemVerilog identifiers, because they name files and macros.
    * No two files' names may differ only in case, because they are one file on macOS and Windows.
    * Two different modules with the same name are still written as one (#122). Files already in
@@ -2395,7 +2660,8 @@ ${caseAssignments}
    *   it. A sync reset doesn't count. Each waiver must name such a flop. A module marked as a
    *   testbench (`markTestbench()`, `tssv/lib/tb/testbench`) is exempt.
    * @param outDir the directory to write to, created if it doesn't exist
-   * @param options `omit`: modules written somewhere else, included but not written here
+   * @param options `omit`: modules written somewhere else, included but not written here;
+   *   `nullViewDir`: the folder for the null views ({@link setNullView})
    * @returns the paths written, each after every file it includes, so this module's is last
    * @throws `writeSystemVerilogFiles: <name> was imported with addSystemVerilogSubmodule(), ...`
    * when called on an imported module, and `writeSystemVerilogFiles: <top> can't omit ...` for an
@@ -2415,7 +2681,7 @@ ${caseAssignments}
    * @throws the formatter's diagnostic, if it fails and `failOnFormatError` is true (the default)
    * @group Output and utilities
    */
-  writeSystemVerilogFiles (outDir: string, options: { omit?: Module[] } = {}): string[] {
+  writeSystemVerilogFiles (outDir: string, options: { omit?: Module[], nullViewDir?: string } = {}): string[] {
     if (this.importedFiles !== undefined) {
       throw Error(`writeSystemVerilogFiles: ${this.name} was imported with addSystemVerilogSubmodule(), so ` +
         'it has no generated SV to write. Write the module that instantiates it')
@@ -2450,11 +2716,29 @@ ${caseAssignments}
     })
     // Post-order, so each file lands after everything it includes. A local interface bundle's
     // type is usually defined first by the submodule port it connects, which carries modports.
+    // The modules some linted RTL reaches: the top, and down through instances that aren't only in
+    // views with lint off. The others are written without the SV-guide check.
+    const linted = new Set<string>()
+    const markLinted = (m: Module): void => {
+      if (linted.has(m.name)) return
+      linted.add(m.name)
+      for (const [inst, { module }] of Object.entries(m.submodules)) {
+        if ((m.submoduleViews.get(inst)?.path() ?? []).every(conditionLinted)) markLinted(module)
+      }
+    }
+    markLinted(this)
+    // The modules with a null view, each of which also gets <nullViewDir>/<name>.sv
+    const nullViews: Module[] = []
     const visit = (m: Module, usedBy?: string): void => {
       if (seen.has(`module ${m.name}`)) return
       seen.add(`module ${m.name}`)
+      if (m.nullView !== undefined) nullViews.push(m)
       const submoduleFiles: string[] = []
-      for (const { module } of Object.values(m.submodules)) {
+      // A file reached only through views is included under the conditions of each view that
+      // reaches it; one reached from the top level, unconditionally
+      const conditional = new Map<string, ViewCondition[][]>()
+      const unconditional = new Set<string>()
+      for (const [inst, { module }] of Object.entries(m.submodules)) {
         let files = [`${module.name}.sv`]
         if (omit.has(module)) {
           omitted.add(module)
@@ -2465,6 +2749,11 @@ ${caseAssignments}
           files = importFiles(module, m.name)
         }
         for (const file of files) if (!submoduleFiles.includes(file)) submoduleFiles.push(file)
+        const scope = m.submoduleViews.get(inst)
+        for (const file of files) {
+          if (scope === undefined) unconditional.add(file)
+          else conditional.set(file, [...(conditional.get(file) ?? []), scope.path()])
+        }
       }
       const interfaceNames: string[] = []
       for (const intf of Object.values(m.interfaces)) {
@@ -2475,12 +2764,22 @@ ${caseAssignments}
         }
         if (!interfaceNames.includes(name)) interfaceNames.push(name)
       }
-      const includes = [...interfaceNames.map(name => `${name}.sv`), ...submoduleFiles]
-      units.push({ kind: 'module', name: m.name, file: `${m.name}.sv`, usedBy, contents: () => guardSVFile(m.name, includes, m.applyFormatter(m.moduleSystemVerilog()), generatedHeader(m.name, m.origin)) })
+      const includes: Array<string | { file: string, under: ViewCondition[] }> = interfaceNames.map(name => `${name}.sv`)
+      for (const file of submoduleFiles) {
+        if (unconditional.has(file)) includes.push(file)
+        else for (const under of conditional.get(file) ?? []) includes.push({ file, under })
+      }
+      const check = linted.has(m.name)
+      const header = generatedHeader(m.name, m.origin) + (check ? '' : `${UNCHECKED_MARKER}\n`)
+      units.push({ kind: 'module', name: m.name, file: `${m.name}.sv`, usedBy, contents: () => guardSVFile(m.name, includes, m.applyFormatter(m.moduleSystemVerilog(check)), header) })
       if (m.contracts.length > 0) manifests.push(m)
+      const sets = check ? viewSets(m.viewGroups) : []
+      if (sets.length > 0) viewManifests.push({ module: m.name, lint: sets })
     }
     // The modules with port contracts, each of which gets a <name>.contracts.json
     const manifests: Module[] = []
+    // The linted modules with views, each of which gets a <name>.views.json
+    const viewManifests: ViewsManifest[] = []
     visit(this)
     const unreached = [...omit].filter(m => !omitted.has(m)).map(m => m.name)
     if (unreached.length > 0) {
@@ -2509,10 +2808,69 @@ ${caseAssignments}
     // Generate everything before writing anything, so a failure leaves no partial output
     const files = units.map(u => ({ path: join(outDir, u.file), sv: u.contents() }))
     const contractFiles = manifests.map(m => ({ path: join(outDir, `${m.name}.contracts.json`), json: JSON.stringify(m.contractManifest(), null, 2) + '\n' }))
+    const viewFiles = viewManifests.map(v => ({ path: join(outDir, `${v.module}.views.json`), json: JSON.stringify(v, null, 2) + '\n' }))
+    const nullViewDir = options.nullViewDir
+    const nullFiles = nullViewDir === undefined
+      ? []
+      : nullViews.map(m => {
+        // The stub includes the files of its interface ports, which are in outDir, as the module's own file does
+        const includes = [...new Set(m.ports().interfaces.map(i => `${i.type}.sv`))]
+        return { path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, includes, m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }
+      })
     mkdirSync(outDir, { recursive: true })
     for (const { path, sv } of files) writeFileSync(path, sv)
-    for (const { path, json } of contractFiles) writeFileSync(path, json)
+    for (const { path, json } of [...contractFiles, ...viewFiles]) writeFileSync(path, json)
+    if (nullViewDir !== undefined && nullFiles.length > 0) mkdirSync(nullViewDir, { recursive: true })
+    for (const { path, sv } of nullFiles) writeFileSync(path, sv)
     return files.map(f => f.path)
+  }
+
+  /**
+   * This module's null view, `module <name> ... endmodule`, unformatted, after checking it: the
+   * same ports, each output tied to its {@link setNullView} value, and the inputs gathered into
+   * one `unused_inputs` net, which Verilator's unused check skips by its name. An interface
+   * port's signals are outputs or inputs as its modport says; an `inout` is gathered.
+   */
+  private nullViewSystemVerilog (): string {
+    const ties = { ...this.nullView?.ties }
+    const { plain, interfaces } = this.ports()
+    const header = plain.map(({ name }) => {
+      const io = this.IOs[name]
+      if (io.isArray) throw Error(`${name}: Array IOs not supported`)
+      const range = (io.width ?? 0) > 1 ? `[${Number(io.width) - 1}:0]` : ''
+      return `${io.direction} ${io.type ?? 'logic'}${io.isSigned ? ' signed' : ''} ${range} ${name}`
+    })
+    for (const { port, type } of interfaces) header.push(`${type}.${this.interfaces[port].role} ${port}`)
+    // Every port signal, by the name the stub uses for it: `<port>` or `<port>.<signal>`
+    const signals = [
+      ...plain,
+      ...interfaces.flatMap(({ port, signals }) => signals.map(sig => ({ ...sig, name: `${port}.${sig.name}` })))
+    ]
+    for (const key of Object.keys(ties)) {
+      if (!key.includes('.')) continue
+      if (signals.find(sig => sig.name === key)?.direction !== 'output') {
+        throw Error(`${this.name}: null view: ${key} is not an output signal of an interface port`)
+      }
+    }
+    const literal = (sig: { width: number, isSigned: boolean }, value: bigint): string => value === 0n
+      ? "'0"
+      : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
+    const assigns = signals.filter(sig => sig.direction === 'output')
+      .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.name] ?? 0n)};`)
+    const inputs = signals.filter(sig => sig.direction !== 'output').map(sig => sig.name)
+    const sink = inputs.length === 0
+      ? []
+      : ['   logic unused_inputs;', `   assign unused_inputs = &{1'b0, ${inputs.join(', ')}, 1'b0};`]
+    const sv = `module ${this.name}
+   (
+   ${header.join(',\n   ')}
+   );
+   // Null view of ${this.name}: outputs tied off, inputs unused, nothing below it
+${[...sink, ...assigns].join('\n')}
+endmodule
+`
+    checkModule({ name: this.name, signals: { ...this.IOs }, interfaces: interfaces.map(i => i.port), resetBindings: [], resetWaivers: [], testbench: false }, sv)
+    return sv
   }
 
   /**
@@ -2520,7 +2878,7 @@ ${caseAssignments}
    * against the SV guide. It instantiates its submodules and uses its interfaces but defines
    * neither: `writeSystemVerilogFiles()` writes those to files of their own.
    */
-  private moduleSystemVerilog (): string {
+  private moduleSystemVerilog (check = true): string {
     // assemble TSSVParameters
     const paramsArray: string[] = []
     if (this.params) {
@@ -2574,14 +2932,14 @@ ${caseAssignments}
         } else {
           throw Error(`${thisInterface.name} has role/modport inconsistency`)
         }
-      } else {
+      } else if (!this.interfaceViews.has(key)) {
         signalArray.push(`${thisInterface.interfaceName()} ${key}()`)
       }
     })
     const IOString: string = `   ${IOArray.join(',\n   ')}`
 
     // construct signal list
-    Object.keys(this.signals).forEach((key) => {
+    const declaration = (key: string): string | undefined => {
       const thisSignal = this.signals[key]
       if (thisSignal) {
         let rangeString = ''
@@ -2604,51 +2962,58 @@ ${caseAssignments}
             valueString = ` = ${value.toString()}`
           }
         }
-        signalArray.push(`${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}${arrayString}${valueString}`)
+        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}${arrayString}${valueString}`
       }
-    })
+      return undefined
+    }
+    for (const key of Object.keys(this.signals)) {
+      const line = this.signalViews.has(key) ? undefined : declaration(key)
+      if (line !== undefined) signalArray.push(line)
+    }
     let signalString: string = `   ${signalArray.join(';\n   ')}`
     if (signalArray.length > 0) signalString += ';'
 
-    let generatedBody = ''
-    for (const sensitivity in this.registerBlocks) {
-      for (const resetCondition in this.registerBlocks[sensitivity]) {
-        for (const enable in this.registerBlocks[sensitivity][resetCondition]) {
-          const regs = this.registerBlocks[sensitivity][resetCondition][enable]
-          let resetString = '   '
-          if (resetCondition !== '#NONE#') {
-            const resetAssignments: string[] = []
-            Object.keys(regs).forEach((key) => {
-              const reg = regs[key]
-              // console.log(reg)
-              // '0 for zero; otherwise a literal sized to the register (WIDTH-1). An unsized
-              // literal is a 32-bit integer, so a wider value gets a WIDTH warning.
-              const resetVal = reg.resetVal ?? 0n
-              const qSig = this.findSignal(key, false)
-              const sign = qSig?.isSigned === true ? 's' : ''
-              const resetLiteral = resetVal === 0n
-                ? "'0"
-                : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
-              resetAssignments.push(`           ${key} <= ${resetLiteral};`)
-            })
-            resetString =
+    // one always_ff per clock, reset and enable
+    const registers = (blocks: typeof this.rootRegisterBlocks): string => {
+      let generatedBody = ''
+      for (const sensitivity in blocks) {
+        for (const resetCondition in blocks[sensitivity]) {
+          for (const enable in blocks[sensitivity][resetCondition]) {
+            const regs = blocks[sensitivity][resetCondition][enable]
+            let resetString = '   '
+            if (resetCondition !== '#NONE#') {
+              const resetAssignments: string[] = []
+              Object.keys(regs).forEach((key) => {
+                const reg = regs[key]
+                // console.log(reg)
+                // '0 for zero; otherwise a literal sized to the register (WIDTH-1). An unsized
+                // literal is a 32-bit integer, so a wider value gets a WIDTH warning.
+                const resetVal = reg.resetVal ?? 0n
+                const qSig = this.findSignal(key, false)
+                const sign = qSig?.isSigned === true ? 's' : ''
+                const resetLiteral = resetVal === 0n
+                  ? "'0"
+                  : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
+                resetAssignments.push(`           ${key} <= ${resetLiteral};`)
+              })
+              resetString =
 `     if(${resetCondition})
         begin
 ${resetAssignments.join('\n')}
         end
       else `
-          }
+            }
 
-          const enableString = (enable === '#NONE#') ? '' : `if(${enable})`
+            const enableString = (enable === '#NONE#') ? '' : `if(${enable})`
 
-          const functionalAssigments: string[] = []
-          Object.keys(regs).forEach((key) => {
-            const reg = regs[key]
-            // console.log(reg)
-            functionalAssigments.push(`           ${key} <= ${reg.d};`)
-          })
+            const functionalAssigments: string[] = []
+            Object.keys(regs).forEach((key) => {
+              const reg = regs[key]
+              // console.log(reg)
+              functionalAssigments.push(`           ${key} <= ${reg.d};`)
+            })
 
-          generatedBody +=
+            generatedBody +=
 `
    always_ff ${sensitivity}
 ${resetString}${enableString}
@@ -2656,11 +3021,14 @@ ${resetString}${enableString}
 ${functionalAssigments.join('\n')}
         end
 `
+          }
         }
       }
+      return generatedBody
     }
 
-    for (const moduleInstance in this.submodules) {
+    // one submodule instance
+    const instance = (moduleInstance: string): string => {
       const thisSubmodule = this.submodules[moduleInstance]
       let paramsBind = ''
       const bindingsArray: string[] = []
@@ -2683,14 +3051,53 @@ ${functionalAssigments.join('\n')}
       if (vParamsArray.length > 0) {
         paramsBind = `#(${vParamsArray.join(',')}) `
       }
-      generatedBody +=
-`
+      return `
     ${thisSubmodule.module.name} ${paramsBind}${moduleInstance}
       (
 ${bindingsArray.join(',\n')}
       );
 `
     }
+
+    let generatedBody = registers(this.rootRegisterBlocks)
+    for (const moduleInstance in this.submodules) {
+      if (!this.submoduleViews.has(moduleInstance)) generatedBody += instance(moduleInstance)
+    }
+
+    // Each view group, after the top level's RTL: `ifdef / `elsif / `else, one branch per view,
+    // each with its own declarations, body, registers, instances and nested groups
+    const scopeText = (scope: ViewScope): string => {
+      this.currentView = scope
+      try {
+        const own = (views: Map<string, ViewScope>, keys: string[]): string[] => keys.filter(k => views.get(k) === scope)
+        const decls = [
+          ...own(this.interfaceViews, Object.keys(this.interfaces)).map(k => `${this.interfaces[k].interfaceName()} ${k}()`),
+          ...own(this.signalViews, Object.keys(this.signals)).flatMap(k => declaration(k) ?? [])
+        ]
+        return [
+          decls.length > 0 ? `   ${decls.join(';\n   ')};\n` : '',
+          scope.body,
+          registers(scope.registerBlocks),
+          ...own(this.submoduleViews, Object.keys(this.submodules)).map(instance),
+          groupsText(scope.groups)
+        ].join('')
+      } finally {
+        this.currentView = undefined
+      }
+    }
+    const groupsText = (groups: readonly ViewGroup[]): string => groups.map(group => {
+      const lines: string[] = []
+      for (const branch of group.branches) {
+        const text = scopeText(branch)
+        if ('anyOf' in branch.condition) {
+          for (const v of branch.condition.anyOf) lines.push(`\`${lines.length === 0 ? 'ifdef' : 'elsif'} ${v}`, text)
+        } else {
+          lines.push('`else', text)
+        }
+      }
+      return `\n${lines.join('\n')}\n\`endif\n`
+    }).join('')
+    const viewText = groupsText(this.viewGroups)
 
     // returns s with a guaranteed trailing newline, or '' if s is blank
     const opt = (s: string): string => {
@@ -2704,38 +3111,90 @@ ${bindingsArray.join(',\n')}
 ${IOString}
    );
 ${opt(this.formatParametersAsVerilogComment(this.params))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
-${opt(this.body)}${opt(generatedBody)}
+${opt(this.rootBody)}${opt(generatedBody)}${opt(viewText)}
 endmodule
 `
 
-    // the SV guide's rules, on this module's SV; each submodule checked its own
-    const resetBindings: ModuleTable['resetBindings'] = []
-    for (const instance in this.submodules) {
-      const { module, bindings } = this.submodules[instance]
-      for (const port in bindings) {
-        if (module.IOs[port]?.isReset) resetBindings.push({ instance, port, binding: bindings[port].toString() })
+    // the SV guide's rules, on this module's SV; each submodule checked its own. A module with views
+    // is checked with no view defined, then once per set in viewSets(), each time seeing only the
+    // RTL, instances and waivers that set compiles. Two sets that compile the same RTL here are
+    // checked once.
+    const checkWith = (set: ViewSet): void => {
+      const defineList = set.defines
+      const defines = new Set(defineList)
+      const resetBindings: ModuleTable['resetBindings'] = []
+      for (const instance in this.submodules) {
+        if (!isSelected(this.submoduleViews.get(instance), defines)) continue
+        const { module, bindings } = this.submodules[instance]
+        for (const port in bindings) {
+          if (module.IOs[port]?.isReset) resetBindings.push({ instance, port, binding: bindings[port].toString() })
+        }
+      }
+      const src = defineList.map(d => `\`define ${d}\n`).join('') + moduleString
+      try {
+        checkModule({
+          name: this.name,
+          signals: { ...this.IOs, ...this.signals },
+          interfaces: Object.keys(this.interfaces),
+          resetBindings,
+          resetWaivers: this.resetWaivers.filter(w => isSelected(this.waiverViews.get(w.register), defines)),
+          testbench: moduleString.split('\n').some(line => line.trim() === TESTBENCH_MARKER)
+        }, src)
+      } catch (e) {
+        if (defineList.length === 0 || !(e instanceof Error)) throw e
+        throw Error(`${e.message} (${describeSet(set)})`)
       }
     }
-    checkModule({
-      name: this.name,
-      signals: { ...this.IOs, ...this.signals },
-      interfaces: Object.keys(this.interfaces),
-      resetBindings,
-      resetWaivers: this.resetWaivers,
-      testbench: moduleString.split('\n').some(line => line.trim() === TESTBENCH_MARKER)
-    }, moduleString)
+    if (check) {
+      const checked = new Set([''])
+      checkWith({ defines: [] })
+      for (const set of viewSets(this.viewGroups)) {
+        const key = effectiveKey(this.viewGroups, set)
+        if (checked.has(key)) continue
+        checked.add(key)
+        checkWith(set)
+      }
+    }
 
     return moduleString
   }
 
-  private body: string
+  // The body text of the module's top level; a view scope keeps its own
+  private rootBody = ''
+  // The body builders append to the body of the scope they are called in
+  private get body (): string {
+    return this.currentView?.body ?? this.rootBody
+  }
+
+  private set body (text: string) {
+    if (this.currentView !== undefined) this.currentView.body = text
+    else this.rootBody = text
+  }
+
   /**
    * set by addSystemVerilogSubmodule() on the module it imports: the files it read, untouched
    * @internal
    */
   protected importedFiles?: ReadonlyArray<{ path: string, text: string }>
-  /** @internal */
-  protected registerBlocks: Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> = {}
+  // The registers of the module's top level; a view scope keeps its own
+  private readonly rootRegisterBlocks: Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> = {}
+  /** the registers of the scope add* calls go in: registers in different views never share a block @internal */
+  protected get registerBlocks (): Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> {
+    return this.currentView?.registerBlocks ?? this.rootRegisterBlocks
+  }
+
+  // The view scope add* calls go in, or undefined at the module's top level
+  private currentView: ViewScope | undefined = undefined
+  // The view groups opened at the module's top level, in call order
+  private readonly viewGroups: ViewGroup[] = []
+  // The scope each signal, submodule instance, local interface bundle and reset waiver declared
+  // inside a view belongs to; anything not listed is at the top level
+  private readonly signalViews = new Map<string, ViewScope>()
+  private readonly submoduleViews = new Map<string, ViewScope>()
+  private readonly interfaceViews = new Map<string, ViewScope>()
+  private readonly waiverViews = new Map<string, ViewScope>()
+  // Set by setNullView(): the module's null view, written by writeSystemVerilogFiles()
+  private nullView?: { ties: Record<string, bigint> }
 
   /** @internal */
   protected verilogParams: Record<string, boolean>

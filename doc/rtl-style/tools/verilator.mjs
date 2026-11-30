@@ -104,3 +104,41 @@ export function simulate (files, top, flags = []) {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+// The files SV file `file` reads through its include lines, `file` first, each once, following
+// includes in the files it reaches. An include under a view's `ifdef counts too, so this is
+// every file that some build of `file` reads.
+export function reachable (file) {
+  const seen = new Set()
+  const walk = (f) => {
+    if (seen.has(join(f)) || !existsSync(f)) return
+    seen.add(join(f))
+    // An include line, `include "<file>", capturing <file>
+    for (const m of readFileSync(f, 'utf8').matchAll(/^[ \t]*`include[ \t]+"([^"]+)"/gm)) walk(resolveInclude(f, m[1]))
+  }
+  walk(file)
+  return [...seen]
+}
+
+// The sets of macros, besides none, to lint SV files `files` with: each set that the
+// <name>.views.json beside a <name>.sv they reach lists (Module.writeSystemVerilogFiles()),
+// once. Each is { defines, build, label }, `build` only for a named build's set, and `label`
+// the set as messages name it: "with A, B defined" or "in build X: A, B defined".
+export function viewSets (files) {
+  const sets = new Map()
+  for (const file of new Set(files.flatMap(reachable))) {
+    // The file's path with its .sv extension replaced
+    const manifest = file.replace(/\.sv$/, '.views.json')
+    if (manifest === file || !existsSync(manifest)) continue
+    for (const set of JSON.parse(readFileSync(manifest, 'utf8')).lint) {
+      const key = [...set.defines].sort().join(' ')
+      if (sets.has(key)) continue
+      const defined = `${set.defines.join(', ')} defined`
+      sets.set(key, { ...set, label: set.build === undefined ? `with ${defined}` : `in build ${set.build}: ${defined}` })
+    }
+  }
+  return [...sets.values()]
+}
+
+// The Verilator flags that define each macro of a view set
+export const defineFlags = (set) => set.defines.map((d) => `+define+${d}`)

@@ -1,0 +1,15 @@
+{
+  "module": "ViewsNoDefaultExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_SIM"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_FPV"
+      ]
+    }
+  ]
+}

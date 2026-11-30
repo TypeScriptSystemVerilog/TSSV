@@ -1,0 +1,16 @@
+{
+  "module": "ActiveViewsNestedExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_XILINX"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_XILINX",
+        "TSSV_ULTRASCALE"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "module": "DefineBuildExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_XILINX"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_LOW_LATENCY"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_XILINX",
+        "TSSV_LOW_LATENCY"
+      ],
+      "build": "fpga_low_latency"
+    }
+  ]
+}
