@@ -1,6 +1,6 @@
 /**
- * Self-checking test of the scoped views prototype (#109 spike): Module.inView(), Module.views(),
- * Module.defineView() and the null view (Module.setNullView()).
+ * Self-checking test of scoped views: Module.inView(), Module.views(), Module.defineView(),
+ * Module.defineBuild() and the null view (Module.setNullView()). doc/framework/concepts.md §9.
  *
  * ViewTop is shaped like #232's harness: a simulation-only check whose `fail` is tied to 0 in every
  * other build, a vendor view with a view nested in it, and RTL for either of two vendors.
@@ -15,6 +15,9 @@
  * Test 6: the null view: Heavy's stub, and both ways a build picks it up in place of Heavy
  * Test 7: the view examples under doc/examples/core/ (`npm run docs:examples`) lint clean with
  *         each set of their views defined, and with none
+ * Test 8: named builds: a build's set is checked, and its error names the build; a set that
+ *         compiles the same RTL as one already checked isn't checked again; a build with an
+ *         unlinted view isn't checked; defineBuild()'s argument errors
  */
 import { Module, Expr, TSSV_ROOT, type TSSVParameters, type ViewCondition } from 'tssv/lib/core/TSSV'
 import { Memory } from 'tssv/lib/interfaces/Memory'
@@ -352,6 +355,7 @@ const EXAMPLES: Array<{ example: string, top: string, sets: string[][] }> = [
   { example: 'activeViews', top: 'ActiveViewsExample', sets: [['TSSV_SIM']] },
   { example: 'activeViews', top: 'ActiveViewsNestedExample', sets: [['TSSV_XILINX'], ['TSSV_XILINX', 'TSSV_ULTRASCALE']] },
   { example: 'defineView', top: 'DefineViewExample', sets: [['TSSV_SIM']] },
+  { example: 'defineBuild', top: 'DefineBuildExample', sets: [['TSSV_XILINX'], ['TSSV_TRACE'], ['TSSV_XILINX', 'TSSV_TRACE']] },
   { example: 'setNullView', top: 'NullViewExample', sets: [] }
 ]
 if (haveVerilator) {
@@ -366,6 +370,54 @@ if (haveVerilator) {
   const stubLint = verilator([...lintArgs, '--top-module', 'NullViewExample', nullStub])
   check('example NullViewExample\'s null view lints clean', stubLint.ok, stubLint.out)
 }
+
+// ---- Test 8: named builds ------------------------------------------------------------------
+// Builds are declared for every module, so this test comes last: the modules above were written
+// before any build existed.
+/**
+ * Two independent views, TSSV_XILINX and TSSV_TRACE. Raw text in the Xilinx view has a flop with
+ * no reset (RST-5) that only a build with both macros compiles
+ */
+class TraceOnXilinx extends Module {
+  constructor () {
+    super({ name: 'TraceOnXilinx' })
+    this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT }
+    this.addRegister({ d: 'd', clk: 'clk', reset: 'rst_b', q: 'q' })
+    this.inView(['TSSV_XILINX'], () => {
+      this.addSignal('t', { width: 8 })
+      this.addBody('`ifdef TSSV_TRACE\nalways_ff @(posedge clk) t <= d;\n`else\nassign t = d;\n`endif')
+    })
+    this.inView(['TSSV_TRACE'], () => {
+      this.addBody('always_ff @(posedge clk) $display("q = %0d", q);')
+    })
+  }
+}
+check('without a build, a module is checked with each branch\'s set only',
+  errorOf(() => new TraceOnXilinx().writeSystemVerilogFiles(`${OUT}/builds/none`)) === '')
+// A build with the simulation-only view isn't checked: TSSV_SIM is unlinted (Test 1)
+Module.defineBuild('sim_xilinx_trace', ['TSSV_SIM', 'TSSV_XILINX', 'TSSV_TRACE'])
+check('a build that defines an unlinted view isn\'t checked',
+  errorOf(() => new TraceOnXilinx().writeSystemVerilogFiles(`${OUT}/builds/unlinted`)) === '')
+Module.defineBuild('fpga_trace', ['TSSV_XILINX', 'TSSV_TRACE'])
+const buildError = errorOf(() => new TraceOnXilinx().writeSystemVerilogFiles(`${OUT}/builds/fpga_trace`))
+check('a build\'s set is checked, and its error names the build',
+  buildError.includes('RST-5') && buildError.endsWith('(in build fpga_trace: TSSV_XILINX, TSSV_TRACE defined)'), buildError)
+// XilinxNoReset (Test 5) uses TSSV_XILINX only, so fpga_trace compiles the same RTL in it as
+// TSSV_XILINX alone, and isn't run again: the error still names the branch's set
+Module.defineBuild('xilinx', ['TSSV_XILINX'])
+const sameError = errorOf(() => new XilinxNoReset().writeSystemVerilogFiles(`${OUT}/builds/same`))
+check('a set that compiles the same RTL as one already checked isn\'t checked again',
+  sameError.endsWith('(with TSSV_XILINX defined)'), sameError)
+check('defineBuild throws for a name that isn\'t an identifier',
+  errorOf(() => { Module.defineBuild('fpga-trace', ['TSSV_XILINX']) }).includes('"fpga-trace" is not a legal build name'))
+check('defineBuild throws for a build with no views',
+  errorOf(() => { Module.defineBuild('empty', []) }).includes('build empty has no views'))
+check('defineBuild throws for a view named twice',
+  errorOf(() => { Module.defineBuild('twice', ['TSSV_XILINX', 'TSSV_XILINX']) }).includes('build twice names TSSV_XILINX twice'))
+check('defineBuild throws for a name already defined with other views',
+  errorOf(() => { Module.defineBuild('fpga_trace', ['TSSV_XILINX']) }).includes('build fpga_trace is already defined, as TSSV_XILINX, TSSV_TRACE'))
+check('defineBuild takes the same build again',
+  errorOf(() => { Module.defineBuild('fpga_trace', ['TSSV_XILINX', 'TSSV_TRACE']) }) === '')
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

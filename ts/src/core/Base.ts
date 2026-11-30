@@ -8,7 +8,7 @@ import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } fro
 import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
-import { type ViewCondition, type ViewGroup, type ViewOptions, ViewScope, branchDefines, checkViewName, conditionLinted, defineView, describeCondition, isSelected, wrapInConditions } from './View.js'
+import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
 
 export { type ViewCondition, type ViewOptions } from './View.js'
 
@@ -614,6 +614,27 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    */
   static defineView (name: string, options: ViewOptions): void {
     defineView(name, options)
+  }
+
+  /**
+   * Declares a named build: views that a project defines together, such as a vendor's views and
+   * a trace view. Each module that uses any of them is also checked against the SV guide with the
+   * whole set defined, and its `<name>.views.json` lists the build, so CI lints it. A build that
+   * defines an unlinted view ({@link defineView}) isn't checked.
+   * @param name the build's name, which messages give
+   * @param views the views the build defines
+   * @throws for an illegal name or view, an empty list, a view named twice, or a name already
+   *   defined with other views
+   * @example A trace view that FPGA builds define with the vendor's views
+   * {@includeCode ../../doc-examples/core/defineBuild.ts#example}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/defineBuild/DefineBuildExample.sv}
+   * @group Views
+   */
+  static defineBuild (name: string, views: readonly string[]): void {
+    defineBuild(name, views)
   }
 
   /**
@@ -3023,9 +3044,11 @@ endmodule
 `
 
     // the SV guide's rules, on this module's SV; each submodule checked its own. A module with views
-    // is checked once per set of defines that selects a linted branch, each time seeing only the
-    // RTL, instances and waivers that set compiles.
-    const checkWith = (defineList: readonly string[]): void => {
+    // is checked with no view defined, then once per set in viewSets(), each time seeing only the
+    // RTL, instances and waivers that set compiles. Two sets that compile the same RTL here are
+    // checked once.
+    const checkWith = (set: ViewSet): void => {
+      const defineList = set.defines
       const defines = new Set(defineList)
       const resetBindings: ModuleTable['resetBindings'] = []
       for (const instance in this.submodules) {
@@ -3047,12 +3070,18 @@ endmodule
         }, src)
       } catch (e) {
         if (defineList.length === 0 || !(e instanceof Error)) throw e
-        throw Error(`${e.message} (with ${defineList.join(', ')} defined)`)
+        throw Error(`${e.message} (${describeSet(set)})`)
       }
     }
     if (check) {
-      checkWith([])
-      for (const defines of branchDefines(this.viewGroups)) checkWith(defines)
+      const checked = new Set([''])
+      checkWith({ defines: [] })
+      for (const set of viewSets(this.viewGroups)) {
+        const key = effectiveKey(this.viewGroups, set)
+        if (checked.has(key)) continue
+        checked.add(key)
+        checkWith(set)
+      }
     }
 
     return moduleString

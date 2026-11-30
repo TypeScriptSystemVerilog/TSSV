@@ -1,6 +1,7 @@
-// Scoped views (#109 spike): RTL that a module emits under `ifdef, selected by SV macros at build
-// time. Module.inView() and Module.views() open a scope; every add* call made inside it is tagged
-// with that scope, and emission wraps the scope's RTL in the matching `ifdef / `elsif / `else.
+// Scoped views: RTL that a module emits under `ifdef, selected by SV macros at build time.
+// Module.inView() and Module.views() open a scope; every add* call made inside it is tagged with
+// that scope, and emission wraps the scope's RTL in the matching `ifdef / `elsif / `else.
+// doc/framework/concepts.md §9.
 
 /**
  * The condition one view scope adds to its enclosing scope: any of `anyOf` defined, or, for the
@@ -58,6 +59,8 @@ export interface ViewGroup {
 }
 
 const viewOptions = new Map<string, Required<ViewOptions>>()
+// The named builds, defineBuild()'s registry: each build's views, in definition order
+const builds = new Map<string, readonly string[]>()
 
 /**
  * Declares how a view's RTL is checked. A view that is never declared is linted.
@@ -69,9 +72,35 @@ export function defineView (name: string, options: ViewOptions): void {
   viewOptions.set(name, { lint: options.lint ?? true })
 }
 
+/**
+ * Declares a named build: views that a project defines together, such as a vendor's views and a
+ * trace view. Every module that uses any of them is checked with the whole set too, and CI lints
+ * it (`<name>.views.json`).
+ * @param name the build's name, for messages
+ * @param views the views it defines
+ */
+export function defineBuild (name: string, views: readonly string[]): void {
+  // A build name: a letter or underscore, then letters, digits or underscores
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error(`defineBuild: ${JSON.stringify(name)} is not a legal build name`)
+  if (views.length === 0) throw Error(`defineBuild: build ${name} has no views`)
+  views.forEach(checkViewName)
+  const twice = views.find((v, i) => views.indexOf(v) !== i)
+  if (twice !== undefined) throw Error(`defineBuild: build ${name} names ${twice} twice`)
+  const old = builds.get(name)
+  if (old !== undefined && old.join(' ') !== views.join(' ')) {
+    throw Error(`defineBuild: build ${name} is already defined, as ${old.join(', ')}`)
+  }
+  builds.set(name, [...views])
+}
+
+/** whether a view's RTL is linted: false for a view declared with `lint: false` */
+function viewLinted (view: string): boolean {
+  return viewOptions.get(view)?.lint ?? true
+}
+
 /** whether RTL under `condition` is linted: false if it needs an unlinted view defined */
 export function conditionLinted (condition: ViewCondition): boolean {
-  return !('anyOf' in condition) || condition.anyOf.every(v => viewOptions.get(v)?.lint ?? true)
+  return !('anyOf' in condition) || condition.anyOf.every(viewLinted)
 }
 
 /** throws unless `name` can be a macro name */
@@ -127,4 +156,59 @@ export function branchDefines (groups: readonly ViewGroup[], base: readonly stri
     }
   }
   return sets
+}
+
+/** One set of macros a module with views is checked with */
+export interface ViewSet {
+  /** the macros it defines */
+  defines: readonly string[]
+  /** the named build it comes from (`Module.defineBuild()`); none for the set that selects a branch */
+  build?: string
+}
+
+/** the views that `groups`, and the groups nested in them, test */
+function viewsUsed (groups: readonly ViewGroup[], used = new Set<string>()): Set<string> {
+  for (const group of groups) {
+    for (const branch of group.branches) {
+      const condition = branch.condition
+      for (const v of 'anyOf' in condition ? condition.anyOf : condition.noneOf) used.add(v)
+      viewsUsed(branch.groups, used)
+    }
+  }
+  return used
+}
+
+/**
+ * The sets of macros, besides none, that a module whose view groups are `groups` is checked and
+ * linted with: one per branch ({@link branchDefines}), then each named build that defines a view
+ * the groups test. A set that defines an unlinted view is left out, and so is a build with one.
+ * A set already listed, in any order, is listed once.
+ */
+export function viewSets (groups: readonly ViewGroup[]): ViewSet[] {
+  const sets: ViewSet[] = branchDefines(groups).map(defines => ({ defines }))
+  const used = viewsUsed(groups)
+  for (const [build, views] of builds) {
+    if (views.some(v => used.has(v)) && views.every(viewLinted)) sets.push({ defines: views, build })
+  }
+  const seen = new Set<string>()
+  return sets.filter(({ defines }) => {
+    const key = [...defines].sort().join(' ')
+    if (defines.length === 0 || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/**
+ * The macros of `set` that change what the RTL of a module whose view groups are `groups`
+ * compiles, sorted: two sets with the same key compile the same RTL in that module.
+ */
+export function effectiveKey (groups: readonly ViewGroup[], set: ViewSet): string {
+  const used = viewsUsed(groups)
+  return set.defines.filter(v => used.has(v)).sort().join(' ')
+}
+
+/** how a set is named in a message: `with A, B defined` or `in build X: A, B defined` */
+export function describeSet (set: ViewSet): string {
+  return `${set.build === undefined ? 'with' : `in build ${set.build}:`} ${set.defines.join(', ')} defined`
 }
