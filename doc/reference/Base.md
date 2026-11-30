@@ -1859,8 +1859,8 @@ endmodule
 static defineBuild(name, views): void;
 ```
 
-Declares a named build: views that a project defines together, such as a vendor's views and
-a trace view. Each module that uses any of them is also checked against the SV guide with the
+Declares a named build: views that a project defines together, such as a vendor's view and
+a low-latency view. Each module that uses any of them is also checked against the SV guide with the
 whole set defined, and its `<name>.views.json` lists the build, so CI lints it. A build that
 defines an unlinted view ([defineView](#defineview)) isn't checked.
 
@@ -1882,24 +1882,29 @@ for an illegal name or view, an empty list, a view named twice, or a name alread
 
 ###### Example
 
-**A trace view that FPGA builds define with the vendor's views**
+**A low-latency view that FPGA builds define with the vendor's view**
 
 ```ts
-// FPGA builds define TSSV_TRACE with TSSV_XILINX. The module is checked with no view defined,
-// with TSSV_XILINX, with TSSV_TRACE, and, for build fpga_trace, with both
-Module.defineBuild('fpga_trace', ['TSSV_XILINX', 'TSSV_TRACE'])
+// FPGA builds define TSSV_LOW_LATENCY with TSSV_XILINX. The module is checked with no view
+// defined, with TSSV_XILINX, with TSSV_LOW_LATENCY, and, for build fpga_low_latency, with both
+Module.defineBuild('fpga_low_latency', ['TSSV_XILINX', 'TSSV_LOW_LATENCY'])
+// A Xilinx build registers d_q again
 m.views({
   TSSV_XILINX: () => {
-    m.addSignal('x_q', { width: 8 })
-    m.addRegister({ d: 'd_q', clk: 'clk', reset: 'rst_b', q: 'x_q' })
-    m.addAssign({ in: new Expr('x_q'), out: 'q' })
+    m.addRegister({ d: 'd_q', clk: 'clk', reset: 'rst_b', q: 'stage' })
   },
   default: () => {
-    m.addAssign({ in: new Expr('d_q'), out: 'q' })
+    m.addAssign({ in: new Expr('d_q'), out: 'stage' })
   }
 })
-m.inView(['TSSV_TRACE'], () => {
-  m.addBody('always_ff @(posedge clk) $display("q = %0d", q);')
+// A low-latency build drops the output register
+m.views({
+  TSSV_LOW_LATENCY: () => {
+    m.addAssign({ in: new Expr('stage'), out: 'q' })
+  },
+  default: () => {
+    m.addRegister({ d: 'stage', clk: 'clk', reset: 'rst_b', q: 'q' })
+  }
 })
 ```
 
@@ -1918,6 +1923,7 @@ module DefineBuildExample (
     output logic [7:0] q
 );
   logic [7:0] d_q;
+  logic [7:0] stage;
 
   always_ff @(posedge clk or negedge rst_b)
     if (!rst_b) begin
@@ -1927,29 +1933,63 @@ module DefineBuildExample (
     end
 
 `ifdef TSSV_XILINX
-  logic [7:0] x_q;
-  assign q = x_q;
 
   always_ff @(posedge clk or negedge rst_b)
     if (!rst_b) begin
-      x_q <= '0;
+      stage <= '0;
     end else begin
-      x_q <= d_q;
+      stage <= d_q;
     end
 
 `else
-  assign q = d_q;
+  assign stage = d_q;
 
 `endif
 
-`ifdef TSSV_TRACE
-  always_ff @(posedge clk) $display("q = %0d", q);
+`ifdef TSSV_LOW_LATENCY
+  assign q = stage;
+
+`else
+
+  always_ff @(posedge clk or negedge rst_b)
+    if (!rst_b) begin
+      q <= '0;
+    end else begin
+      q <= stage;
+    end
 
 `endif
 
 endmodule
 
 `endif //!DEF__DefineBuildExample__
+```
+
+The views.json it writes beside it, DefineBuildExample.views.json:
+
+```json
+{
+  "module": "DefineBuildExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_XILINX"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_LOW_LATENCY"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_XILINX",
+        "TSSV_LOW_LATENCY"
+      ],
+      "build": "fpga_low_latency"
+    }
+  ]
+}
 ```
 
 ##### inView()
@@ -2804,6 +2844,21 @@ A module that declares port contracts ([addNoCombinationalPathContract](#addnoco
 `<outDir>/<name>.contracts.json`, which holds the wrappers scripts/check-port-contracts.mjs
 lints to check them. It isn't SV, so it isn't among the paths returned.
 
+**Views** ([inView](#inview), [views](#views); `doc/framework/concepts.md` §9). A file that only
+views reach is included under those views' `` `ifdef ``s, so a module with views must be
+built with `USE_INCLUDES`: then a build reads only the files its views need. The returned
+paths are every file, including those only a view needs, so a build that names every file
+reads them all.
+- A module with views also gets `<outDir>/<name>.views.json`: the sets of macros, besides
+  none, that its views are checked with ([defineBuild](#definebuild)). `npm run check:generated-sv`
+  and `npm run lint:sv` lint each top with every set of every module it reaches. It isn't
+  SV, so it isn't among the paths returned.
+- A module that only unlinted views reach ([defineView](#defineview)) is written without the
+  SV-guide check, and its header has one more line, `// tssv: unchecked: ...`, which
+  `npm run check:generated-sv`'s scans skip it by.
+- `options.nullViewDir` names a folder for the null view of each module this call writes
+  that opted into one ([setNullView](#setnullview)).
+
 Generated names must be legal SystemVerilog identifiers, because they name files and macros.
 No two files' names may differ only in case, because they are one file on macOS and Windows.
 Two different modules with the same name are still written as one (#122). Files already in
@@ -2852,7 +2907,7 @@ are constants. The rules:
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `outDir` | `string` | the directory to write to, created if it doesn't exist |
-| `options` | \{ `omit?`: [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[]; `nullViewDir?`: `string`; \} | `omit`: modules written somewhere else, included but not written here |
+| `options` | \{ `omit?`: [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[]; `nullViewDir?`: `string`; \} | `omit`: modules written somewhere else, included but not written here; `nullViewDir`: the folder for the null views ([setNullView](#setnullview)) |
 | `options.omit?` | [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[] | - |
 | `options.nullViewDir?` | `string` | - |
 

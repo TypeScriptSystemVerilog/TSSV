@@ -8,7 +8,7 @@ import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } fro
 import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
-import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
+import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, type ViewsManifest, UNCHECKED_MARKER, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
 
 export { type ViewCondition, type ViewOptions } from './View.js'
 
@@ -617,20 +617,24 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   }
 
   /**
-   * Declares a named build: views that a project defines together, such as a vendor's views and
-   * a trace view. Each module that uses any of them is also checked against the SV guide with the
+   * Declares a named build: views that a project defines together, such as a vendor's view and
+   * a low-latency view. Each module that uses any of them is also checked against the SV guide with the
    * whole set defined, and its `<name>.views.json` lists the build, so CI lints it. A build that
    * defines an unlinted view ({@link defineView}) isn't checked.
    * @param name the build's name, which messages give
    * @param views the views the build defines
    * @throws for an illegal name or view, an empty list, a view named twice, or a name already
    *   defined with other views
-   * @example A trace view that FPGA builds define with the vendor's views
+   * @example A low-latency view that FPGA builds define with the vendor's view
    * {@includeCode ../../doc-examples/core/defineBuild.ts#example}
    *
    * The SystemVerilog it emits:
    *
    * {@includeCode ../../../doc/examples/core/defineBuild/DefineBuildExample.sv}
+   *
+   * The views.json it writes beside it, DefineBuildExample.views.json:
+   *
+   * {@includeCode ../../../doc/examples/core/defineBuild/DefineBuildExample.views.json}
    * @group Views
    */
   static defineBuild (name: string, views: readonly string[]): void {
@@ -2567,6 +2571,21 @@ ${caseAssignments}
    * `<outDir>/<name>.contracts.json`, which holds the wrappers scripts/check-port-contracts.mjs
    * lints to check them. It isn't SV, so it isn't among the paths returned.
    *
+   * **Views** ({@link inView}, {@link views}; `doc/framework/concepts.md` §9). A file that only
+   * views reach is included under those views' `` `ifdef ``s, so a module with views must be
+   * built with `USE_INCLUDES`: then a build reads only the files its views need. The returned
+   * paths are every file, including those only a view needs, so a build that names every file
+   * reads them all.
+   * - A module with views also gets `<outDir>/<name>.views.json`: the sets of macros, besides
+   *   none, that its views are checked with ({@link defineBuild}). `npm run check:generated-sv`
+   *   and `npm run lint:sv` lint each top with every set of every module it reaches. It isn't
+   *   SV, so it isn't among the paths returned.
+   * - A module that only unlinted views reach ({@link defineView}) is written without the
+   *   SV-guide check, and its header has one more line, `// tssv: unchecked: ...`, which
+   *   `npm run check:generated-sv`'s scans skip it by.
+   * - `options.nullViewDir` names a folder for the null view of each module this call writes
+   *   that opted into one ({@link setNullView}).
+   *
    * Generated names must be legal SystemVerilog identifiers, because they name files and macros.
    * No two files' names may differ only in case, because they are one file on macOS and Windows.
    * Two different modules with the same name are still written as one (#122). Files already in
@@ -2610,7 +2629,8 @@ ${caseAssignments}
    *   it. A sync reset doesn't count. Each waiver must name such a flop. A module marked as a
    *   testbench (`markTestbench()`, `tssv/lib/tb/testbench`) is exempt.
    * @param outDir the directory to write to, created if it doesn't exist
-   * @param options `omit`: modules written somewhere else, included but not written here
+   * @param options `omit`: modules written somewhere else, included but not written here;
+   *   `nullViewDir`: the folder for the null views ({@link setNullView})
    * @returns the paths written, each after every file it includes, so this module's is last
    * @throws `writeSystemVerilogFiles: <name> was imported with addSystemVerilogSubmodule(), ...`
    * when called on an imported module, and `writeSystemVerilogFiles: <top> can't omit ...` for an
@@ -2719,11 +2739,16 @@ ${caseAssignments}
         else for (const under of conditional.get(file) ?? []) includes.push({ file, under })
       }
       const check = linted.has(m.name)
-      units.push({ kind: 'module', name: m.name, file: `${m.name}.sv`, usedBy, contents: () => guardSVFile(m.name, includes, m.applyFormatter(m.moduleSystemVerilog(check)), generatedHeader(m.name, m.origin)) })
+      const header = generatedHeader(m.name, m.origin) + (check ? '' : `${UNCHECKED_MARKER}\n`)
+      units.push({ kind: 'module', name: m.name, file: `${m.name}.sv`, usedBy, contents: () => guardSVFile(m.name, includes, m.applyFormatter(m.moduleSystemVerilog(check)), header) })
       if (m.contracts.length > 0) manifests.push(m)
+      const sets = check ? viewSets(m.viewGroups) : []
+      if (sets.length > 0) viewManifests.push({ module: m.name, lint: sets })
     }
     // The modules with port contracts, each of which gets a <name>.contracts.json
     const manifests: Module[] = []
+    // The linted modules with views, each of which gets a <name>.views.json
+    const viewManifests: ViewsManifest[] = []
     visit(this)
     const unreached = [...omit].filter(m => !omitted.has(m)).map(m => m.name)
     if (unreached.length > 0) {
@@ -2752,13 +2777,14 @@ ${caseAssignments}
     // Generate everything before writing anything, so a failure leaves no partial output
     const files = units.map(u => ({ path: join(outDir, u.file), sv: u.contents() }))
     const contractFiles = manifests.map(m => ({ path: join(outDir, `${m.name}.contracts.json`), json: JSON.stringify(m.contractManifest(), null, 2) + '\n' }))
+    const viewFiles = viewManifests.map(v => ({ path: join(outDir, `${v.module}.views.json`), json: JSON.stringify(v, null, 2) + '\n' }))
     const nullViewDir = options.nullViewDir
     const nullFiles = nullViewDir === undefined
       ? []
       : nullViews.map(m => ({ path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, [], m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }))
     mkdirSync(outDir, { recursive: true })
     for (const { path, sv } of files) writeFileSync(path, sv)
-    for (const { path, json } of contractFiles) writeFileSync(path, json)
+    for (const { path, json } of [...contractFiles, ...viewFiles]) writeFileSync(path, json)
     if (nullViewDir !== undefined && nullFiles.length > 0) mkdirSync(nullViewDir, { recursive: true })
     for (const { path, sv } of nullFiles) writeFileSync(path, sv)
     return files.map(f => f.path)

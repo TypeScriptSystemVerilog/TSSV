@@ -25,6 +25,10 @@
 # Every lint passes the common waivers file, doc/rtl-style/sv-style/common_waivers.vlt (SV guide,
 # section 8).
 #
+# A unit that reaches a module with views is linted once more for each set of macros in the
+# <name>.views.json beside it (scripts/view-sets.mjs, doc/framework/concepts.md §9), and its label
+# names the set.
+#
 # Prints Verilator's output for each failure. Exits 0 if all pass, 1 if any fail.
 
 cd "$(dirname "$0")/.." || exit 1
@@ -39,6 +43,9 @@ fi
 passed=0
 failures=()
 declare -A grouped
+# Each lint unit's label, in order, and its lint arguments, one per line, for the runs with views
+units=()
+declare -A unit_args
 
 # dut_dir <dir>: the DUT folder of build folder <dir>, if it has one that exists
 dut_dir() {
@@ -69,6 +76,8 @@ while IFS= read -r -d '' filelist; do
   while IFS= read -r line; do
     [[ $line == *.sv ]] && grouped[$(realpath -m --relative-to=. "$dir/$line")]=1
   done < <(grep -v -e '^[[:space:]]*//' -e '^[[:space:]]*-' "$filelist")
+  units+=("$filelist")
+  unit_args[$filelist]=$(printf '%s\n' +define+USE_INCLUDES "+incdir+$dir" -F "$filelist")
   lint "$filelist" +define+USE_INCLUDES "+incdir+$dir" -F "$filelist"
 done < <(find sv-examples -path sv-examples/rtl_style_ts -prune -o -name "*.f" -print0 | sort -z)
 
@@ -93,8 +102,19 @@ done
 for file in "${svfiles[@]}"; do
   [[ -n ${grouped[$file]} || -n ${included[$file]} ]] && continue
   dut=$(dut_dir "$(dirname "$file")")
+  units+=("$file")
+  unit_args[$file]=$(printf '%s\n' +define+USE_INCLUDES "+incdir+$(dirname "$file")" ${dut:+"+incdir+$dut"} "$file")
   lint "$file" +define+USE_INCLUDES "+incdir+$(dirname "$file")" ${dut:+"+incdir+$dut"} "$file"
 done
+
+# Each unit again, with each set of views it reaches
+if [ ${#units[@]} -gt 0 ]; then
+  while IFS=$'\t' read -r unit label defines; do
+    mapfile -t args <<<"${unit_args[$unit]}"
+    read -ra define_args <<<"$defines"
+    lint "$unit ($label)" "${args[@]}" "${define_args[@]}"
+  done < <(node scripts/view-sets.mjs "${units[@]}")
+fi
 
 echo ""
 echo "$passed passed, ${#failures[@]} failed"

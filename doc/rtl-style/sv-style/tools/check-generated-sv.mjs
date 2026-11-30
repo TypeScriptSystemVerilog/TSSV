@@ -16,6 +16,12 @@
 // file outside sv-examples/, such as a hand-written testbench in verilatorTB/, isn't generated SV
 // and isn't checked.
 //
+// Views (doc/framework/concepts.md §9): a unit that reaches a module with views is linted once
+// more for each set of macros in the <name>.views.json beside it (viewSets() in
+// ../../tools/verilator.mjs), and a finding from such a run names its set. A module that only
+// views with lint off reach carries the header line `// tssv: unchecked: ...`
+// (Module.writeSystemVerilogFiles()): it isn't checked, as an imported file isn't.
+//
 // The scans run on each .sv file. SYN-1 skips the modules a test script marked as testbenches
 // (ts/src/tb/testbench.ts).
 //
@@ -27,7 +33,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { includeDirs, lint, lintTops, requirePinnedVerilator } from '../../tools/verilator.mjs'
+import { defineFlags, includeDirs, lint, lintTops, requirePinnedVerilator, viewSets } from '../../tools/verilator.mjs'
 import { scanFile } from './sv-scans.mjs'
 
 const OUT = 'sv-examples'
@@ -50,7 +56,9 @@ const repoPath = (p) => relative('.', resolve(p))
 // doesn't apply to it, as it doesn't to a file outside sv-examples/. It is still linted, through
 // the parent that includes it.
 const imported = (p) => statSync(p).isFile() && readFileSync(p, 'utf8').startsWith('`ifndef SVIMPORT__')
-const inScope = (p) => p.startsWith(`${OUT}/`) && !Object.keys(LEFT_OUT).some((e) => p.startsWith(e)) && !imported(p)
+// A module that only views with lint off reach: its header has the line `// tssv: unchecked: ...`
+const unchecked = (p) => statSync(p).isFile() && /^\/\/ tssv: unchecked:/m.test(readFileSync(p, 'utf8'))
+const inScope = (p) => p.startsWith(`${OUT}/`) && !Object.keys(LEFT_OUT).some((e) => p.startsWith(e)) && !imported(p) && !unchecked(p)
 
 const generated = readdirSync(OUT, { recursive: true }).map((p) => join(OUT, p)).filter(inScope).sort()
 const svFiles = generated.filter((p) => p.endsWith('.sv'))
@@ -66,35 +74,45 @@ const record = (file, finding, line) => {
   found.get(file).push(line === undefined ? finding : `${finding} (line ${line})`)
 }
 
-// Lint units, grouped as lint-sv.sh groups them
+// Lint units, grouped as lint-sv.sh groups them. `sources` are the .sv files the unit names,
+// which its view sets come from.
 const grouped = new Set()
 const units = []
 for (const filelist of filelists) {
+  const sources = []
   for (const line of readFileSync(filelist, 'utf8').split('\n').map((l) => l.trim())) {
-    if (line.endsWith('.sv') && !line.startsWith('//') && !line.startsWith('-')) grouped.add(repoPath(join(dirname(filelist), line)))
+    if (line.endsWith('.sv') && !line.startsWith('//') && !line.startsWith('-')) sources.push(repoPath(join(dirname(filelist), line)))
   }
-  units.push({ label: filelist, files: [], flags: [`+incdir+${dirname(filelist)}`, '-F', filelist] })
+  for (const s of sources) grouped.add(s)
+  units.push({ label: filelist, files: [], sources, flags: [`+incdir+${dirname(filelist)}`, '-F', filelist] })
 }
 for (const file of lintTops(svFiles).filter((f) => !grouped.has(f))) {
-  units.push({ label: file, files: [file], flags: includeDirs(file).map((d) => `+incdir+${d}`) })
+  units.push({ label: file, files: [file], sources: [file], flags: includeDirs(file).map((d) => `+incdir+${d}`) })
 }
 
-const seen = new Set() // a file in two units reports the same warning twice
+const seen = new Set() // a file in two units, or two sets of views, reports the same warning twice
+let runs = 0
 for (const unit of units) {
-  const { errors, out } = lint(unit.files, unit.flags)
-  if (errors.length > 0) {
-    fail(`${unit.label}: Verilator error\n    ${errors.join('\n    ')}`)
-    continue
-  }
-  for (const m of out.matchAll(/^%Warning-(\w+):(?: ([^:\n]+):(\d+):(\d+):)? (.*)$/gm)) {
-    const [, code, path, line, col, message] = m
-    const file = path === undefined ? unit.label : repoPath(path)
-    if (!inScope(file)) continue
-    const finding = `LINT-1 ${code}: ${message}`
-    const key = `${file}:${line}:${col} ${finding}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    record(file, finding, line)
+  // No view defined, then each set of views the unit reaches
+  for (const set of [undefined, ...viewSets(unit.sources)]) {
+    runs++
+    const suffix = set === undefined ? '' : ` (${set.label})`
+    const { errors, out } = lint(unit.files, set === undefined ? unit.flags : [...unit.flags, ...defineFlags(set)])
+    if (errors.length > 0) {
+      fail(`${unit.label}${suffix}: Verilator error\n    ${errors.join('\n    ')}`)
+      continue
+    }
+    // A warning line, `%Warning-<code>: [<path>:<line>:<col>:] <message>`, capturing each part
+    for (const m of out.matchAll(/^%Warning-(\w+):(?: ([^:\n]+):(\d+):(\d+):)? (.*)$/gm)) {
+      const [, code, path, line, col, message] = m
+      const file = path === undefined ? unit.label : repoPath(path)
+      if (!inScope(file)) continue
+      const finding = `LINT-1 ${code}: ${message}`
+      const key = `${file}:${line}:${col} ${finding}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      record(file, finding + suffix, line)
+    }
   }
 }
 
@@ -110,5 +128,5 @@ for (const file of [...new Set([...svFiles, ...found.keys()])].sort()) {
   for (const finding of findings.sort()) fail(`${file}: ${finding}`)
 }
 
-console.log(`\n${units.length} lint units, ${svFiles.length} files scanned, ${total} findings in ${found.size} files; ${failed} failed (Verilator ${pin})`)
+console.log(`\n${units.length} lint units (${runs} runs, with each set of views), ${svFiles.length} files scanned, ${total} findings in ${found.size} files; ${failed} failed (Verilator ${pin})`)
 process.exit(failed > 0 ? 1 : 0)

@@ -5,19 +5,21 @@
  * ViewTop is shaped like #232's harness: a simulation-only check whose `fail` is tied to 0 in every
  * other build, a vendor view with a view nested in it, and RTL for either of two vendors.
  *
- * Test 1: ViewTop lints clean under -Wall with each set of views defined, and with none
+ * Test 1: ViewTop lints clean under -Wall with each set of views defined, and with none, and
+ *         ViewTop.views.json lists the sets CI lints it with
  * Test 2: what the SV looks like: one `ifdef chain per group, the OR list repeated, a register in
  *         a view in an always_ff of its own, a file reached only through views included under them
  * Test 3: a build without TSSV_SIM never reads the simulation-only check's file
  * Test 4: activeViews, and the errors: a signal used outside its view, a port in a view
  * Test 5: a view with lint off (#232): a module reached only through it is written unchecked,
- *         and the same module reached from the top level throws
+ *         with the unchecked marker, and the same module reached from the top level throws
  * Test 6: the null view: Heavy's stub, and both ways a build picks it up in place of Heavy
  * Test 7: the view examples under doc/examples/core/ (`npm run docs:examples`) lint clean with
  *         each set of their views defined, and with none
- * Test 8: named builds: a build's set is checked, and its error names the build; a set that
- *         compiles the same RTL as one already checked isn't checked again; a build with an
- *         unlinted view isn't checked; defineBuild()'s argument errors
+ * Test 8: named builds: a build's set is checked, and its error names the build, and
+ *         views.json lists it; a set that compiles the same RTL as one already checked isn't
+ *         checked again; a build with an unlinted view isn't checked; defineBuild()'s argument
+ *         errors
  */
 import { Module, Expr, TSSV_ROOT, type TSSVParameters, type ViewCondition } from 'tssv/lib/core/TSSV'
 import { Memory } from 'tssv/lib/interfaces/Memory'
@@ -142,6 +144,16 @@ if (haveVerilator) {
 } else {
   console.log('SKIP: Verilator lints (verilator not found)')
 }
+// The sets CI lints ViewTop with besides none: each linted branch's. TSSV_SIM is unlinted
+const manifest = JSON.parse(readFileSync(`${OUT}/ViewTop.views.json`, 'utf8'))
+const wantManifest = { module: 'ViewTop', lint: [{ defines: ['TSSV_XILINX'] }, { defines: ['TSSV_XILINX', 'TSSV_ULTRASCALE'] }, { defines: ['TSSV_ALTERA'] }] }
+check('ViewTop.views.json lists each linted branch\'s set, and not TSSV_SIM\'s',
+  JSON.stringify(manifest) === JSON.stringify(wantManifest), JSON.stringify(manifest))
+check('a module without views gets no views.json', !existsSync(`${OUT}/RangeCheck.views.json`))
+const marker = "// tssv: unchecked: only views that aren't linted reach this module"
+check('the module only TSSV_SIM reaches is marked unchecked, and the others aren\'t',
+  readFileSync(`${OUT}/SimRangeCheck.sv`, 'utf8').split('\n').includes(marker) &&
+    !readFileSync(`${OUT}/RangeCheck.sv`, 'utf8').includes(marker) && !readFileSync(`${OUT}/FpgaRangeCheck.sv`, 'utf8').includes(marker))
 
 // ---- Test 2: the emitted SV ---------------------------------------------------------------
 // Lines of the file, each trimmed, to compare runs of them
@@ -248,6 +260,7 @@ class SimOnlyTop extends Module {
 }
 const simOnlyError = errorOf(() => new SimOnlyTop(true).writeSystemVerilogFiles(`${OUT}/sim_only`))
 check('a module reached only through a view with lint off is written without the SV-guide check', simOnlyError === '', simOnlyError)
+check('it carries the unchecked marker', readFileSync(`${OUT}/sim_only/SloppyCheck.sv`, 'utf8').split('\n').includes(marker))
 const checkedError = errorOf(() => new SimOnlyTop(false).writeSystemVerilogFiles(`${OUT}/errors/checked`))
 check('the same module reached from the top level is checked, and fails RST-5', checkedError.includes('SloppyCheck') && checkedError.includes('RST-5'), checkedError)
 // A linted view is checked with its macro defined, and the error names the macro
@@ -355,7 +368,7 @@ const EXAMPLES: Array<{ example: string, top: string, sets: string[][] }> = [
   { example: 'activeViews', top: 'ActiveViewsExample', sets: [['TSSV_SIM']] },
   { example: 'activeViews', top: 'ActiveViewsNestedExample', sets: [['TSSV_XILINX'], ['TSSV_XILINX', 'TSSV_ULTRASCALE']] },
   { example: 'defineView', top: 'DefineViewExample', sets: [['TSSV_SIM']] },
-  { example: 'defineBuild', top: 'DefineBuildExample', sets: [['TSSV_XILINX'], ['TSSV_TRACE'], ['TSSV_XILINX', 'TSSV_TRACE']] },
+  { example: 'defineBuild', top: 'DefineBuildExample', sets: [['TSSV_XILINX'], ['TSSV_LOW_LATENCY'], ['TSSV_XILINX', 'TSSV_LOW_LATENCY']] },
   { example: 'setNullView', top: 'NullViewExample', sets: [] }
 ]
 if (haveVerilator) {
@@ -375,49 +388,67 @@ if (haveVerilator) {
 // Builds are declared for every module, so this test comes last: the modules above were written
 // before any build existed.
 /**
- * Two independent views, TSSV_XILINX and TSSV_TRACE. Raw text in the Xilinx view has a flop with
- * no reset (RST-5) that only a build with both macros compiles
+ * A register stage, d_q to q, that a low-latency build drops, and an x_q output that a Xilinx
+ * build registers. When `rst5` is set, raw text in the Xilinx view has a flop with no reset
+ * (RST-5) that only a build with both macros compiles. Each view alone lints clean
  */
-class TraceOnXilinx extends Module {
-  constructor () {
-    super({ name: 'TraceOnXilinx' })
-    this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT }
-    this.addRegister({ d: 'd', clk: 'clk', reset: 'rst_b', q: 'q' })
-    this.inView(['TSSV_XILINX'], () => {
-      this.addSignal('t', { width: 8 })
-      this.addBody('`ifdef TSSV_TRACE\nalways_ff @(posedge clk) t <= d;\n`else\nassign t = d;\n`endif')
+class LowLatencyStage extends Module {
+  constructor (rst5: boolean) {
+    super({ name: rst5 ? 'LowLatencyNoReset' : 'LowLatencyStage' })
+    this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT, x_q: BYTE_OUT }
+    this.addSignal('d_q', { width: 8 })
+    this.addRegister({ d: 'd', clk: 'clk', reset: 'rst_b', q: 'd_q' })
+    this.views({
+      TSSV_LOW_LATENCY: () => { this.addAssign({ in: new Expr('d_q'), out: 'q' }) },
+      default: () => { this.addRegister({ d: 'd_q', clk: 'clk', reset: 'rst_b', q: 'q' }) }
     })
-    this.inView(['TSSV_TRACE'], () => {
-      this.addBody('always_ff @(posedge clk) $display("q = %0d", q);')
+    this.views({
+      TSSV_XILINX: () => {
+        if (rst5) this.addBody('`ifdef TSSV_LOW_LATENCY\nalways_ff @(posedge clk) x_q <= d;\n`else\nassign x_q = ~d;\n`endif')
+        else this.addRegister({ d: 'd', clk: 'clk', reset: 'rst_b', q: 'x_q' })
+      },
+      default: () => { this.addAssign({ in: new Expr('d'), out: 'x_q' }) }
     })
   }
 }
 check('without a build, a module is checked with each branch\'s set only',
-  errorOf(() => new TraceOnXilinx().writeSystemVerilogFiles(`${OUT}/builds/none`)) === '')
+  errorOf(() => new LowLatencyStage(true).writeSystemVerilogFiles(`${OUT}/builds/none`)) === '')
 // A build with the simulation-only view isn't checked: TSSV_SIM is unlinted (Test 1)
-Module.defineBuild('sim_xilinx_trace', ['TSSV_SIM', 'TSSV_XILINX', 'TSSV_TRACE'])
+Module.defineBuild('sim_fpga', ['TSSV_SIM', 'TSSV_XILINX', 'TSSV_LOW_LATENCY'])
 check('a build that defines an unlinted view isn\'t checked',
-  errorOf(() => new TraceOnXilinx().writeSystemVerilogFiles(`${OUT}/builds/unlinted`)) === '')
-Module.defineBuild('fpga_trace', ['TSSV_XILINX', 'TSSV_TRACE'])
-const buildError = errorOf(() => new TraceOnXilinx().writeSystemVerilogFiles(`${OUT}/builds/fpga_trace`))
+  errorOf(() => new LowLatencyStage(true).writeSystemVerilogFiles(`${OUT}/builds/unlinted`)) === '')
+Module.defineBuild('fpga_low_latency', ['TSSV_XILINX', 'TSSV_LOW_LATENCY'])
+const buildError = errorOf(() => new LowLatencyStage(true).writeSystemVerilogFiles(`${OUT}/builds/errors`))
 check('a build\'s set is checked, and its error names the build',
-  buildError.includes('RST-5') && buildError.endsWith('(in build fpga_trace: TSSV_XILINX, TSSV_TRACE defined)'), buildError)
-// XilinxNoReset (Test 5) uses TSSV_XILINX only, so fpga_trace compiles the same RTL in it as
-// TSSV_XILINX alone, and isn't run again: the error still names the branch's set
+  buildError.includes('RST-5') && buildError.endsWith('(in build fpga_low_latency: TSSV_XILINX, TSSV_LOW_LATENCY defined)'), buildError)
+new LowLatencyStage(false).writeSystemVerilogFiles(`${OUT}/builds/fpga_low_latency`)
+const buildManifest = JSON.parse(readFileSync(`${OUT}/builds/fpga_low_latency/LowLatencyStage.views.json`, 'utf8'))
+check('views.json lists the build, and not the build with an unlinted view',
+  JSON.stringify(buildManifest.lint) === JSON.stringify([{ defines: ['TSSV_LOW_LATENCY'] }, { defines: ['TSSV_XILINX'] }, { defines: ['TSSV_XILINX', 'TSSV_LOW_LATENCY'], build: 'fpga_low_latency' }]),
+  JSON.stringify(buildManifest))
+if (haveVerilator) {
+  const dir = `${OUT}/builds/fpga_low_latency`
+  for (const defines of [[], ['TSSV_XILINX'], ['TSSV_LOW_LATENCY'], ['TSSV_XILINX', 'TSSV_LOW_LATENCY']]) {
+    const run = verilator([...lintArgs, '--top-module', 'LowLatencyStage', '+define+USE_INCLUDES', ...defineArgs(defines), `+incdir+${dir}`, `${dir}/LowLatencyStage.sv`])
+    check(`LowLatencyStage lints clean with ${defines.length === 0 ? 'no view' : defines.join(' and ')} defined`, run.ok, run.out)
+  }
+}
+// XilinxNoReset (Test 5) uses TSSV_XILINX only, so fpga_low_latency compiles the same RTL in
+// it as TSSV_XILINX alone, and isn't run again: the error still names the branch's set
 Module.defineBuild('xilinx', ['TSSV_XILINX'])
 const sameError = errorOf(() => new XilinxNoReset().writeSystemVerilogFiles(`${OUT}/builds/same`))
 check('a set that compiles the same RTL as one already checked isn\'t checked again',
   sameError.endsWith('(with TSSV_XILINX defined)'), sameError)
 check('defineBuild throws for a name that isn\'t an identifier',
-  errorOf(() => { Module.defineBuild('fpga-trace', ['TSSV_XILINX']) }).includes('"fpga-trace" is not a legal build name'))
+  errorOf(() => { Module.defineBuild('fpga-low-latency', ['TSSV_XILINX']) }).includes('"fpga-low-latency" is not a legal build name'))
 check('defineBuild throws for a build with no views',
   errorOf(() => { Module.defineBuild('empty', []) }).includes('build empty has no views'))
 check('defineBuild throws for a view named twice',
   errorOf(() => { Module.defineBuild('twice', ['TSSV_XILINX', 'TSSV_XILINX']) }).includes('build twice names TSSV_XILINX twice'))
 check('defineBuild throws for a name already defined with other views',
-  errorOf(() => { Module.defineBuild('fpga_trace', ['TSSV_XILINX']) }).includes('build fpga_trace is already defined, as TSSV_XILINX, TSSV_TRACE'))
+  errorOf(() => { Module.defineBuild('fpga_low_latency', ['TSSV_XILINX']) }).includes('build fpga_low_latency is already defined, as TSSV_XILINX, TSSV_LOW_LATENCY'))
 check('defineBuild takes the same build again',
-  errorOf(() => { Module.defineBuild('fpga_trace', ['TSSV_XILINX', 'TSSV_TRACE']) }) === '')
+  errorOf(() => { Module.defineBuild('fpga_low_latency', ['TSSV_XILINX', 'TSSV_LOW_LATENCY']) }) === '')
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

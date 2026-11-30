@@ -73,8 +73,8 @@ export function defineView (name: string, options: ViewOptions): void {
 }
 
 /**
- * Declares a named build: views that a project defines together, such as a vendor's views and a
- * trace view. Every module that uses any of them is checked with the whole set too, and CI lints
+ * Declares a named build: views that a project defines together, such as a vendor's view and a
+ * low-latency view. Every module that uses any of them is checked with the whole set too, and CI lints
  * it (`<name>.views.json`).
  * @param name the build's name, for messages
  * @param views the views it defines
@@ -156,6 +156,20 @@ export function branchDefines (groups: readonly ViewGroup[], base: readonly stri
     }
   }
   return sets
+}
+
+/**
+ * The header line of a module that only unlinted views reach: written without the SV-guide check,
+ * and skipped by `npm run check:generated-sv`'s scans, which match this line
+ */
+export const UNCHECKED_MARKER = "// tssv: unchecked: only views that aren't linted reach this module"
+
+/** what `<name>.views.json` holds: the sets of macros, besides none, to lint a module's views with */
+export interface ViewsManifest {
+  /** the module */
+  module: string
+  /** each set of macros; a named build's set carries its name */
+  lint: ViewSet[]
 }
 
 /** One set of macros a module with views is checked with */

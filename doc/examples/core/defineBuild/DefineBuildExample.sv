@@ -10,6 +10,7 @@ module DefineBuildExample (
     output logic [7:0] q
 );
   logic [7:0] d_q;
+  logic [7:0] stage;
 
 
   always_ff @(posedge clk or negedge rst_b)
@@ -20,23 +21,30 @@ module DefineBuildExample (
     end
 
 `ifdef TSSV_XILINX
-  logic [7:0] x_q;
-  assign q = x_q;
 
   always_ff @(posedge clk or negedge rst_b)
     if (!rst_b) begin
-      x_q <= '0;
+      stage <= '0;
     end else begin
-      x_q <= d_q;
+      stage <= d_q;
     end
 
 `else
-  assign q = d_q;
+  assign stage = d_q;
 
 `endif
 
-`ifdef TSSV_TRACE
-  always_ff @(posedge clk) $display("q = %0d", q);
+`ifdef TSSV_LOW_LATENCY
+  assign q = stage;
+
+`else
+
+  always_ff @(posedge clk or negedge rst_b)
+    if (!rst_b) begin
+      q <= '0;
+    end else begin
+      q <= stage;
+    end
 
 `endif
 
