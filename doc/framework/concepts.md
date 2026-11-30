@@ -474,7 +474,7 @@ SV written by hand that instantiates a generated design, such as a test's lint w
 testbench, uses the same layout: its file includes the design's top file under `USE_INCLUDES`
 (`ts/test/models/guardSV.ts`), so it is built the same way. `scripts/lint-sv.sh` and
 `npm run check:generated-sv` lint each file under `sv-examples/` that no other file includes,
-with `USE_INCLUDES` defined. `ts/test/test_perModuleFiles.ts` lints the files with Verilator
+with `USE_INCLUDES` defined, and again with each set of views it reaches (§9). `ts/test/test_perModuleFiles.ts` lints the files with Verilator
 both ways, and with both at once so that every file is reached twice.
 
 **Imported SV** (§8) isn't a generated file, so it never gets a `DEF__` guard. Each file an
@@ -735,6 +735,158 @@ export const NOC_ROOT = projectRoot('TSSV_NOC_ROOT', import.meta.url)
   `IpXactComponent`'s parameters, which are printed as comments, should be written
   `'$TSSV_ROOT/...'`. An absolute path there differs on every machine.
 
+## 9. Views: RTL that only some builds compile
+
+A module can emit RTL under `` `ifdef ``, so that a build compiles it only when the build defines
+a macro: a *view* (#109, #247). A simulation-only check, a vendor's primitive and a
+low-latency register path are views. The `add*` calls don't change: a call made inside a view's
+scope is in that view, and a module with no view is emitted as §7 says. The reference's
+[Views](../reference/Base.md#views) group has an example of each member, with the SV it emits.
+The design, and the alternatives that were considered, are in
+[`doc/ideas/scoped-views-spike.md`](../ideas/scoped-views-spike.md).
+
+### The API
+
+| Member | What it does |
+|---|---|
+| [`inView(views, build)`](../reference/Base.md#inview) | Runs `build`; each `add*` call in it is in a scope that any one of `views` selects. Emits `` `ifdef A ``, or `` `ifdef A `` / `` `elsif B `` with the RTL repeated |
+| [`views({ A, B, default })`](../reference/Base.md#views-1) | One scope per key, one of which is compiled: `` `ifdef A `` / `` `elsif B `` / `` `else ``. `default` is compiled when no other key is defined, and usually ties off what the others drive |
+| [`activeViews`](../reference/Base.md#activeviews) | The conditions of the current scope, outermost first, for framework code such as a harness's `check()` |
+| [`Module.defineView(name, { lint })`](../reference/Base.md#defineview) | Declares how a view is checked. A view never declared is linted |
+| [`Module.defineBuild(name, views)`](../reference/Base.md#definebuild) | Declares a named build: views that a project defines together |
+| [`setNullView({ ties })`](../reference/Base.md#setnullview) | Opts a module into a null view, which `writeSystemVerilogFiles(dir, { nullViewDir })` writes |
+
+A view's name is its macro, so it must be a legal macro name. Ports can't be declared in a view,
+since a module's ports are the same in every build: an interface port in a view throws.
+
+### How a view is emitted
+
+- **Layout.** The module's top-level RTL comes first, laid out as §7 says. Then, before
+  `endmodule`, comes one region for each `inView()` or `views()` call, in call order. Each branch
+  holds its scope's declarations, then its body, its `always_ff` blocks, its instances, and the
+  regions of the calls nested in it.
+- **Nesting.** A call made inside a view's scope opens its region inside that view's branch, so
+  its RTL needs both macros.
+- **A list of views** repeats the RTL under `` `ifdef A `` / `` `elsif B ``. SV-2023's
+  `` `ifdef (A || B) `` would be shorter, but `verible-verilog-syntax` rejects it.
+- **`views()` compiles one branch.** A build that defines two of its keys gets the first. Two
+  separate `inView()` calls compile both.
+- **Registers.** Each scope keeps its own `always_ff` blocks (§6), so registers from different
+  views never share one.
+
+### What a view can see
+
+- **A name declared in a view is used only there**, or in the views nested in it. A use anywhere
+  else throws, naming where the name was declared:
+  `Leak: signal x is declared in view TSSV_XILINX, so it can't be used outside it (addRegister())`.
+  `Expr` and `addBody()` text isn't resolved, so a name in raw text is caught by the lint of each
+  view instead (below).
+- **Names are unique across a module's views**, even in sibling branches that are never compiled
+  together. The module has one table of names, and freeing a name in its sibling branches would
+  need a table per scope. So `u_ram` in both branches of one `views()` throws:
+  `submodule with instance name u_ram already exists: a name is unique across a module's views,
+  even in branches that are never compiled together (doc/framework/concepts.md §9)`. Name each
+  branch's instance for its view, such as `u_ram_xilinx` and `u_ram`. A testbench that probes it
+  then needs the path of the build it runs.
+- **Constants** (`addConstSignal()`, and a `bigint` bound to a submodule port) are shared:
+  - A constant declared in a view moves out to the enclosing scope when that scope uses it too.
+  - A sibling view gets a copy of its own, `<name>_v2`: one shared at the top level would be
+    unused in a build with neither view, and `-Wall` would fail.
+  - A named constant used beside the view that declared it throws.
+- **A port that only views use** is unused in a build without them, and `-Wall` fails. Generation
+  doesn't catch it; the lint of each view does. Gather the port into an `unused_*` net in the
+  `default` branch, as SV-guide code does with any unused input.
+
+### Includes: build with `USE_INCLUDES`
+
+A file that only views reach is included under those views' conditions, and a file that the top
+level reaches is included unconditionally. A build that leaves a view's macro undefined never
+reads the view's files, so a synthesizable build never reads a simulation-only check.
+
+**A module with views must be built with `USE_INCLUDES`** (§7). Without it, a build names every
+file, and `writeSystemVerilogFiles()` returns every path, including the files only a view needs.
+
+### Checks for each view
+
+- **The SV-guide check** (§7) parses the module with `verible-verilog-syntax`, which reads an
+  `` `ifdef `` with every macro undefined. So a module with views is checked once with no macro
+  defined, then once per set of macros with `` `define `` lines before its text:
+  - each branch's set, such as `TSSV_XILINX`, then `TSSV_XILINX` with `TSSV_ULTRASCALE` for a
+    nested branch;
+  - each named build that defines a view the module uses.
+
+  Two sets that compile the same RTL in the module run once. An error names its set:
+  `... (with TSSV_XILINX defined)`, or `... (in build fpga_low_latency: TSSV_XILINX,
+  TSSV_LOW_LATENCY defined)`.
+- **Unlinted views.** `Module.defineView('TSSV_SIM', { lint: false })` leaves a view out of the
+  checks: a set that defines it, a build included, isn't checked or linted. A module that only
+  unlinted views reach is written without the SV-guide check, and its file header gets one more
+  line, `// tssv: unchecked: only views that aren't linted reach this module`.
+  `npm run check:generated-sv` leaves such a file out, as it does an imported file. The same
+  module reached from linted RTL is checked. #232's simulation-only checks are built on this.
+- **A linted view must pass the SV guide**, SYN-1 included: no `$display` or `initial` in it.
+- **Named builds.** `Module.defineBuild('fpga_low_latency', ['TSSV_XILINX',
+  'TSSV_LOW_LATENCY'])` declares views that a project builds together, so their combination is
+  checked too. Builds are declared for every module, as views are.
+
+### `<name>.views.json` and CI
+
+`writeSystemVerilogFiles()` writes `<outDir>/<name>.views.json` beside each linted module with
+views. It lists the sets of macros that the module is checked with, besides none, each named
+build's with its name:
+
+```json
+{
+  "module": "DefineBuildExample",
+  "lint": [
+    { "defines": ["TSSV_XILINX"] },
+    { "defines": ["TSSV_LOW_LATENCY"] },
+    { "defines": ["TSSV_XILINX", "TSSV_LOW_LATENCY"], "build": "fpga_low_latency" }
+  ]
+}
+```
+
+(The file itself puts each macro on a line of its own.) `npm run check:generated-sv` and
+`npm run lint:sv` lint each unit with no view defined, then once with each set listed by a
+module that the unit reaches through its includes (`viewSets()` in
+`doc/rtl-style/tools/verilator.mjs`). A finding from a set's run names the set. A project's own
+lint scripts need the same reading of `views.json`.
+
+To lint one set by hand:
+
+1. Generate the SV: `node out/test/test_<Name>.js`.
+2. Read the module's sets: `cat sv-examples/<dir>/<Module>.views.json`.
+3. Lint the top with one set, here `TSSV_XILINX`:
+
+   ```bash
+   verilator --lint-only -Wall doc/rtl-style/sv-style/common_waivers.vlt \
+     --top-module <Top> +define+USE_INCLUDES +define+TSSV_XILINX \
+     +incdir+sv-examples/<dir> sv-examples/<dir>/<Top>.sv
+   ```
+
+### The null view
+
+A *null view* is a stub of a whole module: the same ports and `DEF__<name>__` guard, each output
+tied to a constant and the inputs gathered into `unused_inputs`, and nothing below it. A module
+opts in with `setNullView({ ties })`. `writeSystemVerilogFiles(dir, { nullViewDir })` writes the
+stub of each opted-in module it reaches to `<nullViewDir>/<name>.sv`, beside the generated files
+in `dir`. The stub has the file header of §7.
+
+- **Interface ports.** The stub declares an interface port as the module does, and treats its
+  signals by its modport: outputs are tied, inputs and inouts gathered. A tie names an interface
+  output as `<port>.<signal>`. The stub includes its interfaces' files under `USE_INCLUDES`, and
+  they are in `dir`.
+- **How a build picks the stub up**, in place of the module and everything below it:
+  - **The include path:** `+define+USE_INCLUDES +incdir+<nullViewDir> +incdir+<dir> <dir>/<top>.sv`.
+    The parent's `` `include "<name>.sv" `` finds the stub first. The reverse order picks the real
+    module, so the order is what selects.
+  - **Reading it first:** name `<nullViewDir>/<name>.sv` before the other files, with or without
+    `USE_INCLUDES`. Its guard makes the real file's definition empty. Without `USE_INCLUDES` the
+    build still reads the files below the module, but nothing instantiates them.
+- **Tools.** `ts/test/test_views.ts` checks both routes with Verilator 5.052, for plain and
+  interface ports. Vivado is unchecked: its `` `include `` search order decides whether the
+  include path route works there (#252).
+
 ## Where to go next
 
 | To | Read |
@@ -745,3 +897,4 @@ export const NOC_ROOT = projectRoot('TSSV_NOC_ROOT', import.meta.url)
 | Add an interface class | [adding-an-interface.md](../interfaces/adding-an-interface.md) |
 | Write the SV text that `add*Always()` and `addBody()` take | [`doc/rtl-style/sv-style/sv-coding-style.md`](../rtl-style/sv-style/sv-coding-style.md) |
 | Simulate the output | [simulation.md](simulation.md) |
+| Emit RTL that only some builds compile | §9 above, and the reference's [Views](../reference/Base.md#views) group |

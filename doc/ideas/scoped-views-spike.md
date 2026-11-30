@@ -1,10 +1,17 @@
 # Scoped Views Spike
 
-> Status: Proposal (#109). The prototype is on branch
+> Status: Implemented by #247, from the prototype on branch
 > [`spike/109-scoped-target-views-prototype`](https://github.com/TypeScriptSystemVerilog/TSSV/tree/spike/109-scoped-target-views-prototype)
-> (commits `cba0ba4`, `cb39f4d`, `e42e41c` and `992317c`). It is not merged. The implementation
-> is a follow-up Task. Scope: the API, the emission rule for each open point in #109, the null
-> view, and the alternatives considered.
+> (commits `cba0ba4`, `cb39f4d`, `e42e41c` and `992317c`). `doc/framework/concepts.md` §9
+> describes the code. Where #247 differs from this proposal:
+> - names stay unique across a module's views, sibling branches included (§7.1);
+> - a module with views must be built with `USE_INCLUDES` (§7.2);
+> - the views built together are named builds, `Module.defineBuild()` (§9, item 5);
+> - generated files have #242's header, and the null view has interface ports;
+> - Vivado is #252.
+>
+> Scope: the API, the emission rule for each open point in #109, the null view, and the
+> alternatives considered.
 
 **Where the examples come from.** Each example is a builder example on the prototype branch:
 
