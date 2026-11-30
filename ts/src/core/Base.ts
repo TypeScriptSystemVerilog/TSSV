@@ -722,19 +722,33 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * Opts this module into a null view: a stub with the same ports and include guard, which
    * {@link writeSystemVerilogFiles} writes to `options.nullViewDir` when it is given. A build that
    * reads the stub first, or finds it first on `+incdir+`, uses it in place of the module and
-   * reads nothing below it.
-   * @param options `ties`: the value each output is tied to, by port name; the default is 0
-   * @throws `<module>: null view: ...` for a tie that names no output port
+   * reads nothing below it but the interfaces of its ports.
+   *
+   * Each output is tied to a constant, and the inputs are gathered into one `unused_inputs` net.
+   * An interface port's signals are tied or gathered by the directions its modport gives them;
+   * the stub includes the interface's file, as the module's own file does.
+   * @param options `ties`: the value each output is tied to; the default is 0. A key is a port's
+   *   name, or `<port>.<signal>` for an output signal of an interface port
+   * @throws `<module>: null view: ...` for a tie that names no output port. A tie on an
+   *   interface signal is checked when the null view is written, since the interface may be
+   *   added after this call
    * @example A stub with one output tied to 1
    * {@includeCode ../../doc-examples/core/setNullView.ts#example}
    *
    * The null view it writes, null/NullViewExample.sv:
    *
    * {@includeCode ../../../doc/examples/core/setNullView/null/NullViewExample.sv}
+   * @example An interface port, its outputs tied through its modport
+   * {@includeCode ../../doc-examples/core/setNullView.ts#interface-ports}
+   *
+   * The null view it writes, null/MemoryServer.sv:
+   *
+   * {@includeCode ../../../doc/examples/core/setNullView/null/MemoryServer.sv}
    * @group Views
    */
   setNullView (options: { ties?: Record<string, bigint> } = {}): void {
     for (const port of Object.keys(options.ties ?? {})) {
+      if (port.includes('.')) continue // an interface signal: checked when the null view is written
       if (this.IOs[port]?.direction !== 'output') throw Error(`${this.name}: null view: ${port} is not an output port`)
     }
     this.nullView = { ties: { ...options.ties } }
@@ -2781,7 +2795,11 @@ ${caseAssignments}
     const nullViewDir = options.nullViewDir
     const nullFiles = nullViewDir === undefined
       ? []
-      : nullViews.map(m => ({ path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, [], m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }))
+      : nullViews.map(m => {
+        // The stub includes the files of its interface ports, which are in outDir, as the module's own file does
+        const includes = [...new Set(m.ports().interfaces.map(i => `${i.type}.sv`))]
+        return { path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, includes, m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }
+      })
     mkdirSync(outDir, { recursive: true })
     for (const { path, sv } of files) writeFileSync(path, sv)
     for (const { path, json } of [...contractFiles, ...viewFiles]) writeFileSync(path, json)
@@ -2793,25 +2811,36 @@ ${caseAssignments}
   /**
    * This module's null view, `module <name> ... endmodule`, unformatted, after checking it: the
    * same ports, each output tied to its {@link setNullView} value, and the inputs gathered into
-   * one `unused_inputs` net, which Verilator's unused check skips by its name.
+   * one `unused_inputs` net, which Verilator's unused check skips by its name. An interface
+   * port's signals are outputs or inputs as its modport says; an `inout` is gathered.
    */
   private nullViewSystemVerilog (): string {
-    const ties = this.nullView?.ties ?? {}
-    const ports = Object.entries(this.IOs)
-    if (Object.values(this.interfaces).some(i => i.role)) {
-      throw Error(`${this.name}: null view: interface ports aren't supported yet`)
-    }
-    const header = ports.map(([key, io]) => {
-      if (io.isArray) throw Error(`${key}: Array IOs not supported`)
+    const ties = { ...this.nullView?.ties }
+    const { plain, interfaces } = this.ports()
+    const header = plain.map(({ name }) => {
+      const io = this.IOs[name]
+      if (io.isArray) throw Error(`${name}: Array IOs not supported`)
       const range = (io.width ?? 0) > 1 ? `[${Number(io.width) - 1}:0]` : ''
-      return `${io.direction} ${io.type ?? 'logic'}${io.isSigned ? ' signed' : ''} ${range} ${key}`
+      return `${io.direction} ${io.type ?? 'logic'}${io.isSigned ? ' signed' : ''} ${range} ${name}`
     })
-    const literal = (io: IOSignal, value: bigint): string => value === 0n
+    for (const { port, type } of interfaces) header.push(`${type}.${this.interfaces[port].role} ${port}`)
+    // Every port signal, by the name the stub uses for it: `<port>` or `<port>.<signal>`
+    const signals = [
+      ...plain,
+      ...interfaces.flatMap(({ port, signals }) => signals.map(sig => ({ ...sig, name: `${port}.${sig.name}` })))
+    ]
+    for (const key of Object.keys(ties)) {
+      if (!key.includes('.')) continue
+      if (signals.find(sig => sig.name === key)?.direction !== 'output') {
+        throw Error(`${this.name}: null view: ${key} is not an output signal of an interface port`)
+      }
+    }
+    const literal = (sig: { width: number, isSigned: boolean }, value: bigint): string => value === 0n
       ? "'0"
-      : `${value < 0n ? '-' : ''}${io.width ?? 1}'${io.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
-    const assigns = ports.filter(([, io]) => io.direction === 'output')
-      .map(([key, io]) => `   assign ${key} = ${literal(io, ties[key] ?? 0n)};`)
-    const inputs = ports.filter(([, io]) => io.direction !== 'output').map(([key]) => key)
+      : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
+    const assigns = signals.filter(sig => sig.direction === 'output')
+      .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.name] ?? 0n)};`)
+    const inputs = signals.filter(sig => sig.direction !== 'output').map(sig => sig.name)
     const sink = inputs.length === 0
       ? []
       : ['   logic unused_inputs;', `   assign unused_inputs = &{1'b0, ${inputs.join(', ')}, 1'b0};`]
@@ -2823,7 +2852,7 @@ ${caseAssignments}
 ${[...sink, ...assigns].join('\n')}
 endmodule
 `
-    checkModule({ name: this.name, signals: { ...this.IOs }, interfaces: [], resetBindings: [], resetWaivers: [], testbench: false }, sv)
+    checkModule({ name: this.name, signals: { ...this.IOs }, interfaces: interfaces.map(i => i.port), resetBindings: [], resetWaivers: [], testbench: false }, sv)
     return sv
   }
 

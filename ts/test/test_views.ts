@@ -13,7 +13,8 @@
  * Test 4: activeViews, and the errors: a signal used outside its view, a port in a view
  * Test 5: a view with lint off (#232): a module reached only through it is written unchecked,
  *         with the unchecked marker, and the same module reached from the top level throws
- * Test 6: the null view: Heavy's stub, and both ways a build picks it up in place of Heavy
+ * Test 6: the null view: Heavy's stub, and both ways a build picks it up in place of Heavy;
+ *         MemoryServer's, whose interface port's outputs are tied through its modport
  * Test 7: the view examples under doc/examples/core/ (`npm run docs:examples`) lint clean with
  *         each set of their views defined, and with none
  * Test 8: named builds: a build's set is checked, and its error names the build, and
@@ -349,6 +350,73 @@ if (haveVerilator) {
   // The reverse order on the include path picks the real Heavy: the order is what selects
   const reverse = reads(['+define+USE_INCLUDES', `+incdir+${GEN}`, `+incdir+${NULL}`, `${GEN}/NullTop.sv`])
   check('the generated folder ahead of the null one compiles the real Heavy', !reverse.stub && reverse.real && reverse.leaf, JSON.stringify(reverse))
+}
+
+// A null view with an interface port: MemoryServer serves a read-only memory bus. Its stub ties
+// the modport's outputs, READY to 1 and DATA_RD to 0, and gathers its inputs
+const ROM_BUS = { type: 'rd_only' } as const
+class MemoryServer extends Module {
+  constructor (ties: Record<string, bigint> = { 'mem.READY': 1n }) {
+    super({ name: 'MemoryServer' })
+    this.IOs = { clk: CLK, rst_b: RST }
+    this.setNullView({ ties })
+    this.addInterface('mem', new Memory(ROM_BUS, 'inward'))
+    this.addRegister({ d: 'mem.ADDR', clk: 'clk', reset: 'rst_b', en: 'mem.RE', q: 'mem.DATA_RD' })
+    this.addAssign({ in: new Expr("1'b1"), out: 'mem.READY' })
+  }
+}
+/** Reads MemoryServer through a local bus */
+class MemoryTop extends Module {
+  constructor () {
+    super({ name: 'MemoryTop' })
+    this.IOs = {
+      clk: CLK,
+      rst_b: RST,
+      re: { direction: 'input' },
+      addr: { direction: 'input', width: 32 },
+      data: { direction: 'output', width: 32 },
+      ready: { direction: 'output' }
+    }
+    this.addInterface('bus', new Memory(ROM_BUS))
+    this.addSubmodule('u_server', new MemoryServer(), { clk: 'clk', rst_b: 'rst_b', mem: 'bus' }, false)
+    this.addAssign({ in: new Expr('addr'), out: 'bus.ADDR' })
+    this.addAssign({ in: new Expr('re'), out: 'bus.RE' })
+    this.addAssign({ in: new Expr('bus.DATA_RD'), out: 'data' })
+    this.addAssign({ in: new Expr('bus.READY'), out: 'ready' })
+  }
+}
+const MEM_GEN = `${OUT}/null_view_interface/gen`
+const MEM_NULL = `${OUT}/null_view_interface/null`
+const memFiles = new MemoryTop().writeSystemVerilogFiles(MEM_GEN, { nullViewDir: MEM_NULL })
+const memStub = readFileSync(`${MEM_NULL}/MemoryServer.sv`, 'utf8')
+// The sink: `&{1'b0, clk, rst_b, mem.ADDR, mem.RE, 1'b0}`, the plain inputs, then the modport's
+const memSink = /&\{1'b0, clk, rst_b, mem\.ADDR, mem\.RE, 1'b0\}/
+// Each include line's file: `include "<file>", capturing <file>
+const includeLine = /`include "([^"]+)"/g
+check('a null view with an interface port declares it through its modport, ties its outputs and gathers its inputs',
+  memStub.includes('memory_rd_only_32_32.inward mem') && memStub.includes("assign mem.READY = 1'd1;") &&
+    memStub.includes("assign mem.DATA_RD = '0;") && memSink.test(memStub), memStub)
+check('it includes its interface\'s file, and nothing else',
+  [...memStub.matchAll(includeLine)].map(m => m[1]).join(', ') === 'memory_rd_only_32_32.sv', memStub)
+check('a tie on an interface signal that isn\'t an output throws when the null view is written',
+  errorOf(() => { new MemoryServer({ 'mem.ADDR': 1n }).writeSystemVerilogFiles(`${OUT}/errors/null_tie`, { nullViewDir: `${OUT}/errors/null_tie_null` }) })
+    .includes('MemoryServer: null view: mem.ADDR is not an output signal of an interface port'))
+if (haveVerilator) {
+  const memReads = (args: string[]): { stub: boolean, real: boolean } => {
+    const text = verilator(['-E', ...args]).out
+    return { stub: text.includes('assign unused_inputs'), real: text.includes('mem.DATA_RD <=') }
+  }
+  const memRoutes: Array<{ label: string, args: string[] }> = [
+    { label: '+incdir+ route', args: ['+define+USE_INCLUDES', `+incdir+${MEM_NULL}`, `+incdir+${MEM_GEN}`, `${MEM_GEN}/MemoryTop.sv`] },
+    { label: 'read-first route with USE_INCLUDES', args: ['+define+USE_INCLUDES', `+incdir+${MEM_GEN}`, `${MEM_NULL}/MemoryServer.sv`, `${MEM_GEN}/MemoryTop.sv`] },
+    { label: 'read-first route without USE_INCLUDES', args: [`${MEM_NULL}/MemoryServer.sv`, ...memFiles] }
+  ]
+  for (const { label, args } of memRoutes) {
+    const r = memReads(args)
+    check(`interface null view, ${label}: compiles the stub, not the real MemoryServer`, r.stub && !r.real, JSON.stringify(r))
+    const lint = verilator([...lintArgs, '--top-module', 'MemoryTop', ...args])
+    check(`interface null view, ${label}: lints clean`, lint.ok, lint.out)
+  }
 }
 
 // ---- Test 7: the view examples lint clean -------------------------------------------------
