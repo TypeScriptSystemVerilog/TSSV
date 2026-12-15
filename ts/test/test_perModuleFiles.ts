@@ -60,7 +60,7 @@ function definitions (sv: string): Set<string> {
   for (const line of sv.split('\n')) {
     // `module` or `interface` at the start of a line, then the identifier it defines, captured.
     // An instantiation is indented and starts with the module's name, so it doesn't match.
-    const m = /^(?:module|interface)\s+([A-Za-z_][A-Za-z0-9_$]*)/.exec(line)
+    const m = /^(?:module|interface|package)\s+([A-Za-z_][A-Za-z0-9_$]*)/.exec(line)
     if (m !== null) names.add(m[1])
   }
   return names
@@ -186,12 +186,14 @@ const expected = ['memory_rd_only_32_32', 'Leaf_8', 'Leaf_16', 'MidA', 'plain_im
 check('one file per module and interface', sorted(new Set(text.keys())) === sorted(new Set(expected)),
   `files: ${sorted(new Set(text.keys()))}`)
 for (const [name, sv] of text) {
-  check(`${name}.sv defines ${name} and nothing else`, sorted(definitions(sv)) === name,
-    `defines: ${sorted(definitions(sv))}`)
+  // An interface's file defines its package, named as the file, and its SV interface, `<name>_intf`
+  const defs = sorted(definitions(sv))
+  check(`${name}.sv defines ${name} and nothing else`, defs === name || defs === sorted(new Set([name, `${name}_intf`])),
+    `defines: ${defs}`)
 }
 const defined = new Set([...text.values()].flatMap(sv => [...definitions(sv)]))
 check('together the files define every module and interface the design reaches',
-  sorted(defined) === sorted(new Set(expected)), `defined: ${sorted(defined)}`)
+  sorted(defined) === sorted(new Set([...expected, 'memory_rd_only_32_32_intf'])), `defined: ${sorted(defined)}`)
 check('the top file is returned last', files[files.length - 1] === `${OUT}/Top.sv`, files.join(', '))
 
 // ---- Test 2: guards, includes and order ---------------------------------------------------

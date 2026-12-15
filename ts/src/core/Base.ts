@@ -8,6 +8,7 @@ import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } fro
 import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
+import { SVType, Enum, PackedUnion, SV_KEYWORDS, typeClosure } from './Types.js'
 
 export type { ResetWaiver } from './ModuleCheck.js'
 
@@ -69,7 +70,7 @@ export type SVAttributes = Record<string, string | number | bigint | true>
  */
 export interface baseSignal {
   /** the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by {@link Module.addConstSignal} */
-  type?: 'wire' | 'reg' | 'const logic' | 'logic' | 'enum'
+  type?: 'wire' | 'reg' | 'const logic' | 'logic' | 'enum' | SVType
   /** the width in bits; default 1. A width over 1 is declared `[width-1:0]` */
   width?: number
   /**
@@ -371,6 +372,16 @@ export class Interface {
    * file's file header. Set it as on a module class ({@link Module.spec}).
    */
   static spec?: string
+  /**
+   * Spike #255: a class that sets this takes a `name` in its parameters, which is then its whole
+   * SV name (TSSV #179's opt-in, extended to interfaces). Any other class throws on a `name`.
+   */
+  static takesName?: boolean
+  /**
+   * Spike #255: the parameters written as localparams beyond the default (numbers, bigints and
+   * booleans), and the ones left out
+   */
+  static localparams?: { add?: string[], omit?: string[] }
   /** @internal where this interface came from, for its generated file's file header */
   readonly origin: Origin
   /**
@@ -385,68 +396,228 @@ export class Interface {
     this.role = role
     this.signals = signals
     this.origin = originOf(new.target, Interface)
+    if (params.name !== undefined && new.target.takesName !== true) {
+      throw Error(`${new.target.name}: takes no name parameter; a class opts in with static takesName = true`)
+    }
   }
 
   /**
-   * The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
-   * instances bind only if their names match, so two `Memory` instances with different
-   * `DATA_WIDTH`s are different types.
-   * @returns the SV interface type's name, e.g. `memory_bidi_32_32`
+   * Spike #255: the package's types, by name. Assigning them links each type to this interface
+   * object, so a use anywhere names it `<package>::<type>` and includes this interface's file.
+   */
+  get types (): Record<string, SVType> { return interfaceTypes.get(this) ?? {} }
+  set types (types: Record<string, SVType>) {
+    for (const [key, t] of Object.entries(types)) {
+      if (key !== t.name) throw Error(`${this.name}: types.${key} holds type ${t.name}; the key must be the type's name`)
+      if (t.owner !== undefined && t.owner !== this) {
+        throw Error(`${this.name}: type ${t.name} already belongs to ${t.owner.interfaceName()}`)
+      }
+      t.owner = this
+    }
+    interfaceTypes.set(this, types)
+  }
+
+  /**
+   * The package's name, and the file's: `name`, then each parameter value, joined with `_`; or the
+   * `name` parameter of a class that takes it. Two instances bind only if their names match, so
+   * two `Memory` instances with different `DATA_WIDTH`s are different types.
+   * @returns the expanded name, e.g. `memory_bidi_32_32`
    */
   interfaceName (): string {
+    if (typeof this.params.name === 'string') return this.params.name
     const vName = `${this.name}_${Object.values(this.params).join('_')}`
     return vName
   }
+
+  /** Spike #255: the SV interface's name, `<interfaceName()>_intf` */
+  svInterfaceName (): string {
+    return `${this.interfaceName()}_intf`
+  }
+
+  /** whether the file holds an SV interface: only if the interface declares signals */
+  hasSVInterface (): boolean {
+    return Object.keys(this.signals).length > 0
+  }
+
+  /**
+   * Every other interface whose package this one's types or signals use: the files its file
+   * includes
+   */
+  packageDependencies (): Interface[] {
+    const deps: Interface[] = []
+    const add = (t: SVType): void => {
+      const o = t.owner
+      if (o instanceof Interface && o !== this && !deps.includes(o)) deps.push(o)
+    }
+    for (const t of typeClosure(Object.values(this.types))) add(t)
+    for (const sig of Object.values(this.signals)) {
+      if (sig?.type instanceof SVType) for (const t of typeClosure([sig.type])) add(t)
+    }
+    return deps
+  }
+
+  /** the names the package declares: its types, enum members and constants */
+  packageNames (): Set<string> {
+    const names = new Set<string>()
+    for (const t of Object.values(this.types)) {
+      names.add(t.name)
+      if (t instanceof Enum) for (const m of Object.keys(t.members)) names.add(m)
+    }
+    for (const c of localparams(this.params, (this.constructor as typeof Interface).localparams, new Set(), this.interfaceName()).names) names.add(c)
+    return names
+  }
+}
+
+/** Spike #255: each interface object's types, kept outside the class so mapped types of it still match */
+const interfaceTypes = new WeakMap<Interface, Record<string, SVType>>()
+
+/** Spike #255: SV text for a signal's type, `logic` by default */
+function sigTypeText (sig: baseSignal): string {
+  if (sig.type instanceof SVType) return sig.type.qualifiedName()
+  return sig.type ?? 'logic'
+}
+
+/** Spike #255: a signal's width, from its type if it has one */
+export function sigWidth (sig: baseSignal | undefined): number {
+  if (sig === undefined) return 1
+  if (sig.type instanceof SVType) return sig.type.width
+  return Number(sig.width ?? 1)
+}
+
+/** Spike #255: module names that two different modules share, reported once (#122) */
+const reportedModuleCollisions = new Set<string>()
+
+/** Spike #255: localparams written so far that a module or package left out, reported once */
+const reportedLocalparams = new Set<string>()
+
+/**
+ * Spike #255: the localparams of a parameter bag: numbers, bigints and booleans by default, plus
+ * `ask.add`, minus `ask.omit`. A name that isn't a legal identifier, is an SV keyword or is in
+ * `taken` is left out and reported.
+ */
+function localparams (params: TSSVParameters, ask: { add?: string[], omit?: string[] } | undefined, taken: Set<string>, where: string): { lines: string[], names: string[] } {
+  const lines: string[] = []
+  const names: string[] = []
+  for (const key of Object.keys(params).sort()) {
+    if (key === 'name') continue
+    const value = params[key]
+    if (value === undefined || ask?.omit?.includes(key) === true) continue
+    let decl: string | undefined
+    if (typeof value === 'boolean') {
+      decl = `localparam bit ${key} = 1'b${value ? 1 : 0};`
+    } else if (typeof value === 'bigint' || (typeof value === 'number' && Number.isInteger(value))) {
+      const v = BigInt(value)
+      if (v >= 0n && v < (1n << 32n)) {
+        decl = `localparam int unsigned ${key} = ${v};`
+      } else if (v < 0n && v >= -(1n << 31n)) {
+        decl = `localparam int ${key} = ${v};`
+      } else {
+        const mag = v < 0n ? -v : v
+        const w = Math.max(mag.toString(2).length + (v < 0n ? 1 : 0), 1)
+        decl = v < 0n
+          ? `localparam logic signed [${w - 1}:0] ${key} = -${w}'sd${mag};`
+          : `localparam logic [${w - 1}:0] ${key} = ${w}'h${mag.toString(16)};`
+      }
+    } else if (ask?.add?.includes(key) === true) {
+      if (typeof value === 'string') {
+        if (/["\\\r\n]/.test(value)) throw Error(`${where}: string parameter ${key} has a quote, backslash or newline`)
+        decl = `localparam string ${key} = "${value}";`
+      } else if (Array.isArray(value) && value.every(e => typeof e === 'bigint' || (typeof e === 'number' && Number.isInteger(e) && e >= 0))) {
+        decl = `localparam int unsigned ${key} [${value.length}] = '{${value.map(e => String(e)).join(', ')}};`
+      } else {
+        throw Error(`${where}: parameter ${key} can't be written as a localparam`)
+      }
+    }
+    if (decl === undefined) continue
+    const problem = !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)
+      ? 'not a legal identifier'
+      : SV_KEYWORDS.has(key) ? 'an SV keyword' : taken.has(key) ? 'already a name in its scope' : undefined
+    if (problem !== undefined) {
+      const tag = `${where}.${key}`
+      if (!reportedLocalparams.has(tag)) {
+        reportedLocalparams.add(tag)
+        console.warn(`TSSV #255 prototype: ${where}: parameter ${key} not written as a localparam: ${problem}`)
+      }
+      continue
+    }
+    lines.push(decl)
+    names.push(key)
+  }
+  return { lines, names }
+}
+
+/** Spike #255: the localparams inside the waiver that a module or package may use none of */
+function localparamBlock (lines: string[], indent: string): string {
+  if (lines.length === 0) return ''
+  return [`${indent}/* verilator lint_off UNUSEDPARAM */`, ...lines.map(l => indent + l), `${indent}/* verilator lint_on UNUSEDPARAM */`].join('\n') + '\n'
 }
 
 /**
- * The definition of `intf`'s interface, `interface <interfaceName()>; ... endinterface`,
- * unformatted. Internal to emission: `Module.writeSystemVerilogFiles()` writes it to the
- * interface's own file.
+ * The text of `intf`'s file inside its guard (spike #255, spec §4.1): the parameter comment, the
+ * package `<interfaceName()>` with its constants and types, and, if it declares signals, its SV
+ * interface `<interfaceName()>_intf`. Unformatted. Internal to emission:
+ * `Module.writeSystemVerilogFiles()` writes it to the interface's own file.
  */
-function interfaceSystemVerilog (intf: Interface): string {
-  const signalArray: string[] = []
-  Object.keys(intf.signals).forEach((key) => {
-    const thisSignal = intf.signals[key]
-    if (thisSignal) {
-      if (Object.keys(thisSignal.attributes ?? {}).length > 0) {
-        throw Error(`${intf.name}.${key}: attributes are not supported on interface signals`)
-      }
-      let rangeString = ''
-      const signString = (thisSignal.isSigned) ? ' signed' : ''
-      if ((thisSignal.width || 0) > 1) {
-        rangeString = `[${Number(thisSignal.width) - 1}:0]`
-      }
-      signalArray.push(`${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}`)
-    }
-  })
-  const signalString: string = `   ${signalArray.join(';\n   ')}`
+function interfaceSystemVerilog (intf: Interface, paramComment: string): string {
+  const pkg = intf.interfaceName()
+  const typeNames = new Set<string>()
+  for (const t of Object.values(intf.types)) {
+    typeNames.add(t.name)
+    if (t instanceof Enum) for (const m of Object.keys(t.members)) typeNames.add(m)
+  }
+  const constants = localparams(intf.params, (intf.constructor as typeof Interface).localparams, typeNames, pkg)
+  const own = typeClosure(Object.values(intf.types)).filter(t => t.owner === intf)
+  const padding = own.flatMap(t => t instanceof PackedUnion ? t.padding.map(p => `  // ${t.name}: ${p}`) : [])
+  const packageText = [
+    `package ${pkg};`,
+    localparamBlock(constants.lines, '  ').trimEnd(),
+    ...padding,
+    ...own.map(t => '  ' + t.definition())
+  ].filter(l => l !== '').join('\n') + '\nendpackage\n'
 
-  let modportsString: string = ''
-  for (const modport in intf.modports) {
-    const thisModport = intf.modports[modport]
-    const modportArray: string[] = []
-    Object.keys(thisModport).forEach((name) => {
-      modportArray.push(`      ${thisModport[name]} ${name}`)
+  let interfaceText = ''
+  if (intf.hasSVInterface()) {
+    const signalArray: string[] = []
+    Object.keys(intf.signals).forEach((key) => {
+      const thisSignal = intf.signals[key]
+      if (thisSignal) {
+        if (Object.keys(thisSignal.attributes ?? {}).length > 0) {
+          throw Error(`${intf.name}.${key}: attributes are not supported on interface signals`)
+        }
+        let rangeString = ''
+        const signString = (thisSignal.isSigned) ? ' signed' : ''
+        if (!(thisSignal.type instanceof SVType) && (thisSignal.width || 0) > 1) {
+          rangeString = `[${Number(thisSignal.width) - 1}:0]`
+        }
+        signalArray.push(`${sigTypeText(thisSignal)}${signString} ${rangeString} ${key}`)
+      }
     })
-    modportsString += `
+    let modportsString: string = ''
+    for (const modport in intf.modports) {
+      const thisModport = intf.modports[modport]
+      const modportArray: string[] = []
+      Object.keys(thisModport).forEach((name) => {
+        modportArray.push(`      ${thisModport[name]} ${name}`)
+      })
+      modportsString += `
     modport ${modport} (
 ${modportArray.join(',\n')}
-    );           
+    );
 `
-  }
-  const verilog = `
-interface ${intf.interfaceName()};
+    }
+    interfaceText = `
+/* verilator lint_off DECLFILENAME */
+interface ${intf.svInterfaceName()};
 
-${signalString};
+   ${signalArray.join(';\n   ')};
 
 ${modportsString}
 
 endinterface
-        
+/* verilator lint_on DECLFILENAME */
 `
-
-  return verilog
+  }
+  return `${paramComment}${packageText}${interfaceText}`
 }
 
 /** A module's interface instances, by instance name */
@@ -522,6 +693,63 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * A class that only inherits a spec from the class it extends gets no Spec line.
    */
   static spec?: string
+
+  /**
+   * Spike #255: the parameters written as localparams beyond the default (numbers, bigints and
+   * booleans), and the ones left out
+   */
+  static localparams?: { add?: string[], omit?: string[] }
+
+  // Spike #255: the packages this module's own text names, declared with usePackage()
+  private readonly usedPackages: Interface[] = []
+  // Spike #255: noInterfacePorts is on
+  private blasted = false
+  // Spike #255: the module has been added to a parent or written, so its ports are fixed
+  private portsFixed = false
+
+  /**
+   * Spike #255: declares that this module's own text names `intf`'s package: its constants, types
+   * or enum members. The module's file then includes the interface's file. The helper's `ref()`
+   * writes a name in full, `<package>::<name>`, and throws on a name the package doesn't hold.
+   * @param intf the interface object whose package the text uses
+   * @returns the helper
+   * @group Spike 255
+   */
+  usePackage (intf: Interface): { ref: (name: string) => string } {
+    if (!this.usedPackages.includes(intf)) this.usedPackages.push(intf)
+    return {
+      ref: (name: string): string => {
+        if (!intf.packageNames().has(name)) throw Error(`${this.name}: package ${intf.interfaceName()} holds no ${name}`)
+        return `${intf.interfaceName()}::${name}`
+      }
+    }
+  }
+
+  /**
+   * Spike #255: writes every interface port of this module as one plain port per member of its
+   * modport, and every binding to it member by member (spec §7). Inside, a local instance of the
+   * interface keeps the port's name, so the module's own text doesn't change. Turn it on before the
+   * module is added to a parent or written.
+   * @group Spike 255
+   */
+  setNoInterfacePorts (): void {
+    if (this.portsFixed) throw Error(`${this.name}: setNoInterfacePorts() after the module was added to a parent or written`)
+    this.blasted = true
+  }
+
+  /** Spike #255: whether noInterfacePorts is on */
+  get noInterfacePorts (): boolean { return this.blasted }
+
+  /** Spike #255: the blasted ports of interface port `port`: one per member of its modport */
+  private blastedPorts (port: string, intf: Interface): Array<{ name: string, member: string, direction: PortDirection, signal: Signal }> {
+    const modport = intf.modports?.[intf.role ?? '']
+    if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${String(intf.role)}`)
+    return Object.entries(modport).map(([member, direction]) => {
+      const signal = intf.signals[member]
+      if (signal === undefined) throw Error(`${this.name}.${port}: modport member ${member} is not a signal of ${intf.name}`)
+      return { name: `${port}_${member}`, member, direction, signal }
+    })
+  }
 
   /** @internal where this module came from, for its generated file's file header */
   readonly origin: Origin
@@ -637,17 +865,23 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    */
   ports (): ModulePorts {
     const plain = Object.entries(this.IOs).map(([name, io]) =>
-      ({ name, direction: io.direction, width: Number(io.width ?? 1), isSigned: io.isSigned === true }))
+      ({ name, direction: io.direction, width: sigWidth(io), isSigned: io.isSigned === true }))
     const interfaces: ModulePorts['interfaces'] = []
     for (const [port, intf] of Object.entries(this.interfaces)) {
       if (intf.role === undefined) continue // a local bundle, not a port
       const modport = intf.modports?.[intf.role]
       if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${intf.role}`)
+      if (this.blasted) {
+        for (const b of this.blastedPorts(port, intf)) {
+          plain.push({ name: b.name, direction: b.direction, width: sigWidth(b.signal), isSigned: b.signal.isSigned === true })
+        }
+        continue
+      }
       interfaces.push({
         port,
-        type: intf.interfaceName(),
+        type: intf.svInterfaceName(),
         signals: Object.entries(modport).map(([name, direction]) =>
-          ({ name, direction, width: Number(intf.signals[name]?.width ?? 1), isSigned: intf.signals[name]?.isSigned === true }))
+          ({ name, direction, width: sigWidth(intf.signals[name]), isSigned: intf.signals[name]?.isSigned === true }))
       })
     }
     return { plain, interfaces }
@@ -787,6 +1021,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     createMissing: boolean = false,
     autoWidthExtension: boolean = false): Module {
     if (this.submodules[instanceName] !== undefined) throw Error(`submodule with instance name ${instanceName} already exists`)
+    submodule.portsFixed = true
     const thisModule = {
       module: submodule,
       bindings
@@ -802,6 +1037,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
           } else if (createMissing) {
             const thisIO = submodule.IOs[thisPort]
             this.addSignal(thisPort, {
+              type: thisIO.type instanceof SVType ? thisIO.type : undefined,
               width: thisIO.width,
               isSigned: thisIO.isSigned,
               isClock: thisIO.isClock,
@@ -821,12 +1057,10 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
             if (this.interfaces[_interface]) {
               thisModule.bindings[_interface] = _interface
             } else if (createMissing) {
-              this.addInterface(_interface,
-                new Interface(thisInterface.name,
-                  thisInterface.params,
-                  undefined,
-                  thisInterface.signals)
-              )
+              // Spike #255 (spec §3.3): a bundle of the child's own class, so it keeps its name and types
+              const bundle = Object.assign(Object.create(Object.getPrototypeOf(thisInterface) as object), thisInterface) as Interface
+              bundle.role = undefined
+              this.addInterface(_interface, bundle)
               thisModule.bindings[_interface] = _interface
             } else {
               throw Error(`unbound interface on ${submodule.name}: ${_interface}`)
@@ -846,6 +1080,13 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
           bindings[port] = thisBinding
         }
         const thisSig = this.findSignal(thisBinding, true, this.addSubmodule, true)
+        // Spike #255: a typed port binds only a signal of the same type, by package and type name
+        if (thisPort.type instanceof SVType || thisSig.type instanceof SVType) {
+          const want = thisPort.type instanceof SVType ? thisPort.type.qualifiedName() : 'a plain signal'
+          const got = thisSig.type instanceof SVType ? thisSig.type.qualifiedName() : 'a plain signal'
+          if (want !== got) throw Error(`type mismatch binding ${submodule.name}.${port}: ${want} vs ${got} (${thisBinding.toString()})`)
+          continue
+        }
         if (thisSig.isSigned && (thisPort.isSigned !== true)) {
           throw Error(`Error: signed signals can only be connected to signed ports, port: ${port.toString()}, signal: ${thisBinding.toString()}}`)
         }
@@ -892,7 +1133,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
             throw Error(`Error: binding signal width mismatch, port: ${port.toString()}, signal: ${thisBinding.toString()}}, port width: ${thisPort.width}, signal width: ${thisSig.width}`)
           }
         }
-        if (!(this.bindingRules[thisPort.direction].includes(thisSig.type || 'logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
+        if (!(this.bindingRules[thisPort.direction].includes(thisSig.type ?? 'logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
       } else if (thisInterface && (typeof port === 'string')) {
         const boundName = bindings[port].toString()
         const thisInt = this.interfaces[boundName]
@@ -1183,7 +1424,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${io.q.toString()} is unsupported signal type ${qSig.type}`)
+          throw Error(`${io.q.toString()} is unsupported signal type ${sigTypeText(qSig)}`)
       }
       qName = io.q
     }
@@ -1565,7 +1806,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${sigTypeText(thisSig)}`)
       }
     }
     const clkSig = this.findSignal(io.clk, true, this.addRegister, true)
@@ -1638,7 +1879,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${sigTypeText(thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -1697,7 +1938,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${sigTypeText(thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -2005,7 +2246,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       case 'logic':
         break
       default:
-        throw Error(`${io.out.toString()} is unsupported signal type ${outSig.type}`)
+        throw Error(`${io.out.toString()} is unsupported signal type ${sigTypeText(outSig)}`)
     }
     let defaultString = `{${outSig.width}{1'bx}}`
     if (io.default) {
@@ -2448,9 +2689,55 @@ ${caseAssignments}
       }
       return other.unit.file
     })
+    // Spike #255: each interface's unit, after the units of the packages it uses. One name is only
+    // ever one class and parameter set (#122's check, extended to interfaces), and a cycle between
+    // packages has no file order, so it throws.
+    const interfaceUnits = new Map<string, Interface>()
+    const visitingInterfaces: string[] = []
+    const commenter = Object.create(Module.prototype) as Module
+    const visitInterface = (intf: Interface, usedBy: string): string => {
+      const name = intf.interfaceName()
+      const other = interfaceUnits.get(name)
+      if (other !== undefined) {
+        if (other.constructor !== intf.constructor || canonicalJSON(other.params) !== canonicalJSON(intf.params)) {
+          throw Error(`writeSystemVerilogFiles: two interfaces are named ${name}: ${other.constructor.name} ${canonicalJSON(other.params)} ` +
+            `and ${intf.constructor.name} ${canonicalJSON(intf.params)} (used by ${usedBy})`)
+        }
+        return `${name}.sv`
+      }
+      if (visitingInterfaces.includes(name)) {
+        throw Error(`writeSystemVerilogFiles: packages ${[...visitingInterfaces.slice(visitingInterfaces.indexOf(name)), name].join(' -> ')} ` +
+          'use each other\'s types, and a cycle has no file order')
+      }
+      visitingInterfaces.push(name)
+      const deps = intf.packageDependencies().map(d => visitInterface(d, name))
+      visitingInterfaces.pop()
+      interfaceUnits.set(name, intf)
+      const paramComment = Module.prototype.formatParametersAsVerilogComment.call(commenter, intf.params)
+      units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf, paramComment)), generatedHeader(name, intf.origin)) })
+      return `${name}.sv`
+    }
+    // Spike #255: one object per module name, for the checks below
+    const moduleObjects = new Map<string, Module>()
     // Post-order, so each file lands after everything it includes. A local interface bundle's
     // type is usually defined first by the submodule port it connects, which carries modports.
     const visit = (m: Module, usedBy?: string): void => {
+      m.portsFixed = true
+      const earlier = moduleObjects.get(m.name)
+      if (earlier !== undefined && earlier !== m) {
+        if (earlier.blasted !== m.blasted) {
+          throw Error(`writeSystemVerilogFiles: two modules named ${m.name} differ in noInterfacePorts; one name is blasted everywhere or nowhere`)
+        }
+        if (earlier.constructor !== m.constructor || canonicalJSON(earlier.params) !== canonicalJSON(m.params)) {
+          const tag = `${m.name}`
+          if (!reportedModuleCollisions.has(tag)) {
+            reportedModuleCollisions.add(tag)
+            console.warn(`TSSV #255 prototype: two different modules are named ${m.name} (#122): ${earlier.constructor.name} and ${m.constructor.name}`)
+          }
+        }
+      } else {
+        moduleObjects.set(m.name, m)
+      }
       if (seen.has(`module ${m.name}`)) return
       seen.add(`module ${m.name}`)
       const submoduleFiles: string[] = []
@@ -2466,16 +2753,19 @@ ${caseAssignments}
         }
         for (const file of files) if (!submoduleFiles.includes(file)) submoduleFiles.push(file)
       }
-      const interfaceNames: string[] = []
-      for (const intf of Object.values(m.interfaces)) {
-        const name = intf.interfaceName()
-        if (!seen.has(`interface ${name}`)) {
-          seen.add(`interface ${name}`)
-          units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy: m.name, contents: () => guardSVFile(name, [], this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)) })
-        }
-        if (!interfaceNames.includes(name)) interfaceNames.push(name)
+      // Spike #255: the packages the module uses: its interfaces, the types on its ports and
+      // signals, and the packages its text declares with usePackage()
+      const used: Interface[] = [...Object.values(m.interfaces)]
+      for (const sig of [...Object.values(m.IOs), ...Object.values(m.signals)]) {
+        if (sig?.type instanceof SVType && sig.type.owner instanceof Interface && !used.includes(sig.type.owner)) used.push(sig.type.owner)
       }
-      const includes = [...interfaceNames.map(name => `${name}.sv`), ...submoduleFiles]
+      for (const intf of m.usedPackages) if (!used.includes(intf)) used.push(intf)
+      const interfaceFiles: string[] = []
+      for (const intf of used) {
+        const file = visitInterface(intf, m.name)
+        if (!interfaceFiles.includes(file)) interfaceFiles.push(file)
+      }
+      const includes = [...interfaceFiles, ...submoduleFiles]
       units.push({ kind: 'module', name: m.name, file: `${m.name}.sv`, usedBy, contents: () => guardSVFile(m.name, includes, m.applyFormatter(m.moduleSystemVerilog()), generatedHeader(m.name, m.origin)) })
       if (m.contracts.length > 0) manifests.push(m)
     }
@@ -2547,11 +2837,14 @@ ${caseAssignments}
       let rangeString = ''
       const signString = (this.IOs[key].isSigned) ? ' signed' : ''
       if (this.IOs[key].isArray) throw Error(`${key}: Array IOs not supported`)
-      if ((this.IOs[key].width || 0) > 1) {
+      if (!(this.IOs[key].type instanceof SVType) && (this.IOs[key].width || 0) > 1) {
         rangeString = `[${Number(this.IOs[key].width) - 1}:0]`
       }
-      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${this.IOs[key].type || 'logic'}${signString} ${rangeString} ${key}`)
+      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${sigTypeText(this.IOs[key])}${signString} ${rangeString} ${key}`)
     })
+    // Spike #255 (spec §7.2): a blasted interface port is a plain port per member, a local
+    // instance with the port's name, and an assign per member
+    const blastLines: string[] = []
     Object.keys(this.interfaces).forEach((key) => {
       const thisInterface = this.interfaces[key]
       if (thisInterface.role) {
@@ -2570,12 +2863,22 @@ ${caseAssignments}
                         IOArray.push(`${thisModports[name]} ${thisSignal.type || 'logic'}${signString} ${rangeString} ${name}`)
                     })
                     */
-          IOArray.push(`${thisInterface.interfaceName()}.${thisInterface.role} ${key}`)
+          if (this.blasted) {
+            for (const b of this.blastedPorts(key, thisInterface)) {
+              const range = !(b.signal.type instanceof SVType) && sigWidth(b.signal) > 1 ? ` [${sigWidth(b.signal) - 1}:0]` : ''
+              const sign = b.signal.isSigned === true ? ' signed' : ''
+              IOArray.push(`${b.direction} ${sigTypeText(b.signal)}${sign}${range} ${b.name}`)
+              blastLines.push(b.direction === 'input' ? `   assign ${key}.${b.member} = ${b.name};` : `   assign ${b.name} = ${key}.${b.member};`)
+            }
+            signalArray.push(`${thisInterface.svInterfaceName()} ${key}()`)
+          } else {
+            IOArray.push(`${thisInterface.svInterfaceName()}.${thisInterface.role} ${key}`)
+          }
         } else {
           throw Error(`${thisInterface.name} has role/modport inconsistency`)
         }
       } else {
-        signalArray.push(`${thisInterface.interfaceName()} ${key}()`)
+        signalArray.push(`${thisInterface.svInterfaceName()} ${key}()`)
       }
     })
     const IOString: string = `   ${IOArray.join(',\n   ')}`
@@ -2588,7 +2891,7 @@ ${caseAssignments}
         let arrayString = ''
         let valueString = ''
         const signString = (thisSignal.isSigned) ? ' signed' : ''
-        if ((thisSignal.width || 0) > 1) {
+        if (!(thisSignal.type instanceof SVType) && (thisSignal.width || 0) > 1) {
           rangeString = `[${Number(thisSignal.width) - 1}:0]`
         }
         if (thisSignal.isArray && ((thisSignal.isArray || 0) > 1)) {
@@ -2604,11 +2907,12 @@ ${caseAssignments}
             valueString = ` = ${value.toString()}`
           }
         }
-        signalArray.push(`${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}${arrayString}${valueString}`)
+        signalArray.push(`${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${sigTypeText(thisSignal)}${signString} ${rangeString} ${key}${arrayString}${valueString}`)
       }
     })
     let signalString: string = `   ${signalArray.join(';\n   ')}`
     if (signalArray.length > 0) signalString += ';'
+    if (blastLines.length > 0) signalString += '\n' + blastLines.join('\n')
 
     let generatedBody = ''
     for (const sensitivity in this.registerBlocks) {
@@ -2665,6 +2969,15 @@ ${functionalAssigments.join('\n')}
       let paramsBind = ''
       const bindingsArray: string[] = []
       for (const binding in thisSubmodule.bindings) {
+        const childIntf = thisSubmodule.module.interfaces[binding]
+        if (thisSubmodule.module.blasted && childIntf?.role !== undefined) {
+          // Spike #255 (spec §7.3): a blasted child's interface port, member by member
+          const bound = thisSubmodule.bindings[binding].toString()
+          for (const b of thisSubmodule.module.blastedPorts(binding, childIntf)) {
+            bindingsArray.push(`        .${b.name}(${bound}.${b.member})`)
+          }
+          continue
+        }
         bindingsArray.push(`        .${binding}(${thisSubmodule.bindings[binding].toString()})`)
       }
       const vParamsArray: string[] = []
@@ -2703,7 +3016,7 @@ ${bindingsArray.join(',\n')}
    (
 ${IOString}
    );
-${opt(this.formatParametersAsVerilogComment(this.params))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
+${opt(this.formatParametersAsVerilogComment(this.params))}${opt(this.moduleLocalparams())}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
 ${opt(this.body)}${opt(generatedBody)}
 endmodule
 `
@@ -2716,9 +3029,15 @@ endmodule
         if (module.IOs[port]?.isReset) resetBindings.push({ instance, port, binding: bindings[port].toString() })
       }
     }
+    const checkSignals: ModuleTable['signals'] = {}
+    for (const [k, v] of Object.entries({ ...this.IOs, ...this.signals })) {
+      if (v === undefined) continue
+      const entry: ModuleTable['signals'][string] = { direction: 'direction' in v ? v.direction : undefined, type: v.type instanceof SVType ? 'logic' : v.type, isReset: v.isReset }
+      checkSignals[k] = entry
+    }
     checkModule({
       name: this.name,
-      signals: { ...this.IOs, ...this.signals },
+      signals: checkSignals,
       interfaces: Object.keys(this.interfaces),
       resetBindings,
       resetWaivers: this.resetWaivers,
@@ -2726,6 +3045,17 @@ endmodule
     }, moduleString)
 
     return moduleString
+  }
+
+  /** Spike #255 (spec §6): this module's parameters as localparams, inside the waiver */
+  private moduleLocalparams (): string {
+    if (this.importedFiles !== undefined) return ''
+    const taken = new Set<string>([...Object.keys(this.IOs), ...Object.keys(this.signals), ...Object.keys(this.interfaces), ...Object.keys(this.submodules)])
+    if (this.blasted) {
+      for (const [port, intf] of Object.entries(this.interfaces)) if (intf.role !== undefined) for (const b of this.blastedPorts(port, intf)) taken.add(b.name)
+    }
+    const { lines } = localparams(this.params, (this.constructor as typeof Module).localparams, taken, this.name)
+    return localparamBlock(lines, '   ')
   }
 
   private body: string

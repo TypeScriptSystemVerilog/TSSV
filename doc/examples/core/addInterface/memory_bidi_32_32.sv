@@ -3,7 +3,22 @@
 `ifndef DEF__memory_bidi_32_32__
 `define DEF__memory_bidi_32_32__
 
-interface memory_bidi_32_32;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 32
+// DATA_WIDTH = 32
+// type = bidi
+// ------------------------------------------------------------------
+package memory_bidi_32_32;
+  /* verilator lint_off UNUSEDPARAM */
+  localparam int unsigned ADDR_WIDTH = 32;
+  localparam int unsigned DATA_WIDTH = 32;
+  /* verilator lint_on UNUSEDPARAM */
+endpackage
+
+/* verilator lint_off DECLFILENAME */
+interface memory_bidi_32_32_intf;
 
   logic [31:0] ADDR;
   logic [31:0] DATA_WR;
@@ -36,5 +51,6 @@ interface memory_bidi_32_32;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__memory_bidi_32_32__
