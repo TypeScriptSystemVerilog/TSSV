@@ -1,0 +1,691 @@
+# TSSV: packages for interfaces, typed ports, and blasted interface ports
+
+**Status:** proposal from spike #255, 2026-12-15, for review. It is the design that the TSSV epic of
+§10 follows. Spike #255 built it at prototype quality on
+[`spike/255-interface-packages-and-blasted-ports-prototype`](https://github.com/TypeScriptSystemVerilog/TSSV/tree/spike/255-interface-packages-and-blasted-ports-prototype), which is not for merge, and
+§12 has what it found. The hand-written examples are in [examples/](examples/), each with a
+`check.sh` that runs it through the tools of §9; the prototype's `ts/test/test_spike255.ts` builds
+the same examples in TSSV.
+
+## 1. Summary
+
+TSSV gains five things. The first three build on each other; the last two stand alone:
+
+1. **Names** (§3). An interface class can set its whole SystemVerilog name with `name`, if it opts
+   in, as a module class can. TSSV checks that one name never stands for two parameter sets, for
+   modules and interfaces alike. `createMissing` keeps the class of the interface it creates.
+2. **An interface's file holds a package** (§4). Every TSSV interface writes one file, as today.
+   The file holds an SV package, named with the interface's expanded name, with the interface's
+   parameters as localparams and its types: packed structs, packed unions and enums. Types nest,
+   also across packages. If the interface declares signals, the file also holds its SV interface,
+   now named `{NAME}_intf`.
+3. **Types and constants in use** (§5). A module uses an interface's types on its signals and
+   ports, and its constants and types in its own text, without an instance of the interface. An
+   interface types its signals with its own types or another interface's.
+4. **A module's parameters as localparams** (§6), under the rules of a package's constants.
+5. **`noInterfacePorts`** (§7). A module with this setting has its interface ports written as one
+   plain port per member, and every binding to it is written member by member. Inside, the module
+   keeps a local interface instance with the port's name, so its own text doesn't change.
+
+What changes in the SV that TSSV writes today: every SV interface is renamed `{NAME}_intf`, every
+interface's file gains a package, and every module gains its localparams. `noInterfacePorts` and
+the types change nothing until a design uses them.
+
+## 2. Terms
+
+- **TSSV interface:** an object of a class that extends TSSV's `Interface`. It writes one file.
+- **SV interface:** the `interface ... endinterface` that a TSSV interface with signals writes.
+- **Package:** the `package ... endpackage` that every TSSV interface writes, with its constants
+  and types.
+- **`{NAME}`:** a TSSV interface's expanded name, from `interfaceName()`, such as `PacketBus_d8`.
+  It names the file and the package. The SV interface is `{NAME}_intf`.
+- **Constant:** a localparam that TSSV writes from a parameter's value (§4.3, §6).
+- **Blasted:** written as one plain port per member of an interface port, or as one connection per
+  member of a binding (§7).
+
+## 3. Names
+
+### 3.1 An opt-in name for interfaces
+
+By default, `interfaceName()` joins the interface's base name and its parameter values, which gives
+`PacketBus_8` for `PacketBus` with `dataWidth` 8. An interface class that opts in can set its whole
+name instead, with a `name` in its parameters, as TSSV #179, "Make name an opt-in module
+parameter", lets a module class do. No class takes `name` unless it opts in. A class that hasn't
+opted in fails to compile when given a `name`, and throws at run time if the type check is
+bypassed. How a class opts in is #179's to settle, for modules and interfaces together.
+
+`PacketBus` opts in, so that its name, `PacketBus_d8`, shows what the 8 is (§5.2). Today an
+interface joins a `name` in with its other values, which would give `PacketBus_PacketBus_d8_8`. No
+interface class in TSSV passes a `name`, so no name that TSSV writes today changes.
+
+### 3.2 One name, one parameter set
+
+TSSV compares interfaces and types by name (§5.1), so a class that sets `name` must give a
+different one to each set of parameters that changes its signals, constants or types. The check of
+TSSV #122, "Different modules with the same name are emitted as one, silently", extended to
+interfaces, enforces it: two instances in one design may share a name only if they are the same
+class with the same parameter values. Otherwise elaboration throws, and the message names both
+classes, both parameter sets, and the module and instance where each sits.
+
+Today nothing checks this for an interface. Emission writes one file per interface name and skips
+any later interface with that name, and the binding check in `addSubmodule()` compares only
+`interfaceName()`.
+
+### 3.3 `createMissing` keeps the child's class
+
+`addSubmodule()` with `createMissing` makes a missing bundle as a plain `Interface`, not as the
+child's interface class. Today that breaks any interface class that overrides `interfaceName()`: a
+correct binding throws `interface type mismatch`, such as `PacketBus_8 vs PacketBus_d8`. TSSV makes
+the bundle with the child's interface class instead, so it keeps the class's name and, with §4, its
+types.
+
+## 4. An interface's file
+
+### 4.1 What TSSV writes
+
+Each TSSV interface writes one file, `{NAME}.sv`. The file keeps today's generated header and
+include guard, `DEF__{NAME}__`, which covers the package and the SV interface together. Every module
+that uses the interface includes it, as today, whether it uses an instance, a port, or only the
+types or constants. The file holds, in order:
+
+- **A comment block with the interface's parameter values,** in the format of the Parameters
+  block at the top of a module's body: one `<parameter> = <value>` line per parameter, sorted. As in
+  a module, `name` is left out, and there is no block if there are no other parameters.
+- **Always, a package named `{NAME}`,** with the interface's constants (§4.3), then its types
+  (§4.4). If the interface has neither, the package is empty.
+- **If the interface declares signals, its SV interface, named `{NAME}_intf`,** with today's signals
+  and modports. A signal can have one of the package's types, or another interface's.
+
+```systemverilog
+`ifndef DEF__PacketBus_d8__                        // today's guard, after the generated header
+`define DEF__PacketBus_d8__
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// dataWidth = 8
+// ------------------------------------------------------------------
+package PacketBus_d8;                              // always: the interface's constants and types
+  /* verilator lint_off UNUSEDPARAM */
+  localparam int unsigned dataWidth = 8;
+  /* verilator lint_on UNUSEDPARAM */
+  typedef enum logic [1:0] { READ = 2'd0, WRITE = 2'd1, DATA = 2'd2 } kind_e;
+  typedef struct packed { kind_e kind; logic [3:0] dest; logic [5:0] len; } head_t;  // 12 bits
+  typedef struct packed { logic [3:0] pad; logic [7:0] data; } beat_t;           // padded by TSSV
+  typedef union packed { head_t head; beat_t beat; } word_t;                     // 12 bits
+endpackage
+
+/* verilator lint_off DECLFILENAME */
+interface PacketBus_d8_intf;                         // only if the interface declares signals
+  PacketBus_d8::word_t word;
+  logic                is_head;
+  logic                valid;
+  modport source (output word, is_head, valid);
+  modport sink   (input word, is_head, valid);
+endinterface
+/* verilator lint_on DECLFILENAME */
+`endif // DEF__PacketBus_d8__
+```
+
+### 4.2 Why this layout
+
+[examples/layout/check.sh](examples/layout/check.sh) tests each point:
+
+- **The types need a package.** SystemVerilog allows no interface inside a package; Verible,
+  Verilator and slang all reject one. A typedef inside an SV interface is fine for that
+  interface's own signals, but no module can name it from outside. `Bus_if::word_t` fails in
+  every tool, and so does `i.word_t` in a port list. `typedef i.word_t word_t;` in a module's
+  body works only through an interface port, and Yosys's own reader rejects it.
+- **The package and the interface need different names.** Verilator stops on a package and an
+  interface that share one (`MODDUP`). The package keeps the expanded name, so types read
+  `{NAME}::type_t`, and the interface takes `_intf`.
+- **One file keeps the includes as they are.** Verilator wants each declaration's name to match
+  its file's name (`DECLFILENAME`). The package matches, so TSSV wraps the interface in that one
+  waiver.
+- **An empty package is legal,** and passes every tool beside a module.
+
+With this layout, the file of `PacketBus_d8` passes every tool. So does a module that uses its
+types without an instance, and a module that instances `PacketBus_d8_intf`. In every check, the
+module includes only that one file.
+
+### 4.3 Constants
+
+- **Each parameter that is a number, a bigint or a boolean becomes a localparam,** with the
+  parameter's name as it is in TypeScript, such as `dataWidth`, and the value TSSV computed. Every other parameter stays in the parameter
+  comment only, unless the class asks for it:
+
+  | Parameter value | Localparam |
+  | --- | --- |
+  | A number | `localparam int unsigned dataWidth = 8;`, or `int` if it can be negative |
+  | A number or bigint that needs more than 32 bits, up to 64 | `localparam longint unsigned seed = 64'h…;` |
+  | A wider one | `localparam logic [127:0] big = 128'h…;`, its width rounded up to a multiple of 64 |
+  | A boolean | `localparam bit bypass = 1'b1;` |
+  | A string, if the class asks | `localparam string mode = "fast";` |
+  | An array of numbers, if the class asks | `localparam int unsigned depths [3] = '{4, 8, 16};` |
+  | An object | None: an object parameter is never written as constants |
+
+- **Strings and arrays only on request,** for two reasons. Yosys's own reader rejects a string or
+  array localparam. And some such parameters are whole data sets: a ROM's contents, or the files
+  an `IpXactComponent` reads. `ROM`, `IpXactComponent` and `RegisterBlock` already shorten their
+  parameter comment for that reason. A class names the parameters it wants written, or left out,
+  as it overrides its parameter comment today.
+- **A constant has no width of its own, only a value.** TSSV can't know the width a parameter
+  stands for, so it writes the smallest of 32 bits, 64 bits or a multiple of 64 that holds the
+  value. Text that uses a constant in a narrower or wider context casts it, as in `5'(depth)`.
+- **A constant names a value; it sizes nothing.** TSSV still sizes every signal, port and type
+  field with numbers (PARAM-4 of the TSSV coding style). The localparam gives the same value a
+  name, for a module's own text (§5.2) and for hand-written SV, such as a testbench or an
+  assertion.
+- **The localparams sit inside a `lint_off UNUSEDPARAM` waiver,** because Verilator's `-Wall`
+  flags a localparam, in a package or a module, that nothing uses.
+- **Names must not clash.** TSSV refuses a parameter whose name is one of the package's types or
+  enum members, or an SV keyword.
+- **A choice among a few names is better declared as an enum type** than as a string parameter.
+
+### 4.4 Types
+
+- **Each use names a type in full,** such as `PacketBus_d8::word_t`. TSSV writes no `import`,
+  because Yosys's own reader rejects an `import` in a module header, and in a package.
+- **Every type is packed.** TSSV pads a union's members to the widest one with named pad fields,
+  and reports the padding.
+- **Struct and union type names end in `_t`, and enum type names in `_e`.**
+- **Types nest.** A struct or union field can have any of the package's own types, such as
+  `word_t`'s `head_t` above, or a type from another interface's package, named in full, such as
+  `Inner_d16::frame_t` (§5.1). TSSV refuses a cycle, where two packages' types use each other's
+  (§4.5).
+- **Values written into an enum signal are member names.** That covers a register's reset and a
+  constant, such as `PacketBus_d8::READ`. TSSV refuses a value that no member has. Verilator and
+  slang both reject `'0` or `2'd1` there.
+
+### 4.5 Includes and file order
+
+- **An interface's file includes the files it depends on.** Today TSSV writes an interface's file
+  with an empty list of includes, because an interface depends on nothing. With types, its file
+  includes the file of every other package that its types or signals use, in the same
+  `` `ifdef USE_INCLUDES `` block that a module's file has, inside the guard.
+- **A module's file includes the file of every package it uses:** through an instance or a port,
+  through a type on a signal or port, or through `usePackage()` (§5.2).
+- **The file order.** Without `USE_INCLUDES`, the list `writeSystemVerilogFiles()` returns is the
+  compile order, each file after everything it includes. Today interfaces are leaves of that
+  order. A package now comes after the packages its types use. TSSV throws on a cycle: Verilator
+  and slang read one ([examples/nesting/cycle/](examples/nesting/cycle/)), but a cycle has no order
+  for a file list or for includes.
+
+## 5. Using types and constants
+
+### 5.1 Where a type or constant can be used
+
+- **Any module's signals and ports,** with no instance of the interface. This is `PacketParse` in
+  §5.3.
+- **The interface's own signals.** This is `word` in `PacketBus_d8_intf`.
+- **Another interface's signals.** An interface can type its signals with another interface's
+  types. The other interface's file comes first among the includes.
+- **A field of another interface's type.** A struct or union field can have a type from another
+  interface's package, named in full. In [examples/nesting/](examples/nesting/),
+  `Outer_d16::tagged_t` has a field of type `Inner_d16::frame_t`, and a module reads five levels
+  down, `in.frame.word.head.dest.x`. `Outer_d16`'s file includes `Inner_d16`'s.
+- **A module's own text,** through the package's name: a constant, such as
+  `PacketBus_d8::dataWidth`, a type, such as a cast to `PacketBus_d8::kind_e`, or an enum member.
+  The module declares the package it uses (§5.2), because TSSV can't read the text it passes on.
+- **Binding a typed signal of an interface to a port of the same type,** as TSSV already binds
+  plain ports to interface members (`inst.SIG`). TSSV checks that the two types are the same: their
+  package names and type names are equal. It checks an interface binding the same way today, by
+  comparing `interfaceName()`.
+
+### 5.2 In TypeScript
+
+The API as the spike's prototype has it. The names are the ones the epic starts from:
+
+- **`Enum(name, width, members)`, `PackedStruct(name, fields)` and `PackedUnion(name, members)`**,
+  in `ts/src/core/Types.ts`. A field or member is `{ name, width }` for plain `logic`, or
+  `{ name, type }` for another type, from this interface or another one. The first field is the
+  most significant. A union pads a narrower struct member with a `pad` field at its top.
+- **`this.types = { ... }`** in the interface's constructor. The keys are the types' names, and the
+  assignment links each type to the interface object.
+- **`type` on a signal or port** takes a type object as well as today's strings: `{ type: word }`.
+  Its width comes from the type.
+- **`static takesName = true`** opts an interface class in to `name` until #179 settles how a class
+  opts in.
+- **`static localparams = { add, omit }`** on an interface or module class names the parameters
+  written as constants beyond the default, and the ones left out.
+- **`svInterfaceName()`** returns `{NAME}_intf`; `interfaceName()` stays the package's and the
+  file's name.
+
+```ts
+class PacketBus extends Interface {
+  static takesName = true                                // opts in to name (§3.1)
+  constructor (params: PacketBusParameters, role?: PacketBusRole) {
+    const dataWidth = params.dataWidth ?? 8
+    super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)   // PacketBus_8 without name
+
+    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1, DATA: 2 })
+    const head = new PackedStruct('head_t', [            // the first field is the most significant
+      { name: 'kind', type: kind },
+      { name: 'dest', width: 4 },
+      { name: 'len',  width: 6 }
+    ])
+    const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
+    const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
+
+    this.types = { kind_e: kind, head_t: head, beat_t: beat, word_t: word }   // the package's types, linked here
+    this.signals = { word: { type: word }, is_head: { width: 1 }, valid: { width: 1 } }
+    this.modports = { source: { ... }, sink: { ... } }
+  }
+}
+```
+
+A module makes one interface object and uses it for both the wires and the types. `PacketTop` of
+§5.3 wires its two submodules together with it, and types its own port from it:
+
+```ts
+// In PacketTop's constructor:
+const bus = new PacketBus({ dataWidth: 8 })              // no role, so a local bundle
+this.addInterface('bus', bus)                            // PacketBus_d8_intf bus ();
+this.IOs = { ..., kind_q: { direction: 'output', type: bus.types.kind_e }, ... }   // width from the type
+
+this.addSubmodule('u_gen', new PacketGen(), { out: 'bus' })   // its interface port
+this.addSubmodule('u_parse', new PacketParse(),               // its plain ports, word a word_t
+  { word: 'bus.word', valid: 'bus.valid', is_head: 'bus.is_head' })
+```
+
+Only `addInterface()` puts an instance in the module's SV. A module that needs just the types, such
+as `PacketParse`, makes the object the same way and doesn't add it.
+
+Each type is linked to the interface object it belongs to: the base class links every type when the
+constructor assigns `this.types`. From `bus.types.kind_e` alone, TSSV can
+then write `PacketBus_d8::kind_e` and include the interface's file. Two `PacketBus` objects with the
+same parameters each have their own type objects, so TSSV compares types by name (§3.2).
+
+A field takes another interface's type the same way, through that interface's object, and the
+link tells TSSV which file to include:
+
+```ts
+const inner = new Inner({ dataWidth: 16 })
+const tagged = new PackedStruct('tagged_t', [{ name: 'frame', type: inner.types.frame_t }, { name: 'tag', width: 2 }])
+```
+
+A module's own text is a string that TSSV passes on without reading it. So a module that names a
+package's constants, types or enum members in its text, in `addBody()` or an `Expr`, declares that
+it uses the package. The declaration returns a helper whose `ref()` writes the full name of
+anything the package holds:
+
+```ts
+const p = this.usePackage(bus)                                      // includes PacketBus_d8.sv
+this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`) // PacketBus_d8::dataWidth
+this.addBody(`assign k = ${p.ref('kind_e')}'(raw);`)                // PacketBus_d8::kind_e'(raw)
+```
+
+- **`ref()` throws on a name the package doesn't hold,** so a misspelt name fails when the module
+  is built.
+- **A type used on a signal or port needs no declaration:** TSSV finds it through the type's link.
+- **At emission, TSSV scans each module's SV for `<package>::`,** for every package it writes in
+  the run, and throws if the module neither declared that package nor used one of its types on a
+  signal or port. That catches a name typed by hand.
+
+A type description also gives TypeScript the bit range of each field, and pack and unpack
+functions for tests.
+
+### 5.3 The example
+
+[examples/types/](examples/types/) holds the SV that TSSV would write for the interface
+`PacketBus` of §4.1, and for three modules that use it.
+
+**Types on plain ports, with no instance.** `PacketParse` takes a `word_t` on a plain port, reads
+its fields through the union, and keeps a `kind_e` register whose reset is a member's name:
+
+```systemverilog
+module PacketParse (
+  input  PacketBus_d8::word_t word,
+  output PacketBus_d8::kind_e kind_q,
+  ...
+);
+  always_ff @(posedge clk or negedge rst_n) begin : head_reg
+    if (!rst_n)                  kind_q <= PacketBus_d8::READ;   // a member's name, never '0
+    else if (valid && is_head)   kind_q <= word.head.kind;
+  ...
+```
+
+**An instance of the interface.** `PacketGen` has a `PacketBus_d8_intf.source` port and drives its
+typed signal. `PacketTop` holds a bundle of the interface, connected as today, and binds its typed
+signal straight to `PacketParse`'s plain port:
+
+```systemverilog
+  PacketBus_d8_intf bus ();
+  PacketGen   u_gen   (.clk(clk), .rst_n(rst_n), .out(bus));
+  PacketParse u_parse (..., .word(bus.word), ...);
+```
+
+## 6. A module's parameters as localparams
+
+A TSSV module writes its own parameters as localparams too, at the top of its body, below the
+parameter comment, under the rules of §4.3. It never writes an SV `parameter`: TSSV makes a module
+once per set of values, and its SV is not meant to be configured. This part needs nothing else in
+this spec. For a module with the parameters `{ dataWidth: 32, depth: 16, bypass: false,
+macroConfig: 'sram_1rw' }`:
+
+```systemverilog
+  // ------------------------------------------------------------------
+  // Parameters
+  // ------------------------------------------------------------------
+  // bypass = false
+  // dataWidth = 32
+  // depth = 16
+  // macroConfig = sram_1rw
+  // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */
+  localparam bit          bypass = 1'b0;
+  localparam int unsigned dataWidth = 32;
+  localparam int unsigned depth = 16;              // macroConfig, a string, is not written
+  /* verilator lint_on UNUSEDPARAM */
+  ...
+  assign full = (count == 5'(depth));             // the module's own text names it directly
+```
+
+- **Body text names a localparam directly,** as `depth`, with no package name, and a testbench can
+  read it through the hierarchy, as `u_fifo.depth`.
+- **Names must not clash.** TSSV refuses a parameter whose name is a port's, a signal's, an
+  interface or submodule instance's, or an SV keyword. A clash with a name that only body text
+  declares shows up in lint.
+- **A module imported with `addSystemVerilogSubmodule()` is unchanged.** It declares real SV
+  parameters.
+
+## 7. `noInterfacePorts`
+
+Some flows can't take an interface port at a module's boundary: a module synthesized on its own,
+whose netlist ports must be plain; a Verilator top module; a tool that reads only plain ports.
+`noInterfacePorts` writes such a module with plain ports, while its own text, and its parents'
+TypeScript, keep using the interface.
+
+### 7.1 Turning it on
+
+The setting belongs to a module object, not to its parameters, so it never changes the module's
+name (§7.4). A module class turns it on in its own constructor, for every object of the class.
+Code that builds a module object can also turn it on for that one object. The prototype's API,
+which the epic starts from, is `setNoInterfacePorts()`, with a `noInterfacePorts` getter:
+
+```ts
+class RegFile extends Module {
+  constructor (params: RegFileParameters) {
+    super(params)
+    this.addInterface('regs', new Memory({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }, 'inward'))
+    // ... the module's logic, as today
+    this.setNoInterfacePorts()     // every interface port of every RegFile is written as plain ports
+  }
+}
+
+// Or, for one object, by the code that builds it:
+const regFile = new PlainRegFile(p)  // a class that doesn't turn it on itself
+regFile.setNoInterfacePorts()      // before addSubmodule() or writeSystemVerilogFiles()
+top.addSubmodule('u_regs', regFile, { regs: 'bus' })   // the parent's TypeScript is as today
+```
+
+- **It covers every interface port of the module.** A module whose boundary must have no
+  interface port has none left, so there is no choice per port.
+- **It is set before the object is used:** before a parent adds it with `addSubmodule()`, and
+  before it is written. `addSubmodule()` and the contract wrappers read the module's ports, so
+  turning it on later throws. It can't be turned off.
+- **The parent's TypeScript doesn't change.** Its binding is written member by member (§7.3).
+
+### 7.2 In the marked module
+
+Each interface port `<port>`, with role `r`, becomes one plain port per member that `r`'s modport
+lists. The port is named `<port>_<member>`, has the member's type, and takes the member's direction
+in that modport. Inside, TSSV declares a local instance of the interface named `<port>`, and
+writes one assign per member: into the instance for an input, out of it for an output. The
+direction comes from the port's own modport, never from the bindings.
+
+The module's own text, its submodule bindings, its reset waivers and its contracts all name
+`<port>.<member>`, as they do today. That now names a member of the local instance.
+
+[examples/blasting/](examples/blasting/) shows it with TSSV's `Memory` interface, whose members are
+all plain `logic`. `RegFile`, above, is a slave with a `Memory` port named `regs`, role `inward`.
+Without the setting, TSSV writes the port as `memory_bidi_32_16.inward regs`. With it, TSSV writes:
+
+```systemverilog
+module RegFile (
+  input  logic        clk,
+  input  logic [15:0] regs_ADDR,
+  input  logic [31:0] regs_DATA_WR,
+  output logic [31:0] regs_DATA_RD,
+  input  logic        regs_WE,
+  input  logic        regs_RE,
+  output logic        regs_READY,
+  input  logic [3:0]  regs_WSTRB
+);
+  memory_bidi_32_16 regs ();                    // written by TSSV
+  assign regs.ADDR    = regs_ADDR;
+  assign regs.DATA_WR = regs_DATA_WR;
+  assign regs_DATA_RD = regs.DATA_RD;
+  assign regs.WE      = regs_WE;
+  assign regs.RE      = regs_RE;
+  assign regs_READY   = regs.READY;
+  assign regs.WSTRB   = regs_WSTRB;
+
+  // The module's own text, exactly as without the setting.
+  assign regs.DATA_RD = word[regs.ADDR[3:2]];
+  assign regs.READY   = regs.RE || regs.WE;
+  ...
+```
+
+This example uses today's interface names, so that it stands without §4. With §4 in place, the
+interface is `memory_bidi_32_16_intf`, and its file also holds the package `memory_bidi_32_16`.
+Nothing else in the example changes.
+
+### 7.3 In every parent
+
+A binding that today reads `.regs(bus)` becomes one connection per member, to the members of the
+parent's interface. That interface can be a local instance or the parent's own interface port.
+The parent's own text, and its bindings to modules without the setting, don't change:
+
+```systemverilog
+  memory_bidi_32_16 bus ();                       // in MemTop, as today
+  MemMaster u_master (.clk(clk), .rst_n(rst_n), .mem(bus), .rdata(rdata));   // no setting: as today
+  RegFile u_regs (                                // the setting: .regs(bus), member by member
+    .clk          (clk),
+    .regs_ADDR    (bus.ADDR),
+    .regs_DATA_WR (bus.DATA_WR),
+    .regs_DATA_RD (bus.DATA_RD),
+    .regs_WE      (bus.WE),
+    .regs_RE      (bus.RE),
+    .regs_READY   (bus.READY),
+    .regs_WSTRB   (bus.WSTRB)
+  );
+```
+
+### 7.4 One setting per module name
+
+TSSV writes a module once per name. When two module objects with one name differ in this setting,
+TSSV throws, so a module is either blasted everywhere or nowhere. The setting is not part of the
+derived name, so a module keeps one stable name.
+
+### 7.5 Details to settle in the spike
+
+- **An unbound interface port.** Today TSSV leaves it out of the instance. Blasted, each input
+  member is tied off and each output member is left open, both explicitly.
+- **Contracts at the boundary.** A port contract or contract wrapper that names `<port>.<member>`
+  must map to the blasted port names.
+- **Name clashes.** TSSV refuses a blasted name that clashes with another port.
+- **Clocks and resets in an interface,** as in TSSV's AMBA classes. Blasted, they are plain ports,
+  so the interface's signals need `isClock` and `isReset` for TSSV's reset checks.
+- **One port per member.** A member with a packed struct type is one port, of that type. TSSV
+  doesn't blast a member into its fields.
+
+## 8. What changes in TSSV
+
+- **Names** (§3): #122's check, for modules and interfaces; #179's opt-in `name`, for modules and
+  interfaces; `createMissing` making the child's interface class.
+- **`Interface`** gains its types, each linked to the interface object it belongs to, and writes
+  its parameters as localparams (§4.3).
+- **The file layout** (§4.1). `interfaceName()` stays the expanded name, used for the package and
+  the file. A second method, such as `svInterfaceName()`, returns `{NAME}_intf` for every place that
+  writes the SV interface's name. The parameter comment comes from the code that writes a
+  module's, `formatParametersAsVerilogComment()`. That is a method of `Module` today, so it moves to
+  where interfaces can use it too.
+- **The rename to `{NAME}_intf`.** TSSV's core writes the name, and outside it little does:
+  - `PortContract.ts` (one call, in the contract wrapper);
+  - four test files, `MemoryModels.ts`, `RegisterBlockTestbench.ts`,
+    `test_RegisterBlock_types.ts` and `test_FIR.ts` (six calls);
+  - the hand-written `verilatorTB/tb_APB_to_Memory.sv`;
+  - text checks in `test_perModuleFiles.ts` and `test_addSubmodule.ts` (the file names they check
+    don't change);
+  - the golden examples under `doc/examples/core/addInterface/`, the TSSV coding style's quoted
+    output, `concepts.md` and `adding-an-interface.md`.
+
+  A project whose code names no SV interface by hand sees only a regeneration.
+- **`writeSystemVerilogFiles()`** collects interfaces from the types a module uses, through each
+  type's link, and from the packages it declares with `usePackage()`, not only from its instances
+  and ports, and writes each one's file. It writes an interface's includes and orders the files
+  (§4.5).
+- **`Module`** gains `usePackage()` and its check at emission (§5.2), its localparams (§6), written
+  by the same code as a package's, and the `noInterfacePorts` setting (§7).
+- **The parts that types touch:**
+  - declarations, with widths from the type;
+  - width lookups through member selects;
+  - the reset checks;
+  - the values TSSV writes, such as enum member names;
+  - the type check for bindings (§5.1);
+  - contracts with typed signals;
+  - tests and the style guides.
+- **The `'enum'` stub.** It writes illegal SV. TSSV refuses it with a clear error.
+- **Imported SV with typed ports** is left for a task after the epic (§10.3).
+
+## 9. Tool support
+
+The examples run through Verible, Verilator lint with `-Wall`, a short Verilator simulation where
+the example has a testbench, and Yosys with both of its front ends: its own reader
+(`read_verilog -sv`) and the slang plugin (`read_slang`). These tools are the ones this spec is
+checked against; other lint and synthesis tools aren't required.
+
+| Example | What it shows | Yosys's own reader | Every other tool |
+| --- | --- | --- | --- |
+| [examples/layout/](examples/layout/) | The points of §4.2 | as listed in §4.2 | as listed in §4.2 |
+| [examples/types/](examples/types/) | `PacketBus_d8` with its guard and constant, used with and without an instance; `PacketTop` and `PacketParse` as tops; a simulation | pass | pass |
+| [examples/nesting/](examples/nesting/) | Nesting inside one package | pass | pass |
+| | Nesting across packages, named in full, with a file list and with `USE_INCLUDES` naming only the top file | **fail:** "Unknown identifier `\Inner_d16::frame_t' used as type name" | pass |
+| | The same, aliased by a typedef first, or with `import` inside the package | **fail** | pass |
+| | A cycle between two packages | not run | Verilator and `read_slang` read it; TSSV refuses it (§4.5) |
+| [examples/constants/](examples/constants/) | Package constants that are numbers, a boolean and a 64-bit value, named from a module's text | pass | pass |
+| | A string or an array constant | **fail:** syntax error | pass |
+| | A module's own localparams, in the waiver | pass | pass; without the waiver, Verilator's `-Wall` flags the unused ones |
+| [examples/blasting/](examples/blasting/) | `RegFile` blasted, as its own top and inside `MemTop`; a simulation | pass, with warnings that the local instance's members are implicitly declared; the same 39 cells as `read_slang` | pass. In `read_slang`'s netlist, `RegFile`'s ports are `regs_ADDR[15:0]`, `regs_DATA_WR[31:0]`, `regs_DATA_RD[31:0]`, `regs_WE`, `regs_RE`, `regs_READY` and `regs_WSTRB[3:0]`, plus `clk` |
+| The prototype's `ParseTile` | A blasted module whose interface member has a struct type, reading one field through the local instance (`in.word.head.kind`) | **wrong netlist, with warnings only:** the field reads as an undriven 1-bit wire, so `kind_q` is a constant 0 | pass. The port is `input [11:0] in_word`, whole, though the module reads 2 of its bits |
+
+So Yosys's own reader rejects three things: a type in one package that names another package's
+type, a string localparam and an array localparam. Worse, it reads a field selected through a typed
+interface member, such as `in.word.head.kind`, as an undriven wire, and warns only. The slang
+front end handles all four. A design
+that must pass Yosys's own reader keeps its types to plain fields and the package's own types, and
+its parameters to numbers, bigints and booleans, which is TSSV's default (§4.3).
+
+One more limit of Yosys's own reader: an `always_comb` that writes a union's fields inside an
+interface's signal makes it infer a latch. The same writes to a plain variable are fine, so
+`PacketGen` builds the word in a local variable and assigns the signal whole, which reads better
+anyway.
+
+Each `check.sh` needs `verible-verilog-syntax` and `verilator` on `PATH`, and Docker with the
+OpenROAD flow scripts image named in the script, for Yosys and its slang plugin.
+
+## 10. Plan
+
+### 10.1 The spike
+
+**Spike: packages for interfaces, typed ports, and blasted interface ports.** It builds §3 to §7 at
+prototype quality on a TSSV branch, on the examples of §9 written in TSSV, and runs TSSV's tests,
+and those of a project built on TSSV, on the result. It settles the API of §5.2 and §7.1, answers the open points of §11, and ends with the epic's
+task list. Spike #255 did this; §12 has its findings.
+
+### 10.2 The epic
+
+Task 2 is two existing TSSV issues, #122 and #179, which the epic takes in as sub-issues instead
+of filing new ones, and a new bug issue for `createMissing` (§3.3). Task 4 needs nothing else in
+the epic; it is part of it because it shares the localparam rules and code with task 5.
+
+| Task | What it delivers | Spec |
+| --- | --- | --- |
+| 1. Refuse the enum stub | `type: 'enum'` throws with a clear error, and `concepts.md` drops it | §8 |
+| 2. Names: TSSV #122, "Different modules with the same name are emitted as one, silently", TSSV #179, "Make name an opt-in module parameter", and a bug issue for `createMissing` | #122's check and #179's opt-in `name`, each for modules and interfaces, #122 first; `createMissing` makes the child's interface class | §3 |
+| 3. The file layout | The parameter comment, the package and `{NAME}_intf` in each interface's file, `svInterfaceName()`, the rename outside the core | §4.1, §4.2, §8 |
+| 4. A module's parameters as localparams | The localparams at the top of each module's body, with the rules of §4.3 and the waiver, and the name checks | §6 |
+| 5. Types and constants in interfaces | Type descriptions, an interface object's `types` and each type's link to it, nesting, the package's localparams and types, names, padding, includes and file order, `usePackage()` and its check at emission | §4.3–§4.5, §5 |
+| 6. Typed signals and ports | Declarations, widths through member selects, typed interface signals, bindings with the type check | §5.1 |
+| 7. Checks and written values | Reset checks through members, enum values as member names, contracts with typed signals | §4.4, §8 |
+| 8. `noInterfacePorts`, module side | The setting on a module object and when it may be set, blasted ports, the local instance and its assigns, tie-offs, contracts at the boundary | §7.1, §7.2, §7.5 |
+| 9. `noInterfacePorts`, parent side | Blasted bindings and the one-setting-per-name check | §7.3, §7.4 |
+| 10. Docs, style rules and tests | `concepts.md`, `adding-an-interface.md`, both coding styles, the doc examples | all |
+
+### 10.3 The landing order
+
+Task 3 renames every SV interface TSSV writes, and task 4 adds localparams to every module. Each
+regenerates TSSV's `rtl/main`, and the generated RTL of every project built on TSSV, in one
+mechanical diff. So each lands on its own, to keep its diff free of anything else. The other
+tasks are additions: a design sees them only when it uses them. The order:
+
+1. Task 1, small, can go first.
+2. Task 2: #122, then #179, with the `createMissing` fix. None of the three changes a name TSSV
+   writes today.
+3. Task 3, alone.
+4. Task 4, alone. It needs nothing else, so it can also go before task 3.
+5. Tasks 5 to 7. Task 5 needs task 2, because types are compared by name.
+6. Tasks 8 and 9. They can go alongside 3 to 7.
+7. Task 10, with each task's own docs landing with it.
+
+**After the epic, a separate task:** imported SV with typed ports. `SVModuleHeader.ts` reads ports
+typed `{NAME}::type_t`, so that `addSystemVerilogSubmodule()` can import a hand-written module whose
+ports have a package's types. Nothing in the epic needs it, so it is filed once the epic lands.
+
+## 11. Open points
+
+None. The spike answered the two this spec had (§12):
+
+- **Synthesis keeps a struct-typed port whole.** Both of Yosys's front ends keep every bit of a
+  struct-typed port at a synthesized top, used or not: `ParseTile`'s `input [11:0] in_word`, of
+  which it reads 2 bits, and `NestTop`'s `input [18:0] in`.
+- **A blasted top's interface instances inside are accepted** by Verilator, as its lint top, and
+  by `read_slang`. Yosys's own reader accepts them for plain members, and gets a field select
+  through a typed member wrong (§9).
+
+## 12. What the spike found
+
+- **The existing tests.** On the prototype, `npx tsc`, `npx eslint .` and `runAllTests.sh` pass: 77
+  test scripts, then 78 with the spike's own. Of the 708 SV files the existing tests write, every
+  change is the `{NAME}_intf` rename, the packages with their constants, the localparams in
+  modules, or the parameter comment at the top of an interface's file. The code and tests that §8
+  lists as naming an SV interface by hand follow the rename, and so does `FIR`'s spec table. The
+  docs that §8 lists are left to the epic's task 10.
+- **No existing parameter needed leaving out.** No parameter of TSSV's modules or interfaces has a
+  name that clashes with a port, a signal or an SV keyword, so every number and boolean is written.
+  `Memory`'s `type` parameter would clash with the keyword `type`, but it is a string, which isn't
+  written by default.
+- **No two different modules share a name in TSSV's tests,** by the check of #122 run as a report.
+  #122's reproducer still shows the problem it describes.
+- **A constant has no width of its own** (§4.3). The first prototype wrote a 64-bit seed as 57
+  bits, its value's width, and Verilator flagged its use on a 64-bit port. Constants are now 32
+  bits, 64 bits, or a multiple of 64.
+- **The emission check sees only the packages the run writes** (§5.2). A module that names a
+  package no module of the run uses, without declaring it, passes the check, and lint then fails
+  on the unknown package.
+- **Yosys's own reader gets a field select through a typed interface member wrong** (§9). This
+  holds for any interface instance, blasted or not.
+- **A typed register's reset is a member name.** `addRegister()` takes a typed `q`; an enum resets
+  to the member with the reset value's number, and a struct or union only to 0.
+- **Not built in the prototype,** and left to the epic: the module side of #122 and #179, the
+  unbound blasted port's tie-offs, contracts at a blasted boundary, clocks and resets inside an
+  interface, width lookups through member selects in the builders, and imported SV with typed
+  ports.
+- **The epic's tasks stand as §10.2 lists them.** The prototype's changes fall along those lines:
+  the names, the file layout, the module localparams, the types and constants, typed signals and
+  bindings, written values, and the two sides of `noInterfacePorts`.
+
+## Sources
+
+- Spike #255's prototype, [`spike/255-interface-packages-and-blasted-ports-prototype`](https://github.com/TypeScriptSystemVerilog/TSSV/tree/spike/255-interface-packages-and-blasted-ports-prototype):
+  `ts/src/core/Types.ts`, the changes to `ts/src/core/Base.ts`, `ts/test/test_spike255.ts` and
+  `ts/test/spike255/yosys.sh`, run on 2026-12-15 with Verilator 5.052 and Yosys 0.68.
+
+- The examples in [examples/](examples/) and their `check.sh` scripts, run on 2026-12-14 and
+  2026-12-15.
+- TSSV `main` at `2f544bd`, surveyed on 2026-12-14 for §8: the places that write an interface's
+  name, `createMissing`, and the parameter comment.
+- TSSV #122, "Different modules with the same name are emitted as one, silently", and TSSV #179,
+  "Make name an opt-in module parameter", with the comments of 2026-12-15 that extend each to
+  interfaces.
+- TSSV's coding style, PARAM-4, for localparams in a TSSV module.
