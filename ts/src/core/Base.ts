@@ -477,6 +477,20 @@ function sigTypeText (sig: baseSignal): string {
   return sig.type ?? 'logic'
 }
 
+/**
+ * Spike #255 (spec §4.4): a typed register's reset value: an enum member's name, never '0 or a
+ * number; a struct or union resets to all zeros only
+ */
+function typedResetLiteral (reg: string, type: SVType, value: bigint): string {
+  if (type instanceof Enum) {
+    const member = Object.entries(type.members).find(([, v]) => v === value)
+    if (member === undefined) throw Error(`${reg}: reset value ${value} is no member of ${type.qualifiedName()}`)
+    return `${type.packageName()}::${member[0]}`
+  }
+  if (value !== 0n) throw Error(`${reg}: a register of type ${type.qualifiedName()} resets only to 0`)
+  return "'0"
+}
+
 /** Spike #255: a signal's width, from its type if it has one */
 export function sigWidth (sig: baseSignal | undefined): number {
   if (sig === undefined) return 1
@@ -507,13 +521,19 @@ function localparams (params: TSSVParameters, ask: { add?: string[], omit?: stri
       decl = `localparam bit ${key} = 1'b${value ? 1 : 0};`
     } else if (typeof value === 'bigint' || (typeof value === 'number' && Number.isInteger(value))) {
       const v = BigInt(value)
+      // A constant has no width of its own, only a value: 32 bits if it fits, else 64, else the
+      // value's bits rounded up to a multiple of 64. Text that uses it narrower casts it.
       if (v >= 0n && v < (1n << 32n)) {
         decl = `localparam int unsigned ${key} = ${v};`
       } else if (v < 0n && v >= -(1n << 31n)) {
         decl = `localparam int ${key} = ${v};`
+      } else if (v >= 0n && v < (1n << 64n)) {
+        decl = `localparam longint unsigned ${key} = 64'h${v.toString(16)};`
+      } else if (v < 0n && v >= -(1n << 63n)) {
+        decl = `localparam longint ${key} = -64'sd${-v};`
       } else {
         const mag = v < 0n ? -v : v
-        const w = Math.max(mag.toString(2).length + (v < 0n ? 1 : 0), 1)
+        const w = Math.ceil((mag.toString(2).length + (v < 0n ? 1 : 0)) / 64) * 64
         decl = v < 0n
           ? `localparam logic signed [${w - 1}:0] ${key} = -${w}'sd${mag};`
           : `localparam logic [${w - 1}:0] ${key} = ${w}'h${mag.toString(16)};`
@@ -1415,7 +1435,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     }
     if (io.q) {
       const qSig = this.findSignal(io.q, true, this.addRegister, true)
-      switch (qSig.type) {
+      // Spike #255: a typed register keeps its type; its reset is written as a member name (§4.4)
+      if (!(qSig.type instanceof SVType)) switch (qSig.type) {
         case undefined:
         case 'wire':
           qSig.type = 'logic'
@@ -2719,6 +2740,8 @@ ${caseAssignments}
     }
     // Spike #255: one object per module name, for the checks below
     const moduleObjects = new Map<string, Module>()
+    // Spike #255: the packages each module may name in its text: those it uses or declares
+    const allowedPackages = new Map<string, Set<string>>()
     // Post-order, so each file lands after everything it includes. A local interface bundle's
     // type is usually defined first by the submodule port it connects, which carries modports.
     const visit = (m: Module, usedBy?: string): void => {
@@ -2765,6 +2788,7 @@ ${caseAssignments}
         const file = visitInterface(intf, m.name)
         if (!interfaceFiles.includes(file)) interfaceFiles.push(file)
       }
+      allowedPackages.set(m.name, new Set(used.map(i => i.interfaceName())))
       const includes = [...interfaceFiles, ...submoduleFiles]
       units.push({ kind: 'module', name: m.name, file: `${m.name}.sv`, usedBy, contents: () => guardSVFile(m.name, includes, m.applyFormatter(m.moduleSystemVerilog()), generatedHeader(m.name, m.origin)) })
       if (m.contracts.length > 0) manifests.push(m)
@@ -2798,6 +2822,18 @@ ${caseAssignments}
 
     // Generate everything before writing anything, so a failure leaves no partial output
     const files = units.map(u => ({ path: join(outDir, u.file), sv: u.contents() }))
+    // Spike #255 (spec §5.2): a module's text names a generated package only if the module uses it
+    // on a port or signal, through an interface, or declares it with usePackage()
+    files.forEach(({ sv }, i) => {
+      const u = units[i]
+      if (u.kind !== 'module') return
+      const allowed = allowedPackages.get(u.name) ?? new Set<string>()
+      for (const m of sv.matchAll(/\b([A-Za-z_][A-Za-z0-9_$]*)::/g)) {
+        if (interfaceUnits.has(m[1]) && !allowed.has(m[1])) {
+          throw Error(`writeSystemVerilogFiles: module ${u.name} names package ${m[1]} but doesn't use it: declare it with usePackage()`)
+        }
+      }
+    })
     const contractFiles = manifests.map(m => ({ path: join(outDir, `${m.name}.contracts.json`), json: JSON.stringify(m.contractManifest(), null, 2) + '\n' }))
     mkdirSync(outDir, { recursive: true })
     for (const { path, sv } of files) writeFileSync(path, sv)
@@ -2930,9 +2966,11 @@ ${caseAssignments}
               const resetVal = reg.resetVal ?? 0n
               const qSig = this.findSignal(key, false)
               const sign = qSig?.isSigned === true ? 's' : ''
-              const resetLiteral = resetVal === 0n
-                ? "'0"
-                : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
+              const resetLiteral = qSig?.type instanceof SVType
+                ? typedResetLiteral(key, qSig.type, resetVal)
+                : resetVal === 0n
+                  ? "'0"
+                  : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
               resetAssignments.push(`           ${key} <= ${resetLiteral};`)
             })
             resetString =
