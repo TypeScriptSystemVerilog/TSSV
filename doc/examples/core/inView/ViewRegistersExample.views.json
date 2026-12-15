@@ -1,0 +1,10 @@
+{
+  "module": "ViewRegistersExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_SIM"
+      ]
+    }
+  ]
+}

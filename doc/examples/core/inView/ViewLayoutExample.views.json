@@ -1,0 +1,16 @@
+{
+  "module": "ViewLayoutExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_SIM"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_SIM",
+        "TSSV_TRACE"
+      ]
+    }
+  ]
+}
