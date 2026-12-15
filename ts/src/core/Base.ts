@@ -1436,16 +1436,18 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (io.q) {
       const qSig = this.findSignal(io.q, true, this.addRegister, true)
       // Spike #255: a typed register keeps its type; its reset is written as a member name (§4.4)
-      if (!(qSig.type instanceof SVType)) switch (qSig.type) {
-        case undefined:
-        case 'wire':
-          qSig.type = 'logic'
-          break
-        case 'reg':
-        case 'logic':
-          break
-        default:
-          throw Error(`${io.q.toString()} is unsupported signal type ${sigTypeText(qSig)}`)
+      if (!(qSig.type instanceof SVType)) {
+        switch (qSig.type) {
+          case undefined:
+          case 'wire':
+            qSig.type = 'logic'
+            break
+          case 'reg':
+          case 'logic':
+            break
+          default:
+            throw Error(`${io.q.toString()} is unsupported signal type ${sigTypeText(qSig)}`)
+        }
       }
       qName = io.q
     }

@@ -107,7 +107,7 @@ class PacketGen extends Module {
 
 class PacketParse extends Module {
   constructor () {
-    const bus = new PacketBus({ dataWidth: 8 })           // only for its types: no instance
+    const bus = new PacketBus({ dataWidth: 8 }) // only for its types: no instance
     super({ name: 'PacketParse' }, {
       ...clkRst(),
       word: { direction: 'input', type: bus.types.word_t },
@@ -138,7 +138,7 @@ class PacketTop extends Module {
       kind_q: { direction: 'output', type: bus.types.kind_e },
       data_q: { direction: 'output', width: 8 }
     })
-    this.addInterface('bus', bus)                       // no role: a local bundle
+    this.addInterface('bus', bus) // no role: a local bundle
     this.addSubmodule('u_gen', new PacketGen(), { out: 'bus' })
     this.addSubmodule('u_parse', new PacketParse(), { word: 'bus.word', valid: 'bus.valid', is_head: 'bus.is_head' })
   }
@@ -344,19 +344,19 @@ if (!verilator) console.log('SKIP: Verilator lints (verilator not found)')
 
 const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/${name}.sv`, 'utf8')
 check('types: PacketBus_d8.sv holds the package and PacketBus_d8_intf',
-  /package PacketBus_d8;/.test(text('types', 'PacketBus_d8')) && /interface PacketBus_d8_intf;/.test(text('types', 'PacketBus_d8')))
-check('types: beat_t is padded to word_t\'s 12 bits', /logic \[3:0\] pad;/.test(text('types', 'PacketBus_d8')))
-check('types: the enum register resets to a member name', /kind_q <= PacketBus_d8::READ;/.test(text('types', 'PacketParse')))
+  text('types', 'PacketBus_d8').includes('package PacketBus_d8;') && text('types', 'PacketBus_d8').includes('interface PacketBus_d8_intf;'))
+check('types: beat_t is padded to word_t\'s 12 bits', text('types', 'PacketBus_d8').includes('logic [3:0] pad;'))
+check('types: the enum register resets to a member name', text('types', 'PacketParse').includes('kind_q <= PacketBus_d8::READ;'))
 check('nesting: Outer_d16.sv includes Inner_d16.sv', /`include "Inner_d16.sv"/.test(text('nesting', 'Outer_d16')))
 check('nesting: Inner_d16.sv comes before Outer_d16.sv in the returned order',
   written.nesting.findIndex(f => f.endsWith('Inner_d16.sv')) < written.nesting.findIndex(f => f.endsWith('Outer_d16.sv')))
-check('constants: Consts_d8 writes the 64-bit seed as a longint', /localparam longint unsigned seed = 64'h123456789abcdef;/.test(text('constants', 'Consts_d8')))
+check('constants: Consts_d8 writes the 64-bit seed as a longint', text('constants', 'Consts_d8').includes('localparam longint unsigned seed = 64\'h123456789abcdef;'))
 check('constants: ModConsts writes its numbers and boolean, not its string',
-  /localparam int unsigned depth = 16;/.test(text('constants_module', 'ModConsts_false_32_16_sram_1rw')) &&
-  !/macroConfig =/.test(text('constants_module', 'ModConsts_false_32_16_sram_1rw').replace(/\/\/.*$/gm, '')))
+  text('constants_module', 'ModConsts_false_32_16_sram_1rw').includes('localparam int unsigned depth = 16;') &&
+  !text('constants_module', 'ModConsts_false_32_16_sram_1rw').replace(/\/\/.*$/gm, '').includes('macroConfig ='))
 check('blasting: RegFile has regs_ADDR and a local memory_bidi_32_16_intf regs',
-  /input\s+logic\s+\[15:0\]\s+regs_ADDR/.test(text('blasting', 'RegFile')) && /memory_bidi_32_16_intf regs \(\)/.test(text('blasting', 'RegFile')))
-check('blasting: MemTop binds u_regs member by member', /\.regs_ADDR\(bus\.ADDR\)/.test(text('blasting', 'MemTop')))
+  /input\s+logic\s+\[15:0\]\s+regs_ADDR/.test(text('blasting', 'RegFile')) && text('blasting', 'RegFile').includes('memory_bidi_32_16_intf regs ()'))
+check('blasting: MemTop binds u_regs member by member', text('blasting', 'MemTop').includes('.regs_ADDR(bus.ADDR)'))
 
 // ---- Test 6: the errors -----------------------------------------------------------------------
 class NoName extends Interface {
