@@ -1459,6 +1459,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * parent's own text, and its bindings to modules without the setting, don't change. A parent
    * that leaves such a port unbound, with `autoBind` off, writes each input member tied to 0 and
    * each output member open, `.<port>_<member>()`, in its instance.
+   *
+   * TSSV writes a module once per name, and the setting is not part of the name, so two module
+   * objects of one name must agree on it: {@link addSubmodule} throws when it joins two that don't.
    * @throws `<module>: setNoInterfacePorts() after the module's ports were read ...` once
    * something has read them
    * @example
@@ -1705,7 +1708,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * interfaces. The submodule's names, its own and those of the modules and interfaces below it,
      * are checked against this module's and those of every module above it, so the call that
      * joins two different definitions of one name throws. Two imported modules are one definition
-     * if one file declares them, whatever their overrides.
+     * if one file declares them, whatever their overrides. Two objects of one module must also
+     * agree on {@link setNoInterfacePorts}, which isn't part of the name.
      * @param instanceName sets the instance name
      * @param submodule the module to instantiate
      * @param bindings define the connections of the submodule: a port name to a parent signal,
@@ -1729,6 +1733,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * with another definition in this module or above it. The message names both classes, both
      * parameter sets (or the files that declare two imported modules) and where each sits, as a
      * path of instance names from the module where they meet
+     * @throws `two modules named <name> differ in noInterfacePorts: ...` for two objects of one
+     * module, the same class with the same parameter values, of which one has
+     * {@link setNoInterfacePorts} and the other doesn't
      * @throws `unbound input on <submodule>: <port>` or `unbound interface on <submodule>: <port>`
      * when `autoBind` finds no match and `createMissing` is false
      * @throws `<port> not found on module <submodule>` for a binding to a port the submodule doesn't have
@@ -2087,6 +2094,15 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     const da = Module.definitionOf(a)
     const db = Module.definitionOf(b)
     if (da.cls === db.cls && da.key === db.key) {
+      // One name is written once, so it has noInterfacePorts everywhere or nowhere. The setting
+      // isn't part of the name, and each object's is fixed once its ports are read, as
+      // addSubmodule() does, so the check at elaboration is final
+      if (a instanceof Module && b instanceof Module && a.blasted !== b.blasted) {
+        const [on, off] = a.blasted ? [aWhere, bWhere] : [bWhere, aWhere]
+        return `two modules named ${name} differ in noInterfacePorts: the one at ${on} has it and the one at ${off} doesn't. ` +
+          'TSSV writes a module once per name, and the setting is not part of the name, so a module has it everywhere or nowhere ' +
+          '(types-and-blasted-ports spec §7.4)'
+      }
       if (!emitted) return undefined
       if (a instanceof Module && b instanceof Module) {
         if (da.cls !== Module || a.importedFrom !== undefined || a.moduleSystemVerilog(false) === b.moduleSystemVerilog(false)) return undefined

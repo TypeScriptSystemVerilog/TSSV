@@ -466,6 +466,9 @@ parent's own text, and its bindings to modules without the setting, don't change
 that leaves such a port unbound, with `autoBind` off, writes each input member tied to 0 and
 each output member open, `.<port>_<member>()`, in its instance.
 
+TSSV writes a module once per name, and the setting is not part of the name, so two module
+objects of one name must agree on it: [addSubmodule](#addsubmodule) throws when it joins two that don't.
+
 ###### Returns
 
 `void`
@@ -1873,7 +1876,8 @@ share a name only if they are the same class with the same parameter values, and
 interfaces. The submodule's names, its own and those of the modules and interfaces below it,
 are checked against this module's and those of every module above it, so the call that
 joins two different definitions of one name throws. Two imported modules are one definition
-if one file declares them, whatever their overrides.
+if one file declares them, whatever their overrides. Two objects of one module must also
+agree on [setNoInterfacePorts](#setnointerfaceports), which isn't part of the name.
 
 ###### Throws
 
@@ -1887,6 +1891,12 @@ named <name>: ...` for a name that the submodule, or a module or interface below
 with another definition in this module or above it. The message names both classes, both
 parameter sets (or the files that declare two imported modules) and where each sits, as a
 path of instance names from the module where they meet
+
+###### Throws
+
+`two modules named <name> differ in noInterfacePorts: ...` for two objects of one
+module, the same class with the same parameter values, of which one has
+[setNoInterfacePorts](#setnointerfaceports) and the other doesn't
 
 ###### Throws
 
