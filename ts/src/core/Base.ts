@@ -453,6 +453,93 @@ export class Interface {
 }
 
 /**
+ * A parameter value as compact, readable text for a Verilog comment. An object's keys are sorted,
+ * so the text is deterministic.
+ */
+function formatParameterValue (v: ParameterValue): string {
+  if (typeof v === 'bigint') return v.toString() + 'n'
+  if (typeof v === 'string' || typeof v === 'number') return String(v)
+
+  if (Array.isArray(v)) {
+    return '[' + v.map((x) => formatParameterValue(x as ParameterValue)).join(', ') + ']'
+  }
+
+  if (typeof v === 'object' && v !== null) {
+    const rec = v as Record<string, ParameterValue | undefined>
+    const entries = Object.entries(rec)
+      .filter((entry): entry is [string, ParameterValue] => entry[1] !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+
+    // Nice-ish IntRange formatting if it looks like {min:number,max:number} or similar.
+    const looksNumeric =
+      entries.length > 0 && entries.every(([, val]) => typeof val === 'number')
+
+    if (looksNumeric) {
+      return '{' + entries.map(([k, val]) => `${k}:${val as number}`).join(', ') + '}'
+    }
+
+    return '{ ' + entries.map(([k, val]) => `${k}=${formatParameterValue(val)}`).join(', ') + ' }'
+  }
+
+  return String(v)
+}
+
+/**
+ * `params` as `// key.path = value` lines, the default of `Module.formatParametersForComment()`
+ * and the lines of an interface's parameter comment. Keys are sorted, a nested object's keys are
+ * joined with `.`, and `undefined` values are left out.
+ * @param params the parameters to list
+ * @param opts.prefix the text before each `key = value`; default `// `
+ * @param opts.skipName leave out `name`; default `true`
+ * @returns one indented line per parameter, joined with newlines
+ */
+function parameterCommentLines (params: NamedParameters, opts?: { prefix?: string, skipName?: boolean }): string {
+  const lines: string[] = []
+  const prefix = opts?.prefix ?? '// '
+  const skipName = opts?.skipName ?? true
+
+  const walk = (obj: Record<string, ParameterValue | undefined>, path: string[]): void => {
+    const keys = Object.keys(obj).sort()
+    for (const key of keys) {
+      if (skipName && key === 'name') continue
+
+      const val = obj[key]
+      if (val === undefined) continue
+
+      // Avoid recursing into arrays; those format inline.
+      const isPlainObject =
+        typeof val === 'object' && val !== null && !Array.isArray(val)
+
+      if (isPlainObject) {
+        walk(val as Record<string, ParameterValue | undefined>, [...path, key])
+      } else {
+        const fullPath = [...path, key].join('.')
+        lines.push(`   ${prefix}${fullPath} = ${formatParameterValue(val)}`)
+      }
+    }
+  }
+
+  walk(params, [])
+  return lines.join('\n')
+}
+
+/**
+ * The Parameters comment block around `lines`, as `Module.formatParametersForComment()` or
+ * {@link parameterCommentLines} writes them, or '' if there are none. It heads a module's body
+ * and an interface's file.
+ */
+function formatParametersAsVerilogComment (lines: string): string {
+  if (!lines.trim()) return ''
+  return [
+    '\n   // ------------------------------------------------------------------',
+    '   // Parameters',
+    '   // ------------------------------------------------------------------',
+    lines,
+    '   // ------------------------------------------------------------------\n'
+  ].join('\n')
+}
+
+/**
  * The definition of `intf`'s interface, `interface <interfaceName()>; ... endinterface`,
  * unformatted. Internal to emission: `Module.writeSystemVerilogFiles()` writes it to the
  * interface's own file.
@@ -2610,39 +2697,6 @@ ${caseAssignments}
   }
 
   /**
-   * Convert a ParameterValue into a compact, readable string suitable for Verilog comments.
-   * Deterministic ordering for objects/records.
-   * @internal
-   */
-  protected formatParameterValue (v: ParameterValue): string {
-    if (typeof v === 'bigint') return v.toString() + 'n'
-    if (typeof v === 'string' || typeof v === 'number') return String(v)
-
-    if (Array.isArray(v)) {
-      return '[' + v.map((x) => this.formatParameterValue(x as ParameterValue)).join(', ') + ']'
-    }
-
-    if (typeof v === 'object' && v !== null) {
-      const rec = v as Record<string, ParameterValue | undefined>
-      const entries = Object.entries(rec)
-        .filter((entry): entry is [string, ParameterValue] => entry[1] !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-
-      // Nice-ish IntRange formatting if it looks like {min:number,max:number} or similar.
-      const looksNumeric =
-        entries.length > 0 && entries.every(([, val]) => typeof val === 'number')
-
-      if (looksNumeric) {
-        return '{' + entries.map(([k, val]) => `${k}:${val as number}`).join(', ') + '}'
-      }
-
-      return '{ ' + entries.map(([k, val]) => `${k}=${this.formatParameterValue(val)}`).join(', ') + ' }'
-    }
-
-    return String(v)
-  }
-
-  /**
    * Flatten parameters into `// key.path = value` lines.
    * Good for embedding at the top of generated Verilog.
    *
@@ -2663,49 +2717,7 @@ ${caseAssignments}
       skipName?: boolean
     }
   ): string {
-    const lines: string[] = []
-    const prefix = opts?.prefix ?? '// '
-    const skipName = opts?.skipName ?? true
-
-    const walk = (obj: Record<string, ParameterValue | undefined>, path: string[]): void => {
-      const keys = Object.keys(obj).sort()
-      for (const key of keys) {
-        if (skipName && key === 'name') continue
-
-        const val = obj[key]
-        if (val === undefined) continue
-
-        // Avoid recursing into arrays; those format inline.
-        const isPlainObject =
-          typeof val === 'object' && val !== null && !Array.isArray(val)
-
-        if (isPlainObject) {
-          walk(val as Record<string, ParameterValue | undefined>, [...path, key])
-        } else {
-          const fullPath = [...path, key].join('.')
-          lines.push(`   ${prefix}${fullPath} = ${this.formatParameterValue(val)}`)
-        }
-      }
-    }
-
-    walk(params, [])
-    return lines.join('\n')
-  }
-
-  /**
-   * Convenience wrapper that emits a nice comment block.
-   * @internal
-   */
-  protected formatParametersAsVerilogComment (params: NamedParameters = this.params): string {
-    const body = this.formatParametersForComment(params)
-    if (!body.trim()) return ''
-    return [
-      '\n   // ------------------------------------------------------------------',
-      '   // Parameters',
-      '   // ------------------------------------------------------------------',
-      body,
-      '   // ------------------------------------------------------------------\n'
-    ].join('\n')
+    return parameterCommentLines(params, opts)
   }
 
   /**
@@ -3330,7 +3342,7 @@ ${bindingsArray.join(',\n')}
    (
 ${IOString}
    );
-${opt(this.formatParametersAsVerilogComment(this.params))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
+${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
 ${opt(this.rootBody)}${opt(generatedBody)}${opt(viewText)}
 endmodule
 `
