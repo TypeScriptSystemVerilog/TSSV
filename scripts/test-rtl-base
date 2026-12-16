@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Tests the choice of the rtl branch that a stacked generator PR is compared with (rtl_base in
+# scripts/rtl-lib.sh; doc/process/issue-workflow.md §5, "Showing the generated SV"). It runs this
+# checkout's scripts/rtl-pr --dry-run and scripts/rtl-reviewed in a scratch repo, with a stub gh on
+# PATH, a stub scripts/gen-sv and a stub scripts/check-rtl.mjs, on two stacks of PRs:
+#
+#   main <- #1 (rtl/1) <- #2 <- #3 <- #4      #1 changes the DUT RTL; #2 and #3 change none
+#   main <- #5 <- #6 <- #7                    #5 and #6 change no DUT RTL
+#
+# It needs git, jq and node, and touches nothing outside its scratch folder.
+#
+# tssv-noc has the same scripts; keep the two in step.
+
+set -Eeuo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/test-rtl-base [--keep]
+
+Prints one line per case, "ok" or "FAIL" with the script's output. Exit 0 when
+every case passes, 1 when one fails, 2 on an error.
+
+  --keep   Keep the scratch folder, and print its path.
+EOF
+}
+
+keep=0
+case "${1:-}" in
+  '') ;;
+  --keep) keep=1 ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+for t in git jq node; do
+  command -v "$t" >/dev/null || { echo "test-rtl-base: $t not found" >&2; exit 2; }
+done
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/test-rtl-base.XXXXXX")
+trap '[ $keep = 1 ] && echo "Scratch folder: $T" || rm -rf "$T"' EXIT
+trap 'echo "test-rtl-base: failed at line $LINENO" >&2; exit 2' ERR
+
+# A git of our own: no global or system config, and a fixed identity
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+
+# --- the stub gh ---------------------------------------------------------------------------
+
+# $T/prs has a line per open PR: "<number> <head> <base> <check runs>". The check runs are the
+# "Generated RTL reviewed" runs on its head, oldest first, joined by commas: SUCCESS, FAILURE,
+# PENDING; or MISSING for none.
+mkdir -p "$T/bin"
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# A stand-in for gh: answers the calls the rtl scripts make from the PRs in $GH_STUB_PRS
+set -euo pipefail
+cmd="${1:-} ${2:-}"
+shift 2 || true
+jqf="" head="" sel=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jq|-q)                   jqf=$2; shift 2 ;;
+    --head)                    head=$2; shift 2 ;;
+    --repo|-R|--state|--json)  shift 2 ;;
+    -*)                        echo "gh stub: unexpected flag $1" >&2; exit 1 ;;
+    *)                         sel=$1; shift ;;
+  esac
+done
+pr_json() {
+  jq -n --argjson n "$1" --arg h "$2" --arg b "$3" --arg c "$4" '
+    { number: $n, title: "task(#\($n)): PR \($n)", url: "https://example.invalid/pull/\($n)",
+      state: "OPEN", headRefName: $h, baseRefName: $b, author: { login: "someone" },
+      reviewRequests: [], latestReviews: [],
+      statusCheckRollup: [ $c | split(",") | to_entries[] | select(.value != "MISSING")
+        | { __typename: "CheckRun", name: "Generated RTL reviewed",
+            startedAt: "2026-01-01T00:0\(.key):00Z",
+            status: (if .value == "PENDING" then "IN_PROGRESS" else "COMPLETED" end),
+            conclusion: (if .value == "PENDING" then "" else .value end) } ] }'
+}
+case "$cmd" in
+  "repo view")
+    out='{"nameWithOwner":"stub/repo"}' ;;
+  "pr view")
+    line=$(awk -v s="$sel" '$1 == s || $2 == s' "$GH_STUB_PRS" | head -1)
+    [ -n "$line" ] || { echo "no pull requests found for branch \"$sel\"" >&2; exit 1; }
+    # shellcheck disable=SC2086
+    out=$(pr_json $line) ;;
+  "pr list")
+    # shellcheck disable=SC2086
+    out=$(awk -v h="$head" '$2 == h' "$GH_STUB_PRS" | while read -r l; do pr_json $l; done | jq -s .) ;;
+  *)
+    echo "gh stub: unexpected command: gh $cmd" >&2; exit 1 ;;
+esac
+if [ -n "$jqf" ]; then jq -r "$jqf" <<<"$out"; else echo "$out"; fi
+EOF
+chmod +x "$T/bin/gh"
+export PATH="$T/bin:$PATH" GH_STUB_PRS=$T/prs GITHUB_REPOSITORY=stub/repo
+
+# --- the scratch origin ----------------------------------------------------------------------
+
+# Each branch's "generator" is gen.txt: the stub gen-sv writes it to x/dut/x.sv. #1 changes it.
+git init -q -b main "$T/seed"
+S=$T/seed
+commit() { echo "$2" >"$S/$1"; git -C "$S" add -A; git -C "$S" commit -q -m "$3"; }
+commit gen.txt v0 "main"
+main_c=$(git -C "$S" rev-parse HEAD)
+branch() { git -C "$S" checkout -q -b "$1" "$2"; commit other.txt "$1" "$1"; }
+branch task/1-a main
+commit gen.txt v1 "task/1-a: v1"
+a_c=$(git -C "$S" rev-parse HEAD)
+branch task/2-b task/1-a
+branch task/3-c task/2-b
+branch task/4-d task/3-c
+branch task/5-e main
+branch task/6-f task/5-e
+branch task/7-g task/6-f
+
+# rtl/main, generated from main, and rtl/1, generated from #1's branch
+git -C "$S" checkout -q --orphan rtl/main
+git -C "$S" rm -q -rf .
+mkdir -p "$S/x/dut"
+echo v0 >"$S/x/dut/x.sv"
+git -C "$S" add -A
+git -C "$S" commit -q -m "Generated DUT RTL from main" -m "Generated-from: $main_c"
+git -C "$S" checkout -q -b rtl/1
+echo v1 >"$S/x/dut/x.sv"
+git -C "$S" commit -q -am "Generated DUT RTL from task/1" -m "Generated-from: $a_c"
+
+git clone -q --bare "$S" "$T/origin.git"
+
+# --- the issue worktree, with this checkout's scripts -----------------------------------------
+
+W=$T/work
+git clone -q "$T/origin.git" "$W"
+mkdir -p "$W/scripts"
+cp "$HERE/rtl-pr" "$HERE/rtl-reviewed" "$HERE/rtl-lib.sh" "$W/scripts/"
+cat >"$W/scripts/gen-sv" <<'EOF'
+#!/usr/bin/env bash
+# The stub generator: the DUT RTL is the branch's gen.txt
+mkdir -p sv-examples/x/dut && cp gen.txt sv-examples/x/dut/x.sv
+EOF
+chmod +x "$W/scripts/gen-sv"
+echo 'console.log("check-rtl: ok: stub");' >"$W/scripts/check-rtl.mjs"
+git -C "$W" worktree add -q --detach sv-examples origin/rtl/main
+
+# at <N>: check out #N's branch, with sv-examples/ on a fresh rtl/<N> from rtl/main
+at() {
+  local b
+  b=$(git -C "$W" for-each-ref --format='%(refname:strip=3)' "refs/remotes/origin/task/$1-*")
+  git -C "$W" checkout -q "$b"
+  git -C "$W/sv-examples" checkout -q -f -B "rtl/$1" origin/rtl/main
+}
+
+prs() { printf '%s\n' "$@" >"$T/prs"; }
+all_pass=(
+  "1 task/1-a main SUCCESS"
+  "2 task/2-b task/1-a SUCCESS"
+  "3 task/3-c task/2-b SUCCESS"
+  "4 task/4-d task/3-c SUCCESS"
+  "5 task/5-e main SUCCESS"
+  "6 task/6-f task/5-e SUCCESS"
+  "7 task/7-g task/6-f SUCCESS"
+)
+# with <N> <check runs>: every PR, with #N's check runs replaced
+with() { local l; for l in "${all_pass[@]}"; do [ "${l%% *}" = "$1" ] && echo "${l% *} $2" || echo "$l"; done; }
+
+# --- the cases ----------------------------------------------------------------------------
+
+fails=0
+# expect <case> <exit status> <text> <command...>: run the command in the worktree, and pass when
+# it exits with that status and prints the text
+expect() {
+  local name=$1 want=$2 text=$3 out st=0
+  shift 3
+  out=$(cd "$W" && "$@" 2>&1) || st=$?
+  if [ "$st" = "$want" ] && grep -qF -- "$text" <<<"$out"; then
+    echo "ok    $name"
+  else
+    echo "FAIL  $name: exit $st, wanted $want and \"$text\""
+    sed 's/^/        /' <<<"$out"
+    fails=$((fails + 1))
+  fi
+}
+# both <case> <PR> <rtl branch>: rtl-pr --dry-run and rtl-reviewed both compare #PR with that branch
+both() {
+  at "$2"
+  expect "$1: rtl-pr" 0 "No change to generated DUT RTL: the files are the same as $3's" scripts/rtl-pr --dry-run
+  (cd "$W" && scripts/gen-sv --clean)
+  expect "$1: rtl-reviewed" 0 "the same as \`$3\`'s" scripts/rtl-reviewed "$2"
+}
+
+prs "${all_pass[@]}"
+both "the parent has an rtl branch (#2 on #1)" 2 rtl/1
+both "the parent has none (#3 on #2 on #1)" 3 rtl/1
+both "two in a row have none (#4 on #3 on #2 on #1)" 4 rtl/1
+both "two in a row have none, down to main (#7 on #6 on #5)" 7 rtl/main
+
+at 3
+expect "rtl-pr names the PR it skips" 0 "#2 (task/2-b) has no rtl branch and changes no DUT RTL" scripts/rtl-pr --dry-run
+
+at 4
+prs "$(with 3 FAILURE)"
+expect "a skipped PR's check failed: rtl-pr refuses" 1 "#3 (task/3-c), below #4 in its stack, has no rtl branch, and its \"Generated RTL reviewed\" check hasn't passed (FAILURE)" scripts/rtl-pr --dry-run
+prs "$(with 2 PENDING)"
+expect "a lower skipped PR's check is pending: rtl-pr refuses" 1 "#2 (task/2-b), below #4 in its stack" scripts/rtl-pr --dry-run
+prs "$(with 2 MISSING)"
+expect "a skipped PR has no check run: rtl-pr refuses" 1 "check hasn't passed (MISSING)" scripts/rtl-pr --dry-run
+prs "$(with 2 FAILURE,SUCCESS)"
+expect "a skipped PR's newest run passed" 0 "same as rtl/1's" scripts/rtl-pr --dry-run
+prs "$(with 2 SUCCESS,PENDING)"
+expect "a skipped PR has a run still going: rtl-pr refuses" 1 "hasn't passed (PENDING)" scripts/rtl-pr --dry-run
+
+at 7
+prs "$(printf '%s\n' "${all_pass[@]}" | grep -v '^6 ')"
+expect "a skipped branch has no open PR: rtl-pr refuses" 1 "task/6-f, below #7 in its stack, has no open PR" scripts/rtl-pr --dry-run
+
+echo
+if [ $fails = 0 ]; then echo "Every case passed"; exit 0; fi
+echo "$fails cases failed"
+exit 1
