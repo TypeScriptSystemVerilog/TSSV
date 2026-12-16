@@ -234,7 +234,7 @@ export class FPGATop extends TSSV.Module {
   /**
    * The load windows' slave. Each write of a whole word is kept, and the one that completes a record
    * sends it to its memory: the request toggles in the memory's domain, where its edge is one
-   * cycle of `load_en`, and comes back. The bus waits for that, so the address and the word hold.
+   * cycle of that domain's `load_en` bit, and comes back. The bus waits for that, so the address and the word hold.
    */
   private addLoader (memories: readonly HarnessMemory[], port: LoadPort, map: FPGARegisterMap, suffixOf: (m: HarnessMemory) => string, domains: Domain[]): void {
     const beats = map.loadStride / WORD_BYTES
@@ -246,7 +246,7 @@ export class FPGATop extends TSSV.Module {
     this.signal('load_sel', port.selWidth)
     this.signal('load_addr', port.addrWidth)
     this.signal('load_data', port.dataWidth)
-    this.signal('load_en')
+    this.signal('load_en', port.enables.length)
     // Ignored while the harness may run, and for part of a word
     this.addAssign({ in: new Expr("load.WE && load.WSTRB == 4'hf && !start"), out: 'load_we' })
     this.addAssign({ in: new Expr(range('load.ADDR', selLo, port.selWidth)), out: 'load_sel' })
@@ -276,7 +276,8 @@ export class FPGATop extends TSSV.Module {
     this.addAssign({ in: new Expr(`{${Array.from({ length: words }, (_, b) => `load_word_${words - 1 - b}`).join(', ')}}`), out: 'load_data' })
     this.addAssign({ in: new Expr(beats > 1 ? 'load_we && load_beat == last_beat' : 'load_we'), out: 'load_commit' })
 
-    // A request per domain that has memories, so that each memory is written on its own clock
+    // A request per domain that has memories, in load_en's order, so that each memory is written on its
+    // own clock, and no other domain's flops reach its write enable
     const enables: string[] = []
     const settled: string[] = []
     for (const d of domains) {
@@ -290,7 +291,7 @@ export class FPGATop extends TSSV.Module {
       enables.push(`load_req${s}_sync != load_seen${s}`)
       settled.push(`load_req${s} == load_ack${s}`)
     }
-    this.addAssign({ in: new Expr(enables.join(' || ')), out: 'load_en' })
+    this.addAssign({ in: new Expr(enables.length === 1 ? enables[0] ?? '' : `{${enables.reverse().join(', ')}}`), out: 'load_en' })
     this.addAssign({ in: new Expr(settled.map(e => `(${e})`).join(' && ')), out: 'load.READY' })
     this.addAssign({ in: new Expr("'0"), out: 'load.DATA_RD' })
 

@@ -77,7 +77,7 @@ export class SimTop extends TSSV.Module {
     const port = h.loadPort
     if (h.mode === 'reloaded' && port === undefined) throw Error(`${params.name}: harness ${h.name} has reloaded memories but no load port; it must call finish()`)
     if (port !== undefined) {
-      for (const [net, width] of [['load_en', 1], ['load_sel', port.selWidth], ['load_addr', port.addrWidth], ['load_data', port.dataWidth], ['records', port.recordsWidth]] as const) {
+      for (const [net, width] of [['load_en', port.enables.length], ['load_sel', port.selWidth], ['load_addr', port.addrWidth], ['load_data', port.dataWidth], ['records', port.recordsWidth]] as const) {
         this.addSignal(net, { width })
         bindings[net] = net
       }
@@ -209,6 +209,9 @@ function loaderBody (top: string, h: Harness, port: LoadPort, loadList: string):
   // A field of a wider bus: the whole bus, one bit, or a range
   const bits = (value: string, total: number, lo: number, width: number): string =>
     width === total ? value : width === 1 ? `${value}[${lo}]` : `${value}[${lo + width - 1}:${lo}]`
+  // load_en has a bit per domain that has memories, and a memory is written by its own domain's
+  const off = port.enables.length === 1 ? "1'b0" : "'0"
+  const enable = (domain: string | undefined): string => port.enables.length === 1 ? 'load_en' : `load_en[${port.enables.indexOf(domain)}]`
   const lines = [
     '',
     '// The loader: reads the load list, then writes each pattern memory through the harness\'s',
@@ -221,7 +224,7 @@ function loaderBody (top: string, h: Harness, port: LoadPort, loadList: string):
     'int load_n;',
     'bit loaded;',
     'initial begin',
-    "  load_en = 1'b0;",
+    `  load_en = ${off};`,
     "  load_sel = '0;",
     "  load_addr = '0;",
     "  load_data = '0;",
@@ -248,9 +251,9 @@ function loaderBody (top: string, h: Harness, port: LoadPort, loadList: string):
       `    load_sel = ${port.selWidth}'d${k};`,
       `    load_addr = ${port.addrWidth}'(i);`,
       `    load_data = ${word};`,
-      "    load_en = 1'b1;",
+      `    ${enable(m.domain)} = 1'b1;`,
       '  end',
-      `  if (load_n > 0) @(negedge ${clk}) load_en = 1'b0;`
+      `  if (load_n > 0) @(negedge ${clk}) load_en = ${off};`
     )
   }
   lines.push('  $fclose(load_fd);', "  loaded <= 1'b1;", 'end', '')
