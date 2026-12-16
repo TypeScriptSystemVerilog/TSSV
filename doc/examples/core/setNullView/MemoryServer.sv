@@ -9,7 +9,7 @@
 module MemoryServer (
     input logic clk,
     input logic rst_b,
-    memory_rd_only_32_32.inward mem
+    memory_rd_only_32_32_intf.inward mem
 );
 
   assign mem.READY = 1'b1;

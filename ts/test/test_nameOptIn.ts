@@ -209,12 +209,13 @@ class PacketBus extends Interface {
 }
 check('Test 3: PacketBus is PacketBus_d8, not PacketBus_PacketBus_d8_8', new PacketBus().interfaceName() === 'PacketBus_d8')
 
-// Its SV interface and file take the name
+// Its file and package take the name, and its SV interface the name with `_intf` (#260)
 const user = new Module({ name: 'bus_user' })
 user.addInterface('p', new NamedBus({ name: 'my_bus' }, 'inward'))
 const userFiles = emittedFiles(user)
-check('Test 3: the name names the SV interface and its file',
-  /^\s*interface my_bus;/m.test(userFiles.get('my_bus.sv') ?? ''), [...userFiles.keys()].join(' '))
+check('Test 3: the name names the file, the package and the SV interface',
+  /^\s*package my_bus;/m.test(userFiles.get('my_bus.sv') ?? '') && /^\s*interface my_bus_intf;/m.test(userFiles.get('my_bus.sv') ?? ''),
+  [...userFiles.keys()].join(' '))
 
 // An interface class that hasn't opted in refuses a name
 interface PlainBus_Parameters extends TSSVParameters {
@@ -251,7 +252,7 @@ try {
   console.error(e)
 }
 check('Test 3: createMissing\'s bundle of an opted-in interface takes its name and binds',
-  bound && /^\s*my_bus\s+p\s*\(\s*\)\s*;/m.test(emittedFiles(parent).get('bus_parent.sv') ?? ''))
+  bound && /^\s*my_bus_intf\s+p\s*\(\s*\)\s*;/m.test(emittedFiles(parent).get('bus_parent.sv') ?? ''))
 
 // ---- Test 4: derived names where TSSV's classes named a submodule before #179 ----------------
 const fifo = new SFIFO({ dataWidth: 8n, depth: 4n })

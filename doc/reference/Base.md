@@ -174,17 +174,36 @@ that hasn't opted in to one
 interfaceName(): string;
 ```
 
-The SV interface type's name: `params.name` if it is set, which only a class that takes a
+The interface's expanded name: `params.name` if it is set, which only a class that takes a
 name allows ([Interface.takesName](#takesname)); otherwise `name`, then each other parameter value,
-joined with `_`. Two instances bind only if their names match, so two `Memory` instances with
-different `DATA_WIDTH`s are different types. Two interfaces in one design may share a name
-only if they are the same class with the same parameter values ([Module.addInterface](#addinterface)).
+joined with `_`. It names the interface's file, `<name>.sv`, and the package in it; the SV
+interface in that file is [Interface.svInterfaceName](#svinterfacename). Two instances bind only if their
+names match, so two `Memory` instances with different `DATA_WIDTH`s are different types. Two
+interfaces in one design may share a name only if they are the same class with the same
+parameter values ([Module.addInterface](#addinterface)).
 
 ###### Returns
 
 `string`
 
-the SV interface type's name, e.g. `memory_bidi_32_32`
+the expanded name, e.g. `memory_bidi_32_32`
+
+##### svInterfaceName()
+
+```ts
+svInterfaceName(): string;
+```
+
+The SV interface's name, [Interface.interfaceName](#interfacename-1) followed by `_intf`. Every place
+TSSV writes the SV interface uses it: an interface port (`memory_bidi_32_32_intf.inward regs`),
+a local bundle (`memory_bidi_32_32_intf w ();`) and the interface's definition. The package
+in the same file keeps the expanded name, so the two names differ, as Verilator requires.
+
+###### Returns
+
+`string`
+
+the SV interface's name, e.g. `memory_bidi_32_32_intf`
 
 ***
 
@@ -239,8 +258,8 @@ the resulting interface for connecting to modules and add* primitives
 ###### Remarks
 
 An instance with a role is an interface port: the module header gets
-`<interfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
-in the module as `<interfaceName()> <instanceName> ()`, for connecting two submodules
+`<svInterfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
+in the module as `<svInterfaceName()> <instanceName> ()`, for connecting two submodules
 (`doc/framework/concepts.md` §4). Logic refers to a member as `<instanceName>.<SIGNAL>`.
 
 ###### Throws
@@ -280,7 +299,7 @@ The SystemVerilog it emits:
 
 module InterfaceExample (
     output logic [31:0] addr,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   assign addr = regs.ADDR;
@@ -2591,7 +2610,7 @@ The null view it writes, null/MemoryServer.sv:
 module MemoryServer (
     input logic clk,
     input logic rst_b,
-    memory_rd_only_32_32.inward mem
+    memory_rd_only_32_32_intf.inward mem
 );
   // Null view of MemoryServer: outputs tied off, inputs unused, nothing below it
   logic unused_inputs;

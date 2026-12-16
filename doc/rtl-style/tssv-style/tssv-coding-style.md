@@ -496,7 +496,7 @@ Linted on its own, a module with an interface port reports some of the interface
 expected, and the example below allows it. Lint the module inside a parent that connects both
 ends.
 
-<!-- ts: do body emits "memory_bidi_32_16.outward mem" allow UNDRIVEN allow UNUSEDSIGNAL
+<!-- ts: do body emits "memory_bidi_32_16_intf.outward mem" allow UNDRIVEN allow UNUSEDSIGNAL
 clk: { direction: 'input', isClock: 'posedge' }
 rst_n: { direction: 'input', isReset: 'lowasync' }
 addr: { direction: 'input', width: 16 }

@@ -35,7 +35,7 @@ export interface ModulePorts {
   interfaces: Array<{
     /** the port's name in the module */
     port: string
-    /** the interface's SV type, `Interface.interfaceName()` */
+    /** the interface's SV type, `Interface.svInterfaceName()` */
     type: string
     /** the signals of the port's modport, in the modport's order, with the directions it gives them */
     signals: PortSignal[]

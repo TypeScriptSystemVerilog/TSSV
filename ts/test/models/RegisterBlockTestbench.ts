@@ -358,7 +358,7 @@ export class RegisterBlockTestbench {
       if (io.direction === 'input') inits.push(`    ${port} = '0;`)
     }
     for (const [port, intf] of this.ports(interfaces)) {
-      decls.push(`  ${intf.interfaceName()} ${port}_bus ();`)
+      decls.push(`  ${intf.svInterfaceName()} ${port}_bus ();`)
       binds.push(`.${port} (${port}_bus)`)
       if (port === 'regs') {
         decls.push(`  ${memoryMasterName(this.modelOptions(intf))} m (.clk, .bus (regs_bus));`)

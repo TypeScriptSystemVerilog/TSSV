@@ -446,7 +446,7 @@ const memSink = "&{1'b0, clk, rst_b, mem.ADDR, mem.RE, 1'b0}"
 // Each include line's file: `include "<file>", capturing <file>
 const includeLine = /`include "([^"]+)"/g
 check('a null view with an interface port declares it through its modport, ties its outputs and gathers its inputs',
-  memStub.includes('memory_rd_only_32_32.inward mem') && memStub.includes("assign mem.READY = 1'd1;") &&
+  memStub.includes('memory_rd_only_32_32_intf.inward mem') && memStub.includes("assign mem.READY = 1'd1;") &&
     memStub.includes("assign mem.DATA_RD = '0;") && memStub.includes(memSink), memStub)
 check('it includes its interface\'s file, and nothing else',
   [...memStub.matchAll(includeLine)].map(m => m[1]).join(', ') === 'memory_rd_only_32_32.sv', memStub)
