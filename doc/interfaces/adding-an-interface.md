@@ -82,6 +82,11 @@ The first argument to `super()` is the SV name. The second is the **complete, de
 parameter set; it becomes `this.params`. Together they make the SV type name:
 `AXI4_32_32_4_0_withQOS_noREGION`.
 
+An interface class takes no `name` unless it opts in, with `static takesName = true` and
+parameters that extend `NamedParameters`. A class that opts in passes the caller's `name` on to
+`super()`, and it is then the SV type name as given
+([concepts.md §4](../framework/concepts.md#4-interfaces)). The bundled classes don't opt in.
+
 **The signals**, sized from the parameters, with optional ones added conditionally:
 
 ```typescript

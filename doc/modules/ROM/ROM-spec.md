@@ -19,11 +19,12 @@ Defined in `ROM_Parameters extends TSSVParameters`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | auto | Module name. If omitted, TSSV derives it from the other parameters, with a hash of the contents ([Module name](#module-name)) |
 | `dataWidth` | `IntRange<1,256>` | — | Bit width of each ROM word |
 | `endianness` | `'big' \| 'little'` | `'big'` | Byte order of a word packed from bytes ([Contents](#contents)). No effect when the contents aren't packed |
 | `ROMContents` | `ROM_Contents`: `string \| string[] \| number[] \| Uint8Array` | — | The contents: the path of a file with one entry per line, an array of entries in the same syntax, an array of decimal numbers, or bytes ([Contents](#contents)) |
 | `macroConfig` | `string` | `'default'` | Free-form technology macro selector (high-speed, high-density, mux, leakage, etc.), as on `SRAM`. No effect on the behavioral model's SV, but part of the module name, so ROMs built for different macro settings are different modules |
+
+The module takes no `name`: TSSV derives its module name from the other parameters, with a hash of the contents ([Module name](#module-name), [concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 **Constructor extra argument:**
 
@@ -63,7 +64,7 @@ Defined in `ROM_Parameters extends TSSVParameters`.
 ### Module name
 
 5. The constructor replaces `ROMContents` with its words, one `'h` entry each, such as `'h0A0B0C0D`, before passing it on with the other parameters. So `this.params.ROMContents` holds the words, never a file path, and `new ROM({ ...rom.params, name: undefined })` builds the same ROM again.
-6. Without a `name`, TSSV derives one from the parameter values, sorted by parameter name: `ROM_<hash>_<dataWidth>_<endianness>_<macroConfig>`. `<hash>` is the 8-character hash that `Module` gives any array parameter, here the words ([concepts.md §2](../../framework/concepts.md#2-parameters-and-the-module-name)). For example, `ts/test/test_rom_init_file.txt` at 32 bits gives `ROM_l9e36sjo_32_big_default`. ROMs with different words get different names. The same words give the same name, whether they come from a file at any path, a string array, a number array or bytes.
+6. A ROM takes no `name`, so TSSV derives one from the parameter values, sorted by parameter name: `ROM_<hash>_<dataWidth>_<endianness>_<macroConfig>`. `<hash>` is the 8-character hash that `Module` gives any array parameter, here the words ([concepts.md §2](../../framework/concepts.md#2-parameters-and-the-module-name)). For example, `ts/test/test_rom_init_file.txt` at 32 bits gives `ROM_l9e36sjo_32_big_default`. ROMs with different words get different names. The same words give the same name, whether they come from a file at any path, a string array, a number array or bytes.
 7. The parameter comment at the top of the emitted module gives the contents as their word count and hash, the same hash as in a derived name, such as `// ROMContents = 10 words, hash l9e36sjo, in rom_read`, since the case table lists the words.
 
 ### Example contents

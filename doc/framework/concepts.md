@@ -80,13 +80,13 @@ What follows from this design:
 ## 2. Parameters and the module name
 
 The first constructor argument is a parameter bag that extends `TSSVParameters`: any keys you
-like, plus an optional `name`. Parameters are TypeScript values that the constructor uses to
-decide what to build. They don't become SystemVerilog `parameter`s: every distinct set of
-values produces its own SV module.
+like. Parameters are TypeScript values that the constructor uses to decide what to build. They
+don't become SystemVerilog `parameter`s: every distinct set of values produces its own SV module.
 
 The SV module name is fixed in `super()`:
 
-- If `params.name` is a string, it is the module name.
+- If `params.name` is a string, it is the module name. Only a class that takes a name may set
+  it ("Opting in to `name`", below).
 - Otherwise the name is derived: `<ClassName>_`, then one segment per parameter, joined by `_`.
 
 A derived name follows these rules:
@@ -120,7 +120,7 @@ A derived name follows these rules:
 | `{ width: 8, taps: [1n, 2n] }` on class `Adder` | `Adder_82ms8xij_8` |
 | `{ width: 8, mode: 'fast-path', offset: -1 }` on class `Adder` | `Adder_i5tu60yu_m1_8` |
 | `{ width: 8, ports: '1r_1w' }` on class `Adder` | `Adder_1r_1w_8` |
-| `{ name: 'my_add', width: 8 }` | `my_add` |
+| `{ name: 'my_add', width: 8 }` on a class that takes a name | `my_add` |
 
 A derived name is always a legal SV identifier. It carries the parameter values but can't be
 parsed back into them, and a few different parameter sets give the same name:
@@ -136,6 +136,62 @@ a number and a string. Two such modules in one design throw ("One name, one defi
 Either way, `this.name` is then written back into `this.params.name`, so after `super()` it is
 always set. Every parameter except `name` is also listed in a comment block at the top of the
 emitted module.
+
+### Opting in to `name`
+
+**A class takes a `name` only if it opts in** (#179). Every other class always gets its derived
+name, so that one name means one set of parameter values. A class opts in with two declarations:
+
+```ts
+export interface Bridge_Parameters extends NamedParameters { // not TSSVParameters
+  width: IntRange<1, 64>
+}
+
+export class Bridge extends Module {
+  static takesName = true
+  declare params: Bridge_Parameters
+  constructor (params: Bridge_Parameters) {
+    super({ name: params.name, width: params.width })
+  }
+}
+```
+
+- **`static takesName = true`** tells the constructor to use a `name`. A subclass inherits it.
+- **Parameters that extend `NamedParameters`**, which declares `name?: string`, let a caller pass
+  one. `TSSVParameters` declares `name?: never`, so a class whose parameters extend it fails to
+  compile when given a `name`.
+- **The constructor throws** on a `name` that reaches `super()` from a class without
+  `takesName`, which catches one given past the type, from JavaScript or through a cast:
+
+  ```text
+  AFIFO: got name "x", but the class takes no name: its module name is derived from its parameters. A class opts in to name with static takesName = true (doc/framework/concepts.md §2)
+  ```
+
+  A class therefore passes its caller's `name` on to `super()`, as `name: params.name`, whether
+  it takes one or not (TSSV guide PARAM-1). The compiler doesn't check a class's own `super()`
+  call, since `Module`'s parameters accept a name for the classes that take one; the
+  constructor does.
+
+`Module` used directly takes a `name`, since a testbench top or a hand-built module has no
+parameters to derive one from. So does `Interface` (§4).
+
+Opt in for one of two reasons:
+
+- **Something outside TSSV refers to the class by name**: a testbench top, a Makefile's top
+  module, a hand-written instantiation, software that reads a register map. A derived name
+  changes whenever a parameter is added.
+- **The class builds a short name itself, because the derived one is unwieldy**: a generator
+  that names a module `<prefix>_Router_edge` from a design-wide prefix, rather than a dozen
+  segments.
+
+Either way, the class must make its name differ for each set of parameter values that its
+instances in one design take. A name the class sets doesn't show the values, so the check below
+is the only thing that catches one name given to two parameter sets.
+
+In TSSV, these classes take a name: `RegisterBlock`, `FIR`, `IpXactComponent` and `AXI4XBar`, and
+the testbench's `Harness`, `SimTop`, `VectorPlayer`, `VectorChecker`, `RecordInjector` and
+`RecordChecker`. The other modules and testbench components, and every interface class, take
+none.
 
 ### One name, one definition
 
@@ -191,10 +247,10 @@ module. So:
   that its third argument picks. A module that reads a file passes the file's contents, not its
   path, as `ROM` and `IpXactComponent` do: the same file at two paths then gives one name, and a
   changed file gives a new one. If something outside the parameters still shapes the module,
-  such as a global, set `name` explicitly.
-- **Set `name` explicitly when something outside TSSV refers to the module by name**: a
-  testbench top, a Makefile's top module, a hand-written instantiation. A derived name changes
-  whenever a parameter is added.
+  such as a global, the class opts in to `name` and builds a name that covers it.
+- **Refer to a module that takes no name by its derived name**, such as a testbench that
+  instantiates a FIFO, and have the module's test assert that name. Adding a parameter then
+  breaks a test, not a Makefile.
 
 ### SystemVerilog parameters
 
@@ -251,6 +307,14 @@ each giving every signal a direction. It has a name and its own parameters. Its 
 from `interfaceName()`, is the name followed by the parameter values: `memory_bidi_32_32`, or
 `AXI4_32_32_4_0_withQOS_noREGION`. Two instances are the same SV type only if those strings are
 equal.
+
+An interface class opts in to a `name` in its parameters as a module class does (§2): with
+`static takesName = true` and parameters that extend `NamedParameters`. Its `name` is then the SV
+type name as given, so a class can build a short one, such as `PacketBus_d8` for a `dataWidth` of
+8. Without a `name`, the name is the base name and the other values, as above. A class that
+hasn't opted in fails to compile when given a `name`, and its constructor throws on one that
+reaches `super()`. `Interface` used directly takes a `name`, and no interface class in TSSV opts
+in.
 
 `addInterface(instanceName, intf)` adds an instance to the module. Whether it is a port depends
 on its **role**:

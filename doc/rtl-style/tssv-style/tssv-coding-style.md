@@ -34,6 +34,7 @@ guide keeps a *moved* note under each one.
 Before you open a PR that adds or changes a module:
 
 - [ ] Every value that changes the generated SV is a typed parameter, passed to `super()` with its default applied (PARAM-1, PARAM-2)
+- [ ] The class takes a `name` only if something outside TSSV refers to it by name, or it builds a short name itself (PARAM-2)
 - [ ] Widths are computed in TypeScript and appear as numbers in the SV; the module declares no SV `parameter` (PARAM-3, PARAM-4)
 - [ ] Clocks and resets are marked `isClock` / `isReset` where they're declared (MOD-3)
 - [ ] Builders write every `always` header; no `inputs` lists, no `always` keyword in a body string (BUILD-4)
@@ -50,10 +51,16 @@ module, named after those values (`<Class>_<value>_<value>…`, sorted by parame
 keep that model honest.
 
 **PARAM-1 (MUST): Declare a typed parameters interface.**
-Name it `<Module>_Parameters` and extend `TSSVParameters`. Give each parameter a JSDoc comment
-saying what it controls, and make a parameter optional when it has a default. Restrict values
-in the type where TypeScript can: `IntRange<lo, hi>` for an integer range, a union of literals
-for a fixed set. A bad value then fails to compile instead of producing bad SV.
+Name it `<Module>_Parameters` and extend `TSSVParameters`, or `NamedParameters` for a class that
+takes a name (PARAM-2). Give each parameter a JSDoc comment saying what it controls, and make a
+parameter optional when it has a default. Restrict values in the type where TypeScript can:
+`IntRange<lo, hi>` for an integer range, a union of literals for a fixed set. A bad value then
+fails to compile instead of producing bad SV.
+
+Pass the caller's `name` on to `super()` as `name: params.name`, whether the class takes a name
+or not. The constructor uses it in a class that takes one, and throws in any other, which catches
+a name given past the type
+([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 `IntRange` can't express an upper bound above 999 (TypeScript reports TS2589). For a value that
 can be larger, such as a data width, use a `bigint`. Check its lower bound in the constructor
@@ -128,8 +135,56 @@ global. Apply defaults in the `super()` call (`params.stages ?? 1`, as in PARAM-
 leaving a parameter out and passing its default produce the same module and name. A module that
 reads a file passes the file's contents, not its path, so the name follows the contents.
 
-Set `name` explicitly when something outside TSSV refers to the module by name, such as a
-testbench top or a Makefile. A derived name changes whenever a parameter is added.
+A module takes a `name` only if its class opts in, with `static takesName = true` and
+parameters that extend `NamedParameters` instead of `TSSVParameters`
+([concepts.md §2](../../framework/concepts.md#opting-in-to-name)). Opt in for one of two
+reasons: something outside TSSV refers to the module by name, such as a testbench top or a
+Makefile, or the class builds a short name itself because the derived one is unwieldy. Either
+way, make the name differ for each set of parameter values that the class's instances in one
+design take. Every other module always carries its derived name, so that one name means one set
+of values. A testbench or Makefile that refers to such a module uses its derived name, and the
+module's test asserts it: adding a parameter then breaks a test, not a Makefile.
+
+<!-- ts: dont file tserror TS2322
+-->
+```ts
+import { Module, type TSSVParameters, type IntRange } from 'tssv/lib/core/TSSV'
+
+interface Pipe_Parameters extends TSSVParameters {
+  width: IntRange<1, 64>
+}
+
+class Pipe extends Module {
+  declare params: Pipe_Parameters
+  constructor (params: Pipe_Parameters) {
+    super({ name: params.name, width: params.width })
+  }
+}
+
+// Don't: Pipe takes no name, so this doesn't compile. It is Pipe_8
+const pipe = new Pipe({ name: 'my_pipe', width: 8 })
+```
+
+<!-- ts: do file
+expect(new Tile({ name: 'soc_tile', width: 8 }).name === 'soc_tile', 'the name is not used as given')
+expect(new Tile({ width: 8 }).name === 'Tile_8', 'the derived name changed')
+-->
+```ts
+import { Module, type NamedParameters, type IntRange } from 'tssv/lib/core/TSSV'
+
+interface Tile_Parameters extends NamedParameters {
+  width: IntRange<1, 64>
+}
+
+// Do: a tile that a floorplan script refers to by name opts in
+class Tile extends Module {
+  static takesName = true
+  declare params: Tile_Parameters
+  constructor (params: Tile_Parameters) {
+    super({ name: params.name, width: params.width })
+  }
+}
+```
 
 <!-- ts: dont file throws "both modules are named Invert_4"
 const a = new Invert({ width: 4 }, true)

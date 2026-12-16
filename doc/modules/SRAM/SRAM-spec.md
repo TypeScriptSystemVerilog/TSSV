@@ -15,7 +15,6 @@ Synchronous **Static RAM** with configurable port topology (`1rw`, `1r_1w`, `2rw
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | auto | Module name |
 | `dataWidth` | `bigint` (≥ 1) | — | Word width in bits |
 | `depth` | `bigint` (≥ 2) | — | Number of words |
 | `ports` | `'1rw' \| '1r_1w' \| '2rw'` | — | Port configuration |
@@ -23,6 +22,8 @@ Synchronous **Static RAM** with configurable port topology (`1rw`, `1r_1w`, `2rw
 | `readBehavior` | `'undefOnWrite' \| 'readBeforeWrite'` | `'undefOnWrite'` | Read data when the same word is read and written in the same cycle |
 | `minMacroBits` | `bigint` (≥ 32) | `1024` | The fewest bits (`depth * dataWidth`) an SRAM needs to be implemented as a macro in an ASIC flow. A smaller one is meant to be flip-flops. It doesn't change the emitted SV yet (see [Synthesis mapping](#synthesis-mapping)) |
 | `macroConfig` | `string` | `'default'` | Free-form technology macro selector (high-speed, density, mux, etc.). It doesn't change the behavioral model |
+
+The module takes no `name`: TSSV derives its module name from the parameters, sorted by parameter name: for example `SRAM_8_4_default_1024_1r_1w_undefOnWrite_none` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 The constructor throws on a `dataWidth` below 1, a `depth` below 2 (one word would need a 0-bit address), and a byte mask on a `dataWidth` that isn't a multiple of 8.
 
