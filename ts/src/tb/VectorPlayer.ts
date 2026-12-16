@@ -104,8 +104,8 @@ export function tableSize (what: string, rows: number | undefined, depth: number
  *     then `row + 1` up to the last row. A VectorChecker on the same table reads its memory at
  *     `fetch` too, so its expected values line up with the lanes.
  *
- * Each lane comes straight from the memory's read register, a flop, so a lane may drive a reset
- * (SV guide RST-4).
+ * Each lane comes straight from a flop of its own in the table's memory (PatternMemory's `fieldFlops`),
+ * so a lane may drive a reset (SV guide RST-4).
  *
  * The table's memory is listed in `memories`, so a harness registers it and the testbench
  * generator can build the testbench (doc/framework/testbench.md). A reloaded table is sized for
@@ -173,7 +173,7 @@ export class VectorPlayer extends TSSV.Module {
 
     // The lanes, from the table's memory
     if (layout !== undefined) {
-      const memory = new PatternMemory({ name: `PatternMemory_${name}`, layout, depth, mode, file })
+      const memory = new PatternMemory({ name: `PatternMemory_${name}`, layout, depth, mode, file, fieldFlops: true })
       const bindings: Record<string, string> = { clk: 'clk', rd_addr: tableAddress(this, depth, size) }
       if (mode === 'reloaded') Object.assign(bindings, { load_en: 'load_en', load_addr: 'load_addr', load_data: 'load_data' })
       for (const lane of lanes) bindings[lane.port] = lane.port
