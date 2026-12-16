@@ -664,6 +664,16 @@ None. The spike answered the two this spec had (§12):
   written by default.
 - **No two different modules share a name in TSSV's tests,** by the check of #122 run as a report.
   #122's reproducer still shows the problem it describes.
+- **The prototype on today's `main`.** `main` gained scoped views (#247) after the prototype
+  branched, so the prototype merged it (`f4e20fe`). Three places meet:
+  - a module's interface files come first among its includes, unconditionally, ahead of
+    submodule files that a view may include conditionally;
+  - a local bundle that a view declares takes `{NAME}_intf`, as any other does;
+  - a null view's interface port takes `{NAME}_intf`, while its stub includes the package's file.
+
+  After the merge, `runAllTests.sh` passes 79 scripts, `test_views` among them, and `lint:sv`
+  (310 lint runs, with each set of views), `check:generated-sv`, `check:rtl-style` and
+  `check:port-contracts` pass.
 - **CI's checks found three things,** each fixed on the prototype: LINT-3 wants a justification on
   each new waiver; the hand-written APB testbench and the TSSV guide's quoted interface port
   needed the rename; and a package compiled before an imported file that sets a `` `timescale ``
