@@ -11,6 +11,10 @@
 // type = rd_only
 // ------------------------------------------------------------------
 package memory_rd_only_32_32;
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned ADDR_WIDTH = 32;
+  localparam int unsigned DATA_WIDTH = 32;
+  /* verilator lint_on UNUSEDPARAM */
 endpackage
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
