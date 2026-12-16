@@ -7,7 +7,8 @@
 // - Changed files are grouped by generator class, read from the file header's Generator line,
 //   then by the lines their diff removes and adds. Lines that differ only in numbers, such as a
 //   width in a module name, count as the same change; the row says how many variants it holds.
-// - A .contracts.json file goes with the class of the .sv file of the same name in its folder.
+// - A .contracts.json or .views.json file goes with the class of the .sv file of the same name
+//   in its folder.
 // - DUT folders added or deleted whole are listed by folder, and a folder moved unchanged as one
 //   move. Other added and deleted files are grouped by class. There is no rename detection: across
 //   configurations it would pair unrelated files that happen to look alike.
@@ -102,19 +103,24 @@ function heads (specs) {
 }
 
 const GENERATOR = /^\/\/ Generator: ([^,\s]+)/m
+// A module's JSON file, <path>.contracts.json or <path>.views.json: captures <path> and the
+// kind, contracts or views
+const MODULE_JSON = /^(.*)\.(contracts|views)\.json$/
+// The class of a JSON file whose .sv has no header
+const NO_SV_CLASS = { contracts: '(port contracts)', views: '(views)' }
 const sideOf = f => f.status === 'D' ? base : head
 const specs = []
 for (const f of files) {
   specs.push(`${sideOf(f)}:${f.path}`)
-  const json = /^(.*)\.contracts\.json$/.exec(f.path)
+  const json = MODULE_JSON.exec(f.path)
   if (json !== null) specs.push(`${sideOf(f)}:${json[1]}.sv`)
 }
 const firstLines = heads(specs)
 function classOf (f) {
-  const json = /^(.*)\.contracts\.json$/.exec(f.path)
+  const json = MODULE_JSON.exec(f.path)
   const text = firstLines.get(`${sideOf(f)}:${json === null ? f.path : `${json[1]}.sv`}`)
   const m = text === undefined ? null : GENERATOR.exec(text)
-  if (m === null) return json === null ? '(no file header)' : '(port contracts)'
+  if (m === null) return json === null ? '(no file header)' : NO_SV_CLASS[json[2]]
   return m[1]
 }
 for (const f of files) f.cls = classOf(f)

@@ -1,0 +1,15 @@
+{
+  "module": "SiblingConstantExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_XILINX"
+      ]
+    },
+    {
+      "defines": [
+        "TSSV_ALTERA"
+      ]
+    }
+  ]
+}
