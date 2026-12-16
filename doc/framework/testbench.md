@@ -6,13 +6,15 @@
 > check that takes over ready isolation (TSSV#201), and the testbench generator, with DUT
 > configuration files, reloaded mode in simulation and the TB spec template (TSSV#200), which
 > also builds testbenches with a cycle table, from testcases that name their configurations
-> (TSSV#223), in both modes (TSSV#225). Still to come: an FPGA wrapper (#202).
+> (TSSV#223), in both modes (TSSV#225), simulation-only checks in a harness (TSSV#232), and a
+> top that runs a harness on an FPGA (TSSV#202).
 > **Code:** `ts/src/tb/`, imported as `tssv/lib/tb/<file>`
 > **Checks:** `scripts/check-harness.mjs`, `scripts/check-test-structure.mjs`, and, for the DUT,
 > `scripts/check-port-contracts.mjs`
 > **Examples:** `ts/test/tb/`, run by `make -C verilatorTB tb_examples_sim`,
 > `make -C verilatorTB tb_regression_sim` (the generated ones) and
 > `make -C verilatorTB pattern_memory_sim`
+> **On an FPGA:** [fpga-top.md](fpga-top.md)
 > **Pattern file format:** [pattern-files.md](pattern-files.md)
 > **TB spec template:** [doc/templates/tb-spec-template.md](../templates/tb-spec-template.md)
 
@@ -29,8 +31,9 @@ Every testbench has the same two layers.
 - **The harness** is synthesizable. It is built only from TSSV constructs: `addRegister`,
   `addAssign`, `addMux`, `addSubmodule`, interfaces. It instantiates the DUT, the components that
   drive it, and the checkers that watch it. The test's content, its stimulus and its expected
-  values, is in pattern memories loaded from pattern files, not in the RTL. Its ports are always
-  the same:
+  values, is in pattern memories loaded from pattern files, not in the RTL. A harness may also have
+  [simulation-only checks](#simulation-only-checks), which every other build leaves out. Its ports
+  are always the same:
   - `clk` and `rst_b` (active low, asynchronous) in, or `clk_<d>` and `rst_b_<d>` for each
     domain of a harness with [clock domains](#clock-domains);
   - `done` and `fail`, one bit per check, out.
@@ -115,7 +118,8 @@ the tiers below it, and must not name anything above it.**
   tier-3 parameter.
 - **`scripts/check-test-structure.mjs` enforces the rule** for tiers 1 and 2:
   - A tier-1 file may import only Node, `tssv/lib/core/`, `tssv/lib/tb/`, the building blocks
-    below, and its own files.
+    below, its own files, and one interface, `Memory`, the bus that the core builds register blocks
+    on.
   - A tier-2 file may also import `tssv/lib/interfaces/`, and the project's `ts/test/vip/`,
     `ts/src/interfaces/` and `ts/src/tools/`.
   - So neither can import a DUT: neither TSSV's (`tssv/lib/modules/`) nor the project's
@@ -123,8 +127,10 @@ the tiers below it, and must not name anything above it.**
   - **Building blocks** are the exception: TSSV design modules that a generic testbench
     component uses as a part, not as a DUT. Both tiers may import one as
     `tssv/lib/modules/<block>`, and tier 1 may reach it relatively, in `ts/src/modules/<block>/`.
-    The list is the script's `BUILDING_BLOCKS`, and today it is just
-    [`LFSR`](../modules/LFSR/LFSR-spec.md), which `Throttle` and the record streams use. A module
+    The list is the script's `BUILDING_BLOCKS`: [`LFSR`](../modules/LFSR/LFSR-spec.md), which
+    `Throttle` and the record streams use, and, for FPGATop,
+    [`CDCSynchronizer`](../modules/CDCSynchronizer/CDCSynchronizer-spec.md) and
+    [`AXI4Lite_to_Memory`](../modules/AXI4Lite_to_Memory/AXI4Lite_to_Memory-spec.md). A module
     joins only when a tier-1 or tier-2 component needs it, and it must import nothing those
     tiers may not. `ts/test/tb/test_checkTestStructure.ts` shows the script passing a building
     block and failing any other module, in each tier.
@@ -134,9 +140,9 @@ the tiers below it, and must not name anything above it.**
 ```mermaid
 flowchart BT
   subgraph TSSV["TSSV"]
-    T1["TIER 1 · ts/src/tb/ → tssv/lib/tb/<br/>SimTop · Harness<br/>PatternMemory · patternRecord · patternFile<br/>VectorPlayer · VectorChecker · wavedromVectors<br/>RecordInjector · RecordChecker · recordStream<br/>Throttle · TrafficPhases<br/>check-harness · check-test-structure · check-port-contracts"]
+    T1["TIER 1 · ts/src/tb/ → tssv/lib/tb/<br/>SimTop · FPGATop · Harness<br/>PatternMemory · patternRecord · patternFile<br/>VectorPlayer · VectorChecker · wavedromVectors<br/>RecordInjector · RecordChecker · recordStream<br/>Throttle · TrafficPhases<br/>check-harness · check-test-structure · check-port-contracts"]
     TM["TSSV modules' testbenches<br/>ts/test/tb/"]
-    BB["Building blocks · ts/src/modules/<br/>LFSR"]
+    BB["Building blocks · ts/src/modules/<br/>LFSR · CDCSynchronizer · AXI4Lite_to_Memory"]
   end
   subgraph PRJ["A project, such as tssv-noc"]
     T2["TIER 2 · ts/test/vip/‹protocol›/"]
@@ -168,8 +174,8 @@ Tier 1, in `ts/src/tb/`:
 | Component | Ports | Parameters | What it does |
 |---|---|---|---|
 | `SimTop` | none (top) | `name`, `harness`, `maxCycles`, `resetCycles` (4), `loadList` (reloaded: `patterns/load.txt`) | The sim-only top. Clock (period 10); `rst_b` low for `resetCycles` rising edges, released at a falling edge. It reads `fail`, then `done`, at every rising edge after reset. With [clock domains](#clock-domains), it generates a clock and a reset for each domain. Each reset is released the same way, on its own clock, and a domain with `releaseAfter` is released after the domain it names. It reads `fail`, then `done`, at the report domain's rising edges, and counts `maxCycles` in that domain's cycles. For a reloaded harness, its loader loads every memory from the load list before any reset is released ([SimTop's loader](#simtops-loader)); `formatLoadList()` writes the list |
-| `Harness` | `clk`, `rst_b` → `done`, `fail[N-1:0]`; with domains, `clk_<d>`, `rst_b_<d>` per domain in place of `clk`, `rst_b`; reloaded: `load_en`, `load_sel`, `load_addr`, `load_data`, `records` in | `name`, `domains` (`name`, `period`, `phase`, `releaseAfter`), `reportDomain` | Base class of every harness. Its helpers:<br/>• `check(name, description, detail?)` adds a check and returns its fail net<br/>• `tap(path, width)` reads a DUT signal by hierarchical reference<br/>• `registerMemories(instance, component, { domain })` records a component's pattern memories, and in reloaded mode returns its load bindings ([The load port](#the-load-port))<br/>• `finish()` builds `fail`, and in reloaded mode the load port |
-| `PatternMemory` | `clk`, `rd_addr` → one output per field; reloaded only: `load_en`, `load_addr`, `load_data` in | `name`, `layout`, `depth`, `mode` (`preloaded` or `reloaded`), `file` (preloaded) | Holds a test's content, one record per word ([pattern-files.md](pattern-files.md)). The read is synchronous, the block-RAM form. Preloaded: one `initial $readmemh("<file>", mem);` loads the file at configuration, the one `initial` SYN-1 allows. Reloaded: a host writes each word through the load port, and there is no `$readmem` |
+| `Harness` | `clk`, `rst_b` → `done`, `fail[N-1:0]`; with domains, `clk_<d>`, `rst_b_<d>` per domain in place of `clk`, `rst_b`; reloaded: `load_en`, `load_sel`, `load_addr`, `load_data`, `records` in | `name`, `domains` (`name`, `period`, `phase`, `releaseAfter`), `reportDomain` | Base class of every harness. Its helpers:<br/>• `check(name, description, detail?)` adds a check and returns its fail net<br/>• `simOnly(build)` puts the components, nets and checks that `build` adds in simulation builds only ([Simulation-only checks](#simulation-only-checks))<br/>• `tap(path, width)` reads a DUT signal by hierarchical reference<br/>• `registerMemories(instance, component, { domain })` records a component's pattern memories, and in reloaded mode returns its load bindings ([The load port](#the-load-port))<br/>• `finish()` builds `fail`, and in reloaded mode the load port |
+| `PatternMemory` | `clk`, `rd_addr` → one output per field; reloaded only: `load_en`, `load_addr`, `load_data` in | `name`, `layout`, `depth`, `mode` (`preloaded` or `reloaded`), `file` (preloaded), `fieldFlops` (false) | Holds a test's content, one record per word ([pattern-files.md](pattern-files.md)). The read is synchronous, the block-RAM form. Preloaded: one `initial $readmemh("<file>", mem);` loads the file at configuration, the one `initial` SYN-1 allows. Reloaded: a host writes each word through the load port, and there is no `$readmem`. One register holds the word read, which is what makes Vivado put a large memory in block RAM. With `fieldFlops` each field has a flop of its own, for a table whose lane may drive a reset |
 | `patternRecord` | (TypeScript) | | `recordFields(intf, names)` takes a record's fields from an interface; `recordLayout(fields, radix)` gives each its slot in a word, padded to whole hex digits for `$readmemh`; `packRecord()` and `unpackRecord()` |
 | `patternFile` | (TypeScript) | | `writePatternFile()` writes a pattern file a person can read (header comment, a comment per object, `_` between fields), and `writeManifest()` the testcase's JSON manifest. `readManifest()` reads a manifest back and checks it, and `readPatternWords()` reads a file's records as `$readmem` does |
 | `testbenchConfiguration` | (TypeScript) | | A DUT configuration file: `readConfiguration()`, `parseConfiguration()` and `writeConfiguration()`, checked against its schema ([The configuration file](#the-configuration-file)) |
@@ -178,6 +184,7 @@ Tier 1, in `ts/src/tb/`:
 | `VectorChecker` | `clk`, `rst_b`, `row`, `fetch`, `run`, one input per lane → `fail_<lane>`; in reloaded mode the load port and `records` in | `name`, `rows` (preloaded), `lanes`, `file` (preloaded), `radix`, `firstRow`, `depth`, `memory` | Compares each lane with its row of a table of expected values, read from a `PatternMemory` at the player's `fetch`. A `care` bit per lane in each row marks the don't-cares. It latches the first mismatch per lane in `err_row_`, `err_got_` and `err_want_<lane>`; `firstError()` is the detail line that prints them. It lists its memory, `pattern`. Reloaded, it reads its own row count on `records`, which the generator requires to be the player's |
 | `directedTable` | (TypeScript) | | A cycle table written as rows, for a directed test: `directedTable()` turns cases of rows, each driving some lanes and expecting others, into a player's and a checker's lanes, `tableObjects()` slices their records into a pattern-file object per case, and `writeDirectedTestcase()` writes a testcase's two pattern files and its manifest ([Directed tables](#directed-tables)) |
 | `wavedromVectors` | (TypeScript) | | Reads a spec's WaveDrom diagrams. `diagramLanes()` gives one diagram on one clock as values per cycle per lane, for a `VectorPlayer` and a `VectorChecker`. `diagramTasks()` gives every diagram with a prefix, on a fast and a slow clock, as SV tasks for a hand-written testbench |
+| `FPGATop` | `clk_mmio`, `rst_b_mmio`, `s_axil_*`, and the harness's clocks | `name`, `harness` | The top on an FPGA, in SimTop's place: a host loads, starts and reads a harness over AXI4-Lite ([fpga-top.md](fpga-top.md)). `FPGASimTop` simulates the board and the host, and `fpgaRegisterMap` is the register map |
 | `testbench` | (TypeScript) | | `markTestbench(module)` marks a module as simulation-only, so the SYN-1 scan skips it, and so does the RST-5 check in `writeSystemVerilogFiles()`: its flops need no reset. SimTop marks itself |
 | `RecordInjector` | `clk`, `rst_b`, `ready` → `valid`, one output per field, `done`; options add `valid_rate`, `limit`, and in reloaded mode the load port and `records` | `name`, `fields`, `depth`, `memory`, `file`, `radix`, `records`, `lfsr`, `throttle`, `limitWidth` | Drives a valid/ready stream of records from one pattern memory, `pattern`, in order, each until it is accepted ([Record streams](#record-streams)) |
 | `RecordChecker` | `clk`, `rst_b`, `valid`, one input per field → `ready`, `fail`, `drained`; options add `ready_rate`, `limit`, the load port, and for a tie `peer_count` in, `fail_after` and `count` out | `name`, `mode`, `fields`, `depth`, `memory`, `file`/`files`, `records`, `sourceField`, `sources`, `lfsr`, `throttle`, `limitWidth`, `tie`; cycleExact: `rows`, `readyFile`, `file`, `depth`, `memory` | Checks a valid/ready stream against expected records, as a scoreboard: `inOrder`, `perSource` or `cycleExact` ([Record streams](#record-streams)). `firstError()`, `firstAfterError()` and `firstCycleError()` are its detail lines |
@@ -200,8 +207,8 @@ layout taken from an interface or from a table's lanes. A build picks one of two
 - **Reloaded:** one build per DUT configuration. A host writes new content through the memory's
   load port between testcases or batches (tssv-noc `NP_VIP_REQ_028`–`031` and `033`). The load
   port is built only in this mode. The harness gathers its memories' load ports into one
-  ([The load port](#the-load-port)), which SimTop's loader drives in simulation and the FPGA
-  wrapper (#202) will carry to a host.
+  ([The load port](#the-load-port)), which SimTop's loader drives in simulation, and
+  FPGATop from a host ([fpga-top.md](fpga-top.md)).
 
 ### Cycle tables and their timing
 
@@ -707,6 +714,47 @@ table with none has no `full_rate` port.
 
 ---
 
+## Simulation-only checks
+
+A harness can keep some of its checks out of the synthesizable build. A check costs area on an
+FPGA, and some checks don't need the cycles an FPGA gives.
+
+| The check | Goes in | Why |
+|---|---|---|
+| Judges a small DUT's contract, such as an arbiter's or one stream's, every cycle | simulation only | A few cycles of simulation cover it |
+| Needs many cycles, such as a scoreboard or a checker of a large integrated DUT | every build | The FPGA runs those cycles, and its area is for these checks |
+
+`MergeSourcesHarness` (`ts/test/tb/RecordStreamHarness.ts`) has one of each: `order`, a scoreboard,
+and `hold`, in simulation only:
+
+```ts
+this.simOnly(() => {
+  const hold = this.check('hold', 'a word the merge offers holds until it is taken', StreamHoldCheck.detail('chk_hold'))
+  this.addSubmodule('chk_hold', new StreamHoldCheck({ width: 18 }), {
+    clk: 'clk', rst_b: 'rst_b', valid: 'm_out_valid', ready: 'm_out_ready', word: 'm_out_word', fail: hold
+  }, false)
+})
+```
+
+- **What `simOnly()` does.** Everything added inside it is emitted under `` `ifdef TSSV_SIM ``, a
+  view ([concepts.md](concepts.md) §9). The synthesizable harness has none of its modules or nets,
+  and never reads their files.
+- **A simulation build defines `TSSV_SIM`.** Add `+define+TSSV_SIM` to the command that builds the
+  SimTop. If it's missing, the run ends with `$fatal` at time 0 and names the checks it lacks.
+  Without that, the run would pass without making them.
+- **`fail` has the same bits in both builds.** A simulation-only check's bit is tied to 0 in the
+  synthesizable harness. `HarnessCheck.simOnly` says which bits those are, and
+  FPGATop shows a host the same in its `SIM_ONLY` registers.
+- **The component needn't be synthesizable.** `check-harness` doesn't lint it or scan it for SYN-1.
+  The simulation build still compiles it, so Verilator's default warnings still stop that build.
+- **A net that only the check reads belongs inside `simOnly()`.** Outside, the synthesizable
+  harness has an unused net, and fails `check-harness`. A net declared inside one `simOnly()` call
+  can't be used outside it, or in another call.
+- **Pattern memories can't be simulation-only.** `registerMemories()` inside `simOnly()` throws:
+  both builds have one load port, with the same memories on it.
+
+---
+
 ## Clock domains
 
 A harness has one clock and one reset unless it declares clock domains. A DUT with two clocks, such
@@ -744,7 +792,8 @@ super({
 In reloaded mode, each component's memories load on its domain's clock, and every domain's
 reset waits for the loader ([SimTop's loader](#simtops-loader)).
 
-On an FPGA, the wrapper (#202) supplies each domain's clock and reset from the board.
+On an FPGA, the board supplies each domain's clock, and [FPGATop](fpga-top.md) its reset, in the same
+order.
 
 ---
 
@@ -829,7 +878,7 @@ flowchart TD
 testcase gets a build of its own. The reloaded build has no testcase compiled in, so one binary
 runs in each testcase's folder and loads it from `load.txt`. Each pair passes in the same number of
 cycles in both modes. Configuration `stages3` gives two more preloaded builds and one more reloaded
-build, passing in 155 and 151 cycles.
+build, passing in 153 and 149 cycles.
 
 ```mermaid
 flowchart LR
@@ -847,10 +896,10 @@ flowchart LR
     L1["seeded_packets/patterns/load.txt<br/>h.inj_s_in.pattern 48 patterns/stimulus.hex<br/>h.chk_m_out.pattern 48 patterns/expected.hex"]
     L2["continued/patterns/load.txt<br/>h.inj_s_in.pattern 44 patterns/stimulus.hex<br/>h.chk_m_out.pattern 44 patterns/expected.hex"]
   end
-  O1(["PASS in 148 cycles"])
-  O2(["PASS in 144 cycles"])
-  O3(["PASS, testcase seeded_packets, in 148 cycles"])
-  O4(["PASS, testcase continued, in 144 cycles"])
+  O1(["PASS in 151 cycles"])
+  O2(["PASS in 147 cycles"])
+  O3(["PASS, testcase seeded_packets, in 151 cycles"])
+  O4(["PASS, testcase continued, in 147 cycles"])
 
   CFG -. "stages, depths" .-> P1
   CFG -. "stages, depths" .-> P2
@@ -887,12 +936,12 @@ flowchart LR
   TE["testcases/one_empty/<br/>13 records, from sources 0 and 1"]
   subgraph REL["reloaded/depth16/"]
     direction TB
-    B["tb_LoadBus_depth16_reloaded<br/>harness ports: load_en, load_sel[1:0],<br/>load_addr[3:0], load_data[15:0], records[16:0]"]
+    B["tb_LoadBus_depth16_reloaded<br/>harness ports: load_en[1:0], load_sel[1:0],<br/>load_addr[3:0], load_data[15:0], records[16:0]"]
     LA["all_sources/patterns/load.txt<br/>inj_wr.pattern: 16, on clk_wr<br/>chk_rd.pattern_0, _1, _2: 6, 5, 5, on clk_rd"]
     LE["one_empty/patterns/load.txt<br/>inj_wr.pattern: 13, on clk_wr<br/>chk_rd.pattern_0, _1, _2: 7, 6, 0, on clk_rd"]
   end
-  OA(["PASS, testcase all_sources, in 35 cycles"])
-  OE(["PASS, testcase one_empty, in 31 cycles"])
+  OA(["PASS, testcase all_sources, in 39 cycles"])
+  OE(["PASS, testcase one_empty, in 32 cycles"])
 
   CFG -. "depths" .-> B
   TA -. "files, load list" .-> LA
@@ -1012,19 +1061,18 @@ so the harness lints clean under `-Wall`:
 
 | Port | Width |
 |---|---|
-| `load_en` | 1 |
+| `load_en` | 1, or with clock domains a bit for each that has memories, in the order declared |
 | `load_sel` | max(1, bitWidth(memories − 1)) |
 | `load_addr` | the widest memory address: max of bitWidth(depth − 1) |
 | `load_data` | the widest word |
 | `records` | the sum of every memory's bitWidth(depth), memory 0's lowest |
 
-The harness decodes it into each component's own load port: `load_en_<inst>` when `load_sel` names
-one of the component's memories, `load_src_<inst>` = `load_sel` minus its first select for a
+The harness decodes it into each component's own load port: `load_en_<inst>` when its domain's
+`load_en` bit is high and `load_sel` names one of the component's memories, `load_src_<inst>` = `load_sel` minus its first select for a
 component with several, the low bits of `load_addr` and `load_data`, and its slice of `records`.
 A component's memories share one depth, so they share its `load_addr`. Its `load_data` is as wide
 as the widest of them, and a narrower memory takes the low bits, as a cycleExact checker's ready
-table does. A harness with no reloaded memories has no load port, and its SV is as before. The
-FPGA wrapper (#202) maps the same port to MMIO.
+table does. A harness with no reloaded memories has no load port, and its SV is as before. [FPGATop](fpga-top.md) puts the same port on a host's bus.
 
 ### SimTop's loader
 
@@ -1062,6 +1110,10 @@ file by name: a build puts `dut/<cfg>/` on the include path beside the build fol
 doesn't list the DUT folder, since it follows from the configuration's name. TSSV's harness and
 lint checks (`check-harness.mjs`, `scripts/lint-sv.sh`, `check-generated-sv.mjs`) find it the same
 way, through `dutDirOf()` in `doc/rtl-style/tools/verilator.mjs`, so they take no extra argument.
+
+With `fpga: true`, each build folder also gets the harness's FPGATop, its register map and its
+simulation, and a reloaded one the load list `fpga_load.txt`. Each simulation is a line of the index
+([fpga-top.md](fpga-top.md#build-one)).
 
 | Mode | SimTop | Harness | Build | Run in |
 |---|---|---|---|---|
@@ -1119,12 +1171,16 @@ it. The module spec's Test Plan says *what* is tested; the TB spec says *how*.
   all live in SimTop, which is marked as a testbench (`markTestbench()`). Nothing else in a
   testbench may use `initial`, `#`, `force` or a system task. There is one exception: a
   `PatternMemory`'s preload, the single line `initial $readmemh("<file>", mem);`. FPGA tools
-  build it as block RAM contents (SV guide SYN-1).
+  build it as block RAM contents (SV guide SYN-1). Vivado builds a small
+  one as logic.
+  A component in [`simOnly()`](#simulation-only-checks) is sim-only as well, so it may use them.
 - **`scripts/check-harness.mjs` checks the boundary.** For each testbench it finds the harness
-  (the one file the SimTop includes) and runs two checks on it:
+  (the one file the SimTop includes) and runs two checks on its synthesizable view, which is what
+  it compiles to with `TSSV_SIM` undefined:
   - `verilator --lint-only -Wall --no-timing`, which reports any delay or event control. Without
     `--no-timing`, lint accepts both;
-  - the SV guide's SYN-1 scan, over every file the harness reaches.
+  - the SV guide's SYN-1 scan, over every file that view reads. The PASS line names the files that
+    only simulation reads.
 
   `doc/rtl-style/sv-style/harness_waivers.vlt` waives one warning: nothing in the harness reads
   the `err_*` first-error registers, because SimTop reads them from outside (SV guide,
@@ -1144,18 +1200,20 @@ it. The module spec's Test Plan says *what* is tested; the TB spec says *how*.
 flowchart LR
   subgraph S["Simulation · verilator --binary --timing"]
     ST["SimTop (TIER 1, sim-only)<br/>clock/reset gen · $fatal / $finish · timeout"]
+    SC["simulation-only checks<br/>Harness.simOnly()"]
   end
   subgraph F["FPGA"]
-    FW["FPGA wrapper (#202, later)<br/>board clock and reset<br/>done / fail → MMIO"]
+    FW["FPGATop (TIER 1)<br/>resets from the board's clocks<br/>load port, done, fail → AXI4-Lite registers"]
   end
   HH["‹DUT›Harness.sv<br/>one generated, synthesizable harness<br/>checked by scripts/check-harness.mjs"]
   ST --> HH
+  SC -. "only with TSSV_SIM defined" .-> HH
   FW --> HH
 
   classDef t1sim fill:#e8e4f8,stroke:#b03030,color:#111,stroke-width:2px,stroke-dasharray:5 3
-  classDef fpga fill:#eeeeee,stroke:#666666,color:#111,stroke-dasharray:4 3
+  classDef fpga fill:#e8e4f8,stroke:#5b4fa8,color:#111
   classDef t3 fill:#fff4e0,stroke:#c77700,color:#111
-  class ST t1sim
+  class ST,SC t1sim
   class FW fpga
   class HH t3
 ```
@@ -1164,7 +1222,8 @@ flowchart LR
 
 ## Running the checks
 
-In TSSV:
+Both `make` targets below that run a SimTop build it with `+define+TSSV_SIM`
+([Simulation-only checks](#simulation-only-checks)). In TSSV:
 
 ```bash
 npm run check:test-structure                      # tier 1 imports nothing above it
@@ -1172,6 +1231,7 @@ npm run check:harness -- sv-examples/tb/<tb>/<tb>.sv ...
 npm run check:port-contracts                      # every port contract under sv-examples/
 make -C verilatorTB tb_examples_sim               # the examples: generate, check-harness, run
 make -C verilatorTB tb_regression_sim             # the generated ones: every regression.txt line
+make -C verilatorTB tb_failing_sim                # runs that must fail, alike under SimTop and FPGATop
 make -C verilatorTB pattern_memory_sim            # PatternMemory, preloaded and reloaded
 ```
 
@@ -1204,7 +1264,8 @@ testbenches; given a SimTop that way, it fails, as it should. Each script exits 
 3. **Its body is wiring.** It creates the interface instances and nets, then adds each submodule
    with explicit bindings. Pass `autoBind = false`: auto-binding would short two same-named
    `fail` outputs together. It binds each component's fail output to
-   `this.check(name, description)`, and calls `this.finish()` last. It holds no test content: it
+   `this.check(name, description)`, puts a small DUT's contract check in
+   [`simOnly()`](#simulation-only-checks), and calls `this.finish()` last. It holds no test content: it
    takes a `HarnessBuild`, builds each component with the mode and `build.memory()`, and registers
    each component's memories with `registerMemories()`
    ([Configurations, testcases and the generator](#configurations-testcases-and-the-generator)).
@@ -1223,8 +1284,8 @@ testbenches; given a SimTop that way, it fails, as it should. Each script exits 
    (`` `${TSSV_ROOT}/sv-examples/tb` `` in TSSV). Pick `maxCycles` well above the cycles the test
    needs: it is the only timeout.
 6. **Build and run.** For each line of `regression.txt`,
-   `verilator --binary --timing +define+USE_INCLUDES -I<build> -Idut/<cfg> <build>/<top>.sv` builds the top,
-   once, and it runs from the line's run folder, where its pattern file paths lead; its exit
+   `verilator --binary --timing +define+USE_INCLUDES +define+TSSV_SIM -I<build> -Idut/<cfg> <build>/<top>.sv`
+   builds the top, once, and it runs from the line's run folder, where its pattern file paths lead; its exit
    status is the result. Run `check-harness` on it too. In TSSV, add the runner to
    `TB_REGRESSION_RUNNERS` in `verilatorTB/Makefile`, and `tb_regression_sim` does all of this.
 7. **Show that each check can fail.** Break the DUT on purpose, one way per check, and record in
@@ -1367,6 +1428,19 @@ stream even when it is pushed while its read side is still in reset, which its s
 the passing run, `rst_b_rd` is released at time 59, and `rst_b_wr` at 60, the first falling edge
 of `clk_wr` after it. Without the wait, `rst_b_wr` is released at 40.
 
+Simulation-only checks (#232), in `tb_RecordStream_sources`. Each break was made once in a copy of
+its generated SV:
+
+| Break | Caught by |
+|---|---|
+| The merge picks again while its output stalls, `stalled ? held_b : ...` dropped | `hold`, cycle 21: word 06979 waited, then 3055b |
+| The same, with `hold`'s bit of `fail` tied to 0 | passes: `order` doesn't see it |
+| The merge's `out_valid` falls after a stalled cycle | `hold`, cycle 5: `valid` was 0 |
+| Built without `+define+TSSV_SIM` | SimTop's `$fatal` at time 0, naming `hold` |
+
+The second row is why the check is there. The merge that changes its choice still delivers every
+record, once and in each source's order, so a scoreboard passes it.
+
 ---
 
 ## The examples: `ts/test/tb/`
@@ -1376,7 +1450,8 @@ of `clk_wr` after it. Without the wait, `rst_b_wr` is released at 40.
 | `SFIFOWaveHarness.ts`, `test_SFIFOWaveTB.ts` | Replays the SFIFO spec's dual-port timing diagram, a cycle table the testbench generator builds in both modes: the configuration is the SFIFO's width and depth, and the testcase is the diagram, which `sfifoWaveTable()` reads with `diagramLanes()` and the runner writes to two pattern files. A `VectorPlayer` drives the four input lanes, and a `VectorChecker` checks the four output lanes, one check each. Run by `make -C verilatorTB tb_regression_sim` |
 | `LFSRHarness.ts` | Five `LFSR`s, each stepping on the player's `run`, checked by a `VectorChecker` against `LFSRModel` for 160 cycles, from a pattern file per LFSR: PRBS7 past its period of 127, the 16-bit default with an advance of 8 and 8 bits out, a 33-bit polynomial given as a list with an advance of 40, the 64-bit default with an advance of 64, and a loadable 32-bit one. The player drives the loadable one's `load` and `seed_in` from `LOADS` |
 | `streamDuts.ts` | Small valid/ready DUTs for the record streams: `StreamSlice` (register stages, full rate), `StreamMerge` (two streams into one, in turn) and `StreamSplit` (one into two by a bit of the word, in input order) |
-| `RecordStreamHarness.ts` | The record-stream harnesses and their generators: `SliceOrderHarness` (inOrder, with LFSR payloads and TrafficPhases) and `SliceCycleHarness` (cycleExact), both built by the testbench generator, `MergeSourcesHarness` (perSource) and `SplitTiedHarness` (two tied checkers) |
+| `RecordStreamHarness.ts` | The record-stream harnesses and their generators: `SliceOrderHarness` (inOrder, with LFSR payloads and TrafficPhases) and `SliceCycleHarness` (cycleExact), both built by the testbench generator, `MergeSourcesHarness` (perSource, with a simulation-only `hold` check) and `SplitTiedHarness` (two tied checkers) |
+| `StreamHoldCheck.ts` | The contract check that `MergeSourcesHarness` has in simulation only ([Simulation-only checks](#simulation-only-checks)): a word offered on a stalled stream holds until it is taken |
 | `AFIFOStreamHarness.ts` | The two-domain example: an `AFIFO` between an injector in domain `wr` and an inOrder checker in domain `rd`, each at its own random rate, so the FIFO fills and runs empty. `wr` is released after `rd`, and the injector's `done` crosses into `rd` through a `CDCSynchronizer` |
 | `test_tbExamples.ts` | The hand-written runner: writes each testcase's pattern files and manifest to `patterns/`, wraps each harness in a `SimTop`, and writes `tb_LFSR`, the two `tb_RecordStream_*` and `tb_AFIFOStream_two_domains` to `sv-examples/tb/`. Run by `make -C verilatorTB tb_examples_sim` |
 | `test_SliceOrderTB.ts` | The testbench generator's example: writes two configurations and two testcases, and generates SliceOrder for each pair in both modes under `sv-examples/tb/StreamSlice/SliceOrder/`. Its TB spec is [examples/StreamSlice-tb-spec.md](examples/StreamSlice-tb-spec.md). Run by `make -C verilatorTB tb_regression_sim` |
@@ -1385,7 +1460,8 @@ of `clk_wr` after it. Without the wait, `rst_b_wr` is released at 40.
 | `test_testbenchGenerator.ts`, `test_testbenchConfiguration.ts` | The generator's names, index, output, load list and refusals, testcases that name their configurations, and cycle tables in both modes, with the tables' one row count; and the configuration file's schema, in Node |
 | `test_directedTable.ts` | `directedTable()`, `tableObjects()` and `writeDirectedTestcase()`: driven lanes hold, unnamed checked lanes are don't-cares, a pattern-file object per case, the files and manifest a testcase gets, and the refusals, in Node |
 | `test_cycleTable.ts` | `VectorPlayer` and `VectorChecker` in both modes: the memory each lists, a memory deeper than its table, a reloaded table's ports, and their refusals, in Node |
-| `test_Harness.ts` | A harness's ports with and without domains, its report domain, and the domain declarations it refuses; its registered memories, its load port's widths, a component whose memories differ in width, and the registrations it refuses, in Node |
+| `test_Harness.ts` | A harness's ports with and without domains, its report domain, and the domain declarations it refuses; its registered memories, its load port's widths, a component whose memories differ in width, and the registrations it refuses; which of its checks are simulation-only, and what `simOnly()` refuses, in Node |
+| `test_checkHarness.ts` | `check-harness` on fixture harnesses: a component that isn't synthesizable passes in `simOnly()`, and fails outside it, or when it is used in both places |
 | `test_RecordStream.ts` | The record-stream components' ports per option and mode, a cycleExact checker's included, their record layouts, the payload model and their refusals, in Node |
 | `test_checkTestStructure.ts` | `check-test-structure` on fixture trees: a building block passes in tiers 1 and 2, and any other module fails, by package path or relatively, in Node. `LFSR`'s own test is `ts/test/modules/test_LFSR.ts` |
 | `test_PatternMemory.ts` | `PatternMemory` in both modes, with the lead's burst_mix pattern file: `tb_PatternMemory_preloaded` reads the memory back after it loads the file itself, and in `tb_PatternMemory_reloaded` the testbench loads it through the load port, twice. Run by `make -C verilatorTB pattern_memory_sim` |

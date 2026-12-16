@@ -96,7 +96,8 @@ export class TrafficPhases extends TSSV.Module {
     this.addSignal('advance', { width: 1 })
     this.addSignal('ending', { width: 1 })
     this.addAssign({ in: new Expr(`phase == ${phaseWidth}'d${last}`), out: 'ending' })
-    this.addAssign({ in: new Expr('drained && !ending'), out: 'advance' })
+    // A stuck phase stays the current one, so stuckDetail()'s record holds however late it is read
+    this.addAssign({ in: new Expr('drained && !ending && !stuck'), out: 'advance' })
     this.addRegister({ d: new Expr(`phase + ${phaseWidth}'d1`), clk: 'clk', reset: 'rst_b', en: 'advance', q: 'phase' })
     this.addRegister({ d: new Expr(`advance ? ${timerWidth}'d0 : ${timerWidth}'(timer + ${timerWidth}'d1)`), clk: 'clk', reset: 'rst_b', en: '!done', q: 'timer' })
 

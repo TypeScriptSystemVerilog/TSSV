@@ -23,7 +23,7 @@ _One paragraph: what the testbenches verify, and against which sections of the m
 
 ## Block diagram
 
-_Every component of each harness, and how they connect: the pattern memories, injectors and players that drive the DUT, the DUT, the checkers that check it, the traffic phases and throttles, the clocks and resets, and in reloaded mode the load port. Use the instance names, which the testbench's FAIL lines and detail lines also use (`inj_<port>`, `chk_<port>`; [testbench.md](../framework/testbench.md), "Names"). A `mermaid` flowchart renders on GitHub; an ASCII diagram, as in a harness's header comment, is fine too._
+_Every component of each harness, and how they connect: the pattern memories, injectors and players that drive the DUT, the DUT, the checkers that check it, the traffic phases and throttles, the clocks and resets, and in reloaded mode the load port. Use the instance names, which the testbench's FAIL lines and detail lines also use (`inj_<port>`, `chk_<port>`; [testbench.md](../framework/testbench.md), "Names"). Mark the components that only simulation builds have ([testbench.md](../framework/testbench.md), "Simulation-only checks"). A `mermaid` flowchart renders on GitHub; an ASCII diagram, as in a harness's header comment, is fine too._
 
 ```mermaid
 flowchart LR
@@ -97,11 +97,11 @@ _Each testcase (`testcases/<testcase>/`): what it exercises, how its content is 
 
 ## Checks
 
-_Each check, in `fail` bit order: its name, the component that evaluates it, what it requires (its FAIL line), the detail line it prints, and the module spec requirement it checks. Port contracts that the DUT declares (concepts.md §7, checked by `npm run check:port-contracts`) are listed too, as structural checks outside simulation._
+_Each check, in `fail` bit order: its name, the component that evaluates it, what it requires (its FAIL line), the detail line it prints, the module spec requirement it checks, and the builds that make it: `all`, or `simulation` for a check in `simOnly()` ([testbench.md](../framework/testbench.md), "Simulation-only checks", says which go where). Port contracts that the DUT declares (concepts.md §7, checked by `npm run check:port-contracts`) are listed too, as structural checks outside simulation._
 
-| Check | Component | Requires | Detail line | Spec |
-|---|---|---|---|---|
-| `order` | `chk_<port>` | _..._ | `record %0d: got %h, expected %h` | _§_ |
+| Check | Component | Requires | Detail line | Spec | Builds |
+|---|---|---|---|---|---|
+| `order` | `chk_<port>` | _..._ | `record %0d: got %h, expected %h` | _§_ | all |
 
 ---
 

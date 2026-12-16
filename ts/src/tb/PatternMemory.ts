@@ -1,4 +1,4 @@
-import TSSV from 'tssv/lib/core/TSSV'
+import TSSV, { Expr } from 'tssv/lib/core/TSSV'
 import { type RecordLayout } from './patternRecord.js'
 
 /**
@@ -52,10 +52,16 @@ export interface PatternMemory_Parameters extends TSSV.TSSVParameters {
    * relative to the directory the simulator or synthesis tool runs in.
    */
   file?: string
+  /**
+   * Gives each field a flop of its own, so that a field can drive a reset, which a block RAM's output
+   * can't (SV guide RST-4). The memory is then LUT RAM or logic, so this is for short tables. Default
+   * false.
+   */
+  fieldFlops?: boolean
 }
 
 /** The module's own signals besides its ports, which a field can't be named */
-const INTERNAL = ['mem']
+const INTERNAL = ['mem', 'word_q', 'unused_pad']
 
 // An SV string's contents with no escapes needed: no double quote, backslash or line break
 const PLAIN_PATH = /^[^"\\\n]+$/
@@ -73,14 +79,15 @@ const PLAIN_PATH = /^[^"\\\n]+$/
  * holds it; the edge on which `load_en` is high writes it to `load_addr`.
  *
  * The memory has no reset. In preloaded mode its contents come from the file at configuration.
- * Each field output is a register that holds whatever it read last, with no reset either; the
- * module waives both (SV guide RST-5).
+ * One register holds the whole word it read last, with no reset either, and each field output is its
+ * bits of it; with `fieldFlops`, each field has its own. The module waives them all (SV guide RST-5).
  */
 export class PatternMemory extends TSSV.Module {
   declare params: PatternMemory_Parameters
   constructor (params: PatternMemory_Parameters) {
-    super({ name: params.name, layout: params.layout, depth: params.depth, mode: params.mode, file: params.file })
+    super({ name: params.name, layout: params.layout, depth: params.depth, mode: params.mode, file: params.file, ...(params.fieldFlops === true ? { fieldFlops: true } : {}) })
     const { layout, depth, mode, file } = params
+    const fieldFlops = params.fieldFlops === true
     const what = params.name ?? 'PatternMemory'
     if (!Number.isInteger(depth) || depth < 2) throw Error(`${what}: depth must be an integer of at least 2, got ${depth}`)
     if (mode === 'preloaded' && file === undefined) throw Error(`${what}: a preloaded memory needs a file`)
@@ -104,7 +111,7 @@ export class PatternMemory extends TSSV.Module {
     }
 
     // Storage, filled from the pattern file or through the load port
-    this.addSignal('mem', { width: w, isArray: BigInt(depth) })
+    this.addSignal('mem', { width: w, isArray: BigInt(depth), ...(fieldFlops ? { attributes: { ram_style: 'distributed' } } : {}) })
     if (mode === 'preloaded') {
       this.addBody(`
         // Loaded from the pattern file at configuration: the SV guide's one exception to SYN-1,
@@ -122,19 +129,50 @@ export class PatternMemory extends TSSV.Module {
       this.addResetWaiver('mem', 'memory')
     }
 
-    // The read: each field registered straight from the word at rd_addr, with the address inline
-    // in a clocked block, the form synthesis tools map to block RAM (as in SRAM; an always_comb
-    // read first would make the array read combinational). A field's pad bits are never read
-    const reads = layout.fields.map(f => {
-      const bits = w === f.width ? '' : f.width === 1 ? `[${f.lo}]` : `[${f.lo + f.width - 1}:${f.lo}]`
-      return `${f.name} <= mem[rd_addr]${bits};`
-    })
-    this.addSequentialAlways({ clk: 'clk', outputs: layout.fields.map(f => f.name) }, `
+    const slot = (word: string, lo: number, width: number): string => w === width ? word : width === 1 ? `${word}[${lo}]` : `${word}[${lo + width - 1}:${lo}]`
+    if (fieldFlops) {
+      // The read: each field in a flop of its own, straight from the word at rd_addr
+      this.addSequentialAlways({ clk: 'clk', outputs: layout.fields.map(f => f.name) }, `
+        begin : read
+          ${layout.fields.map(f => `${f.name} <= ${slot('mem[rd_addr]', f.lo, f.width)};`).join('\n          ')}
+        end
+      `)
+      for (const f of layout.fields) this.addResetWaiver(f.name, 'memory read data, which a read replaces on every clock edge')
+      return
+    }
+
+    // The read: the whole word at rd_addr, in one register. With the address inline in a clocked block it
+    // is the form that synthesis tools map to block RAM (as in SRAM; an always_comb read first would
+    // make the array read combinational). It has to be one register for the whole word: with a register
+    // per field, Vivado builds a preloaded memory's contents as logic
+    this.addSignal('word_q', { width: w })
+    this.addSequentialAlways({ clk: 'clk', outputs: ['word_q'] }, `
       begin : read
-        ${reads.join('\n        ')}
+        word_q <= mem[rd_addr];
       end
     `)
-    for (const f of layout.fields) this.addResetWaiver(f.name, 'memory read data; block RAM\'s read register has no reset')
+    this.addResetWaiver('word_q', 'memory read data; block RAM\'s read register has no reset')
+    const bits = (lo: number, width: number): string => slot('word_q', lo, width)
+    for (const f of layout.fields) this.addAssign({ in: new Expr(bits(f.lo, f.width)), out: f.name })
+
+    // The bits that pad a field to whole digits are stored, and never read
+    const pads: string[] = []
+    let next = w
+    for (const f of [...layout.fields].sort((a, b) => b.lo - a.lo)) {
+      const top = f.lo + f.width
+      if (next > top) pads.push(bits(top, next - top))
+      next = f.lo
+    }
+    if (next > 0) pads.push(bits(0, next))
+    if (pads.length > 0) {
+      this.addBody(`
+        // The bits that pad a field to whole digits of its file hold nothing
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused_pad;
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign unused_pad = ^{${pads.join(', ')}};
+      `)
+    }
   }
 }
 

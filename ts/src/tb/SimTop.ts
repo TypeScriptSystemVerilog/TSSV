@@ -1,7 +1,9 @@
 import TSSV from 'tssv/lib/core/TSSV'
+import { wrapInConditions } from 'tssv/lib/core/View'
 import { markTestbench } from './testbench.js'
-import { type ClockDomain, type Harness, type LoadPort } from './Harness.js'
+import { SIM_VIEW, type ClockDomain, type Harness, type LoadPort } from './Harness.js'
 import { type Manifest } from './patternFile.js'
+import { clockLines, svFormat, svString } from './simText.js'
 
 export interface SimTop_Parameters {
   /** The testbench's name: its top module, written to `<name>.sv`. */
@@ -21,11 +23,6 @@ export interface SimTop_Parameters {
 /** Where a reloaded SimTop reads its load list, relative to the directory the simulation runs in. */
 export const DEFAULT_LOAD_LIST = 'patterns/load.txt'
 
-/** `s` inside an SV string literal: each backslash and each double quote escaped with a backslash. */
-const svString = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-/** `s` as literal text in a $display format: an SV string with each `%` doubled. */
-const svFormat = (s: string): string => svString(s).replace(/%/g, '%%')
-
 /**
  * SimTop — the simulation-only top of a block testbench (doc/framework/testbench.md), and the
  * only SV in a testbench that isn't built from TSSV constructs. The same class wraps every
@@ -44,6 +41,11 @@ const svFormat = (s: string): string => svString(s).replace(/%/g, '%%')
  * Failures end in `$fatal`, not `$finish(1)`, because Verilator discards the `$finish` argument:
  * the simulation's exit status is what tells a failed run from a passing one. Build it with
  * `verilator --binary --timing`.
+ *
+ * For a harness with simulation-only checks (Harness.simOnly()), build it with
+ * `+define+TSSV_SIM` as well (SIM_VIEW). Without that macro the checks aren't in the harness and
+ * their `fail` bits are 0, so SimTop ends such a run with `$fatal` at time 0, naming the checks.
+ * Their FAIL lines are under the macro too, since a detail reads the checker that made the check.
  *
  * For a harness whose pattern memories are reloaded (Harness.registerMemories()), SimTop also
  * loads them, so one build runs any testcase that fits its memories. Its loader reads the load
@@ -75,7 +77,7 @@ export class SimTop extends TSSV.Module {
     const port = h.loadPort
     if (h.mode === 'reloaded' && port === undefined) throw Error(`${params.name}: harness ${h.name} has reloaded memories but no load port; it must call finish()`)
     if (port !== undefined) {
-      for (const [net, width] of [['load_en', 1], ['load_sel', port.selWidth], ['load_addr', port.addrWidth], ['load_data', port.dataWidth], ['records', port.recordsWidth]] as const) {
+      for (const [net, width] of [['load_en', port.enables.length], ['load_sel', port.selWidth], ['load_addr', port.addrWidth], ['load_data', port.dataWidth], ['records', port.recordsWidth]] as const) {
         this.addSignal(net, { width })
         bindings[net] = net
       }
@@ -89,12 +91,15 @@ export class SimTop extends TSSV.Module {
 
     // A harness with one check has a 1-bit fail, which takes no index
     const bit = (i: number): string => h.checks.length === 1 ? 'fail' : `fail[${i}]`
-    const failLines = h.checks.flatMap((c, i) => [
-      `      if (${bit(i)}) $display("FAIL ${svFormat(c.name)}: ${svFormat(c.description)}");`,
-      ...(c.detail === undefined
-        ? []
-        : [`      if (${bit(i)}) $display("  ${svString(c.detail.format)}", ${c.detail.args.map(a => `h.${a}`).join(', ')});`])
-    ])
+    const failLines = h.checks.map((c, i) => {
+      const lines = [
+        `      if (${bit(i)}) $display("FAIL ${svFormat(c.name)}: ${svFormat(c.description)}");`,
+        ...(c.detail === undefined
+          ? []
+          : [`      if (${bit(i)}) $display("  ${svString(c.detail.format)}", ${c.detail.args.map(a => `h.${a}`).join(', ')});`])
+      ].join('\n')
+      return c.simOnly ? wrapInConditions([{ anyOf: [SIM_VIEW] }], lines) : lines
+    })
     const resetCycles = params.resetCycles ?? 4
     // The result at every rising edge of clk after reset, as the body of a process
     const result = (clk: string): string => `  forever begin
@@ -112,6 +117,14 @@ ${failLines.join('\n')}
     cycle = cycle + 1;
   end`
 
+    // A build without the simulation-only checks would pass without making them
+    const simOnly = h.checks.filter(c => c.simOnly).map(c => c.name)
+    if (simOnly.length > 0) {
+      this.addBody(wrapInConditions([{ noneOf: [SIM_VIEW] }], `
+// Built without its simulation-only checks, whose fail bits are then 0
+initial $fatal(1, "${params.name}: built without +define+${SIM_VIEW}, so it doesn't make these checks: ${simOnly.join(', ')}");`) + '\n', { indentMode: 'relative' })
+    }
+
     // The reset and the result are one process, so nothing reads rst_b at a clock edge: the
     // harness's flops use it as an asynchronous reset, and lint -Wall reports a net used both
     // ways (SYNCASYNCNET)
@@ -119,9 +132,7 @@ ${failLines.join('\n')}
     if (port !== undefined) this.addBody(loaderBody(params.name, h, port, params.loadList ?? DEFAULT_LOAD_LIST), { indentMode: 'relative' })
     if (h.domains.length === 0) {
       this.addBody(`
-// Clock
-initial clk = 1'b0;
-always #5 clk = ~clk;
+${clockLines([]).join('\n')}
 
 // Reset${reloaded ? ', held until the loader is done' : ''}, then the result at every rising edge after it: fail first, then done
 int unsigned cycle;
@@ -148,13 +159,7 @@ end
  */
 function domainsBody (domains: ClockDomain[], report: string, resetCycles: number, result: (clk: string) => string, reloaded: boolean): string {
   const awaited = new Set(domains.flatMap(d => d.releaseAfter ?? []))
-  const lines: string[] = []
-  for (const d of domains) {
-    const phase = d.phase ?? 0
-    lines.push('', `// Clock ${d.name}: period ${d.period}${phase === 0 ? '' : `, phase ${phase}`}`, 'initial begin', `  clk_${d.name} = 1'b0;`)
-    if (phase !== 0) lines.push(`  #${phase};`)
-    lines.push(`  forever #${d.period / 2} clk_${d.name} = ~clk_${d.name};`, 'end')
-  }
+  const lines = clockLines(domains)
   if (awaited.size > 0) {
     lines.push(
       '',
@@ -204,6 +209,9 @@ function loaderBody (top: string, h: Harness, port: LoadPort, loadList: string):
   // A field of a wider bus: the whole bus, one bit, or a range
   const bits = (value: string, total: number, lo: number, width: number): string =>
     width === total ? value : width === 1 ? `${value}[${lo}]` : `${value}[${lo + width - 1}:${lo}]`
+  // load_en has a bit per domain that has memories, and a memory is written by its own domain's
+  const off = port.enables.length === 1 ? "1'b0" : "'0"
+  const enable = (domain: string | undefined): string => port.enables.length === 1 ? 'load_en' : `load_en[${port.enables.indexOf(domain)}]`
   const lines = [
     '',
     '// The loader: reads the load list, then writes each pattern memory through the harness\'s',
@@ -216,7 +224,7 @@ function loaderBody (top: string, h: Harness, port: LoadPort, loadList: string):
     'int load_n;',
     'bit loaded;',
     'initial begin',
-    "  load_en = 1'b0;",
+    `  load_en = ${off};`,
     "  load_sel = '0;",
     "  load_addr = '0;",
     "  load_data = '0;",
@@ -243,9 +251,9 @@ function loaderBody (top: string, h: Harness, port: LoadPort, loadList: string):
       `    load_sel = ${port.selWidth}'d${k};`,
       `    load_addr = ${port.addrWidth}'(i);`,
       `    load_data = ${word};`,
-      "    load_en = 1'b1;",
+      `    ${enable(m.domain)} = 1'b1;`,
       '  end',
-      `  if (load_n > 0) @(negedge ${clk}) load_en = 1'b0;`
+      `  if (load_n > 0) @(negedge ${clk}) load_en = ${off};`
     )
   }
   lines.push('  $fclose(load_fd);', "  loaded <= 1'b1;", 'end', '')

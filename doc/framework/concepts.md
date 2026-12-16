@@ -823,7 +823,8 @@ file, and `writeSystemVerilogFiles()` returns every path, including the files on
   unlinted views reach is written without the SV-guide check, and its file header gets one more
   line, `// tssv: unchecked: only views that aren't linted reach this module`.
   `npm run check:generated-sv` leaves such a file out, as it does an imported file. The same
-  module reached from linted RTL is checked. #232's simulation-only checks are built on this.
+  module reached from linted RTL is checked. A test harness's simulation-only checks are built on
+  this ([testbench.md](testbench.md#simulation-only-checks)).
 - **A linted view must pass the SV guide**, SYN-1 included: no `$display` or `initial` in it.
 - **Named builds.** `Module.defineBuild('fpga_low_latency', ['TSSV_XILINX',
   'TSSV_LOW_LATENCY'])` declares views that a project builds together, so their combination is

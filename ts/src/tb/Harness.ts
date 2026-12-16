@@ -1,5 +1,14 @@
 import TSSV, { Expr } from 'tssv/lib/core/TSSV'
+import { describeCondition } from 'tssv/lib/core/View'
 import { type ComponentMemory, type PatternMemoryMode } from './PatternMemory.js'
+
+/**
+ * The view that a harness's simulation-only RTL is in (Harness.simOnly()): the macro that a
+ * simulation build defines, `+define+TSSV_SIM`, and a build of the synthesizable harness leaves
+ * undefined. It isn't linted or checked against the SV guide (doc/framework/concepts.md §9).
+ */
+export const SIM_VIEW = 'TSSV_SIM'
+TSSV.Module.defineView(SIM_VIEW, { lint: false })
 
 /**
  * A check's detail line: how the check failed, as values from inside the harness. SimTop prints it
@@ -24,6 +33,11 @@ export interface HarnessCheck {
   description: string
   /** How the check failed, printed under its FAIL line. */
   detail?: CheckDetail
+  /**
+   * Whether only a simulation build makes the check (Harness.simOnly()). In the synthesizable
+   * harness its `fail` bit is 0.
+   */
+  simOnly: boolean
 }
 
 /**
@@ -72,11 +86,14 @@ export interface HarnessMemory extends ComponentMemory {
 }
 
 /**
- * The widths of a reloaded harness's load port, which SimTop drives (`load_en` is one bit). Every
- * bit is used: the select names every memory, the address and data are as wide as the deepest and
- * widest memory need, and `records` holds every memory's count, packed with memory 0's lowest.
+ * A reloaded harness's load port, which SimTop or FPGATop drives. Every bit is used: `load_en` has one
+ * for each clock domain that has memories, so that each memory is enabled by a signal of its own domain;
+ * the select names every memory; the address and data are as wide as the deepest and widest memory
+ * need; and `records` holds every memory's count, packed with memory 0's lowest.
  */
 export interface LoadPort {
+  /** The domain that each bit of `load_en` enables, bit 0's first: one, undefined, for a harness without domains. */
+  enables: Array<string | undefined>
   selWidth: number
   addrWidth: number
   dataWidth: number
@@ -152,6 +169,11 @@ function checkDomains (harness: string, domains: ClockDomain[], reportDomain?: s
  * A subclass calls `check()` once per check and binds the net it returns to the fail output of
  * the component making the check, and calls `finish()` last.
  *
+ * **Simulation-only checks.** What a subclass builds inside `simOnly()` is in the harness for a
+ * simulation build only, under `` `ifdef TSSV_SIM `` (SIM_VIEW): checks that a few cycles of
+ * simulation cover, which an FPGA build needn't spend area on. Every other build leaves it out
+ * and ties those checks' `fail` bits to 0, so `fail` has the same bits in both.
+ *
  * **Pattern memories.** A subclass registers each component that holds pattern memories, such as
  * a RecordInjector or RecordChecker, with `registerMemories()`, so that the testbench generator
  * can check a testcase against them and SimTop can load them. Every memory of a harness has one
@@ -159,7 +181,8 @@ function checkDomains (harness: string, domains: ClockDomain[], reportDomain?: s
  * reset is held:
  *
  *   - `load_en`, `load_sel`, `load_addr`, `load_data`: write word `load_data` at `load_addr` of
- *     the memory whose `select` is `load_sel`, on a rising edge of that memory's clock;
+ *     the memory whose `select` is `load_sel`, on a rising edge of that memory's clock. `load_en` has
+ *     a bit per clock domain that has memories, and the memory's own domain's is the one that writes;
  *   - `records`: each memory's record count (HarnessMemory.recordsLo, recordsWidth).
  *
  * The harness decodes the port into each component's own load port. A preloaded harness has no
@@ -203,12 +226,36 @@ export class Harness extends TSSV.Module {
    * @param description what the check requires, printed as `FAIL <name>: <description>`
    * @param detail how the check failed, printed under the FAIL line (CheckDetail)
    * @returns the fail net, to bind to the fail output of the component that evaluates the check
+   * @throws in a view other than `simOnly()`'s: a check is in every build, or in simulation only
    */
   check (name: string, description: string, detail?: CheckDetail): string {
+    const views = this.activeViews
+    if (views.some(c => !('anyOf' in c) || c.anyOf.some(v => v !== SIM_VIEW))) {
+      throw Error(`${this.name}: check ${name} is in ${views.map(describeCondition).join(', within ')}; a check is in every build, or in simOnly()`)
+    }
     const net = `fail_${name}`
     this.addSignal(net, { width: 1 })
-    this.checks.push({ name, description, detail })
+    this.checks.push({ name, description, detail, simOnly: views.length > 0 })
     return net
+  }
+
+  /**
+   * Builds the part of the harness that only a simulation has: the components, nets and checks
+   * that `build` adds are emitted under `` `ifdef TSSV_SIM `` (SIM_VIEW). For checks that a few
+   * cycles of simulation cover, such as a small DUT's contract. A component here needn't be
+   * synthesizable, and isn't linted.
+   *
+   *     this.simOnly(() => {
+   *       const hold = this.check('hold', 'the output holds while it stalls')
+   *       this.addSubmodule('chk_hold', holdCheck, { clk: 'clk', ..., fail: hold }, false)
+   *     })
+   *
+   * A net declared inside can be used only inside the same call. A net that only `build` reads
+   * belongs inside too: outside, the synthesizable harness has it unused, and fails its lint.
+   * A component with pattern memories can't be in it (registerMemories()).
+   */
+  protected simOnly (build: () => void): void {
+    this.inView([SIM_VIEW], build)
   }
 
   /**
@@ -260,6 +307,7 @@ export class Harness extends TSSV.Module {
   protected registerMemories (instance: string, component: TSSV.Module & { readonly memories: readonly ComponentMemory[] }, options: { domain?: string } = {}): Record<string, string> {
     const what = `${this.name}: ${instance}`
     if (this.finished) throw Error(`${what}: registerMemories() comes before finish()`)
+    if (this.activeViews.length > 0) throw Error(`${what}: a component with pattern memories can't be in a view, simOnly()'s included: every build of the harness has the same memories, and one load port for them`)
     if (this.registered.has(instance)) throw Error(`${what}: is registered twice`)
     const domain = this.loadDomain(what, options.domain)
     const mems = component.memories
@@ -324,14 +372,25 @@ export class Harness extends TSSV.Module {
   }
 
   /**
-   * Sizes `fail` to the checks and drives it, bit i from checks[i]. In reloaded mode, also adds
-   * the load port and drives each registered component's load nets from it. Call it last.
+   * Sizes `fail` to the checks and drives it, bit i from checks[i]. A simulation-only check's bit
+   * is 0 in every build but simulation. In reloaded mode, also adds the load port and drives each
+   * registered component's load nets from it. Call it last, outside simOnly().
    */
   protected finish (): void {
+    if (this.activeViews.length > 0) throw Error(`${this.name}: finish() is for every build, so it can't be called in a view, simOnly()'s included`)
     if (this.checks.length === 0) throw Error(`${this.name}: a harness needs at least one check`)
     this.IOs.fail.width = this.checks.length
-    const msbFirst = this.checks.map(c => `fail_${c.name}`).reverse().join(', ')
-    this.addAssign({ in: new Expr(`{${msbFirst}}`), out: 'fail' })
+    const driveFail = (bit: (c: HarnessCheck) => string): void => {
+      this.addAssign({ in: new Expr(`{${this.checks.map(bit).reverse().join(', ')}}`), out: 'fail' })
+    }
+    if (this.checks.some(c => c.simOnly)) {
+      this.views({
+        [SIM_VIEW]: () => { driveFail(c => `fail_${c.name}`) },
+        default: () => { driveFail(c => c.simOnly ? "1'b0" : `fail_${c.name}`) }
+      })
+    } else {
+      driveFail(c => `fail_${c.name}`)
+    }
 
     // Each registered component is a submodule, clocked by its domain's clock
     for (const [instance, { component, domain }] of this.registered) {
@@ -349,7 +408,9 @@ export class Harness extends TSSV.Module {
     const mems = this.memories
     const last = mems[mems.length - 1]
     if (last === undefined) return
+    const loading = new Set(mems.map(m => m.domain))
     const port: LoadPort = {
+      enables: this.domains.length === 0 ? [undefined] : this.domains.map(d => d.name).filter(d => loading.has(d)),
       selWidth: Math.max(1, this.bitWidth(mems.length - 1)),
       addrWidth: Math.max(...mems.map(m => this.bitWidth(m.depth - 1))),
       dataWidth: Math.max(...mems.map(m => m.layout.wordWidth)),
@@ -361,7 +422,7 @@ export class Harness extends TSSV.Module {
     const { done, fail, ...clocks } = this.IOs
     this.IOs = {
       ...clocks,
-      load_en: { direction: 'input' },
+      load_en: { direction: 'input', width: port.enables.length },
       load_sel: { direction: 'input', width: port.selWidth },
       load_addr: { direction: 'input', width: port.addrWidth },
       load_data: { direction: 'input', width: port.dataWidth },
@@ -379,7 +440,9 @@ export class Harness extends TSSV.Module {
       const first = own[0]
       if (first === undefined) continue
       const sels = own.map(m => `load_sel == ${sw}'d${m.select}`)
-      this.addAssign({ in: new Expr(`load_en && ${sels.length === 1 ? sels[0] ?? '' : `(${sels.join(' || ')})`}`), out: `load_en_${instance}` })
+      // Its own domain's enable only, so that no other domain's clock reaches the memory
+      const en = port.enables.length === 1 ? 'load_en' : `load_en[${port.enables.indexOf(first.domain)}]`
+      this.addAssign({ in: new Expr(`${en} && ${sels.length === 1 ? sels[0] ?? '' : `(${sels.join(' || ')})`}`), out: `load_en_${instance}` })
       if (own.length > 1) {
         const srcWidth = this.bitWidth(own.length - 1)
         const offset = first.select === 0 ? 'load_sel' : `load_sel - ${sw}'d${first.select}`

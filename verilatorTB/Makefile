@@ -10,6 +10,10 @@ COMMON_WAIVERS = ../doc/rtl-style/sv-style/common_waivers.vlt
 # file includes the files it needs under USE_INCLUDES. Every lint and build below defines it and
 # puts the top file's directory on the include path, so naming the top file brings in the rest.
 SV_INCLUDES = +define+USE_INCLUDES
+# A harness's simulation-only checks are in the builds that define TSSV_SIM
+# (doc/framework/testbench.md, "Simulation-only checks"). The builds of SimTop testbenches,
+# tb_examples_sim and tb_regression_sim, define it; check-harness checks the harness without it.
+SIM_VIEW = +define+TSSV_SIM
 
 # Every model's C++ compiles at SIM_OPT, which goes to make as OPT_FAST and OPT_GLOBAL (Verilator's
 # verilated.mk). The simulations take about a second in all, and -O0 compiles several times faster
@@ -271,7 +275,7 @@ tb_examples_sim: tsc
 	cd ..; node scripts/check-harness.mjs $(foreach tb,$(TB_EXAMPLES),sv-examples/tb/$(tb)/$(tb).sv)
 	mkdir -p obj_dir
 	set -e; for tb in $(TB_EXAMPLES); do \
-	  verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir obj_dir/$$tb -o V$$tb $(SV_INCLUDES) -I$(TB_EXAMPLES_DIR)/$$tb $(TB_EXAMPLES_DIR)/$$tb/$$tb.sv \
+	  verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir obj_dir/$$tb -o V$$tb $(SV_INCLUDES) $(SIM_VIEW) -I$(TB_EXAMPLES_DIR)/$$tb $(TB_EXAMPLES_DIR)/$$tb/$$tb.sv \
 	    > obj_dir/$$tb.build.log 2>&1 || { cat obj_dir/$$tb.build.log; exit 1; }; \
 	  (cd $(TB_EXAMPLES_DIR)/$$tb && $(CURDIR)/obj_dir/$$tb/V$$tb); \
 	done
@@ -287,7 +291,7 @@ tb_examples_sim: tsc
 # build runs once per testcase. A build also puts the configuration's DUT folder,
 # <DUT>/<testbench>/dut/<configuration>/, on the include path when it exists: the runner gave the
 # generator a buildDut. A failed run exits nonzero, as in tb_examples_sim.
-TB_REGRESSION_RUNNERS = test_SliceOrderTB test_SliceCycleTB test_SFIFOWaveTB test_loadBusTB
+TB_REGRESSION_RUNNERS = test_SliceOrderTB test_SliceCycleTB test_SFIFOWaveTB test_loadBusTB test_BridgeTableTB
 
 tb_regression_sim: tsc
 	cd ..; set -e; for r in $(TB_REGRESSION_RUNNERS); do node out/test/tb/$$r.js > /dev/null; done
@@ -296,7 +300,7 @@ tb_regression_sim: tsc
 	  while read -r mode cfg tc top build run; do \
 	    case "$$built" in *" $$top "*) ;; *) \
 	      (cd .. && node scripts/check-harness.mjs $${d#../}/$$build/$$top.sv) < /dev/null; \
-	      verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir $$o/$$top -o V$$top $(SV_INCLUDES) -I$$d/$$build \
+	      verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir $$o/$$top -o V$$top $(SV_INCLUDES) $(SIM_VIEW) -I$$d/$$build \
 	        $$([ -d $$d/dut/$$cfg ] && echo -I$$d/dut/$$cfg) $$d/$$build/$$top.sv \
 	        > $$o/$$top.build.log 2>&1 < /dev/null || { cat $$o/$$top.build.log; exit 1; }; \
 	      built="$$built$$top ";; \
@@ -306,6 +310,34 @@ tb_regression_sim: tsc
 	done
 
 .PHONY: tb_regression_sim
+
+# Runs that must fail (doc/framework/fpga-top.md, "Testing it"). ts/test/tb/test_FPGAFailTB.ts writes
+# them to sv-examples/tb_failing/, outside tb_regression_sim's folder, each with a SimTop and an
+# FPGATop. This fails if a run passes, and if the two tops differ in their FAIL lines, in the values
+# under them or in the cycle the run failed in. So a result that gets lost between the harness and the
+# host's registers is caught here, which no passing run shows.
+TB_FAILING_DIR = ../sv-examples/tb_failing/StreamSlice/SliceFail
+
+tb_failing_sim: tsc
+	cd ..; node out/test/tb/test_FPGAFailTB.js > /dev/null
+	set -e; d=$(TB_FAILING_DIR); o=obj_dir/tb_failing; mkdir -p $$o; \
+	while read -r mode cfg tc top build run; do \
+	  (cd .. && node scripts/check-harness.mjs $${d#../}/$$build/$$top.sv) < /dev/null; \
+	  verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir $$o/$$top -o V$$top $(SV_INCLUDES) $(SIM_VIEW) -I$$d/$$build \
+	    -I$$d/dut/$$cfg $$d/$$build/$$top.sv > $$o/$$top.build.log 2>&1 < /dev/null || { cat $$o/$$top.build.log; exit 1; }; \
+	  if (cd $$d/$$run && $(CURDIR)/$$o/$$top/V$$top) > $$o/$$top.log 2>&1 < /dev/null; then \
+	    cat $$o/$$top.log; echo "FAIL: $$top passed a run that must fail"; exit 1; \
+	  fi; \
+	  case $$top in tb_fpga_*) as=fpga;; *) as=sim;; esac; \
+	  sed -nE 's/^(FAIL .*|  .*)$$/\1/p; s/^.* failed in cycle ([0-9]+).*$$/cycle \1/p' $$o/$$top.log > $$o/$$mode.$$cfg.$$as.txt; \
+	done < $$d/regression.txt; \
+	for sim in $$o/*.sim.txt; do \
+	  grep -q '^FAIL ' $$sim || { echo "FAIL: $$sim has no FAIL line"; exit 1; }; \
+	  diff $$sim $${sim%.sim.txt}.fpga.txt || { echo "FAIL: SimTop and FPGATop differ on $$(basename $$sim .sim.txt)"; exit 1; }; \
+	  echo "PASS: $$(basename $$sim .sim.txt) fails alike under SimTop and FPGATop: $$(tr -s '\n ' ' ' < $$sim)"; \
+	done
+
+.PHONY: tb_failing_sim
 
 # PatternMemory in both modes (ts/src/tb/PatternMemory.ts): ts/test/tb/test_PatternMemory.ts writes
 # a sim-only testbench for each to sv-examples/tb/PatternMemory/<tb>/, with the pattern file both

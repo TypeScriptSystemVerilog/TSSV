@@ -18,11 +18,17 @@
 // own folder, and finds it on the include path. So a DUT is written once per configuration, not
 // once per testcase and run mode, and a reviewer reads it in one place.
 //
+// With `fpga`, each build folder also gets the same harness's FPGA top, FPGATop, with its register
+// map and a simulation of it, FPGASimTop. Vivado synthesizes the FPGA top from that folder.
+//
 // Everything is built and checked before anything is written, so a bad configuration or testcase
 // leaves the previous output as it was.
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import { type Module } from 'tssv/lib/core/TSSV'
+import { FPGASimTop, DEFAULT_FPGA_LOAD_LIST } from './FPGASimTop.js'
+import { FPGATop } from './FPGATop.js'
+import { writeRegisterMap } from './fpgaRegisterMap.js'
 import { type Harness } from './Harness.js'
 import { type PatternMemoryMode } from './PatternMemory.js'
 import { readManifest, readPatternWords, SNAKE_CASE, type Manifest } from './patternFile.js'
@@ -93,6 +99,13 @@ export interface GenerateTestbenches_Parameters<P, D extends BuiltDut = Module> 
    * harness builds its own DUT and every build folder holds a copy.
    */
   buildDut?: (config: TestbenchConfiguration<P>) => D
+  /**
+   * Whether to build each harness's FPGA top as well (doc/framework/fpga-top.md): into each build
+   * folder go `fpga_<harness>`, an FPGATop, its register map `fpga_<harness>.map.json`, and its
+   * simulation `tb_fpga_<harness>`, which the index lists as a run. A reloaded one runs every
+   * testcase of its configuration, one after the other. Default false.
+   */
+  fpga?: boolean
 }
 
 /**
@@ -110,8 +123,9 @@ export interface PairedTestcase {
 export interface GeneratedTestbench {
   mode: PatternMemoryMode
   configuration: string
+  /** The testcase it runs, or ALL_TESTCASES. */
   testcase: string
-  /** The SimTop: the module to build. */
+  /** The SimTop, or the FPGASimTop: the module to build. */
   top: string
   /** The folder with the top's SV, relative to the index's folder. */
   buildDir: string
@@ -123,7 +137,15 @@ export interface GeneratedTestbench {
    * index doesn't list it: it follows from the configuration's name.
    */
   dutDir?: string
+  /**
+   * The FPGATop that the run simulates, a module in `buildDir`: only with `fpga`, and then only for
+   * the runs of FPGA tops. The index doesn't list it: its `top` is `tb_<fpga>`.
+   */
+  fpga?: string
 }
+
+/** What a reloaded FPGA top's run has for its testcase in the index: it runs all of its configuration's. */
+export const ALL_TESTCASES = 'all_testcases'
 
 /** The regression index's file name, in `<outRoot>/<dut>/<testbench>/`. */
 export const REGRESSION_INDEX = 'regression.txt'
@@ -317,13 +339,19 @@ export function generateTestbenches<P, D extends BuiltDut = Module> (p: Generate
   }
 
   // Build and check every pair before writing anything
-  const builds: Array<{ top: SimTop, buildDir: string, configPath: string, dut?: D }> = []
-  const runs: Array<{ run: GeneratedTestbench, manifestPath: string, manifest: Manifest, loadList?: string }> = []
+  const builds: Array<{ top: SimTop | FPGASimTop, buildDir: string, configPath: string, dut?: D, fpga?: FPGATop }> = []
+  // A run's files: its testcase's, copied to its patterns/, and its load list, relative to its folder
+  const runs: Array<{ run: GeneratedTestbench, testcase?: { manifestPath: string, manifest: Manifest }, loadList?: { file: string, text: string } }> = []
   const tops = new Map<string, string>() // a top's name, and the build it names
   const claim = (top: string, build: string): void => {
     const other = tops.get(top)
     if (other !== undefined && other !== build) throw Error(`${what}: ${build} and ${other} would both be ${top}; rename a configuration or testcase`)
     tops.set(top, build)
+  }
+  // The FPGA top of `harness`, and its simulation
+  const fpgaTops = (harness: Harness, maxCycles: number): { fpga: FPGATop, top: FPGASimTop } => {
+    const fpga = new FPGATop({ name: `fpga_${harness.name}`, harness })
+    return { fpga, top: new FPGASimTop({ name: `tb_${fpga.name}`, fpga, maxCycles }) }
   }
   for (const mode of p.modes) {
     for (const { path: configPath, config } of configs) {
@@ -346,13 +374,25 @@ export function generateTestbenches<P, D extends BuiltDut = Module> (p: Generate
           return { top: new SimTop({ name: names.top, harness, maxCycles: config.maxCycles, resetCycles: config.resetCycles }), harness }
         })
         builds.push({ top, buildDir: names.buildDir, configPath, dut })
+        const fpgaLoadLists: string[] = []
         for (const { path: manifestPath, manifest } of runsWith(cfg)) {
           const tc = testbenchNames(p.testbench, mode, cfg, manifest.testcase)
           const loadList = forPair(names.top, () => {
             checkTestcase(names.top, harness, manifestPath, manifest)
             return formatLoadList(harness, manifest)
           })
-          runs.push({ run: { mode, configuration: cfg, testcase: manifest.testcase, top: names.top, buildDir: names.buildDir, runDir: tc.runDir, ...dutFolder }, manifestPath, manifest, loadList })
+          // The FPGA top's run is in the build folder, above the testcases'
+          if (p.fpga === true) fpgaLoadLists.push(formatLoadList(harness, manifest, `${manifest.testcase}/patterns`))
+          runs.push({ run: { mode, configuration: cfg, testcase: manifest.testcase, top: names.top, buildDir: names.buildDir, runDir: tc.runDir, ...dutFolder }, testcase: { manifestPath, manifest }, loadList: { file: DEFAULT_LOAD_LIST, text: loadList } })
+        }
+        if (p.fpga === true) {
+          const { fpga, top } = forPair(`tb_fpga_${harness.name}`, () => fpgaTops(harness, config.maxCycles))
+          claim(top.name, `reloaded ${cfg} on an FPGA`)
+          builds.push({ top, buildDir: names.buildDir, configPath, dut, fpga })
+          runs.push({
+            run: { mode, configuration: cfg, testcase: ALL_TESTCASES, top: top.name, buildDir: names.buildDir, runDir: names.buildDir, fpga: fpga.name, ...dutFolder },
+            loadList: { file: DEFAULT_FPGA_LOAD_LIST, text: fpgaLoadLists.join('') }
+          })
         }
       } else {
         for (const { path: manifestPath, manifest } of runsWith(cfg)) {
@@ -363,15 +403,21 @@ export function generateTestbenches<P, D extends BuiltDut = Module> (p: Generate
             if (f === undefined) throw Error(`${names.top}: testcase ${manifest.testcase} has no file for ${path}`)
             return { depth: depth(names.top, path), file: `patterns/${f.file}`, records: f.records }
           }
-          const top = forPair(names.top, () => {
+          const { top, harness } = forPair(names.top, () => {
             const harness = p.harness({ config, name: names.harness, mode, memory, dut })
             checkDut(names.top, harness, dut)
             checkConfiguration(names.top, harness, config)
             checkTestcase(names.top, harness, manifestPath, manifest)
-            return new SimTop({ name: names.top, harness, maxCycles: config.maxCycles, resetCycles: config.resetCycles })
+            return { top: new SimTop({ name: names.top, harness, maxCycles: config.maxCycles, resetCycles: config.resetCycles }), harness }
           })
           builds.push({ top, buildDir: names.buildDir, configPath, dut })
-          runs.push({ run: { mode, configuration: cfg, testcase: manifest.testcase, top: names.top, buildDir: names.buildDir, runDir: names.runDir, ...dutFolder }, manifestPath, manifest })
+          runs.push({ run: { mode, configuration: cfg, testcase: manifest.testcase, top: names.top, buildDir: names.buildDir, runDir: names.runDir, ...dutFolder }, testcase: { manifestPath, manifest } })
+          if (p.fpga === true) {
+            const { fpga, top } = forPair(`tb_fpga_${harness.name}`, () => fpgaTops(harness, config.maxCycles))
+            claim(top.name, `preloaded ${cfg} ${manifest.testcase} on an FPGA`)
+            builds.push({ top, buildDir: names.buildDir, configPath, dut, fpga })
+            runs.push({ run: { mode, configuration: cfg, testcase: manifest.testcase, top: top.name, buildDir: names.buildDir, runDir: names.runDir, fpga: fpga.name, ...dutFolder } })
+          }
         }
       }
     }
@@ -388,16 +434,20 @@ export function generateTestbenches<P, D extends BuiltDut = Module> (p: Generate
     const dir = join(outDir, b.buildDir)
     b.top.writeSystemVerilogFiles(dir, { omit: b.dut === undefined ? [] : modulesOf(b.dut) })
     copyFileSync(b.configPath, join(dir, basename(b.configPath)))
+    if (b.fpga !== undefined) writeRegisterMap(join(dir, `${b.fpga.name}.map.json`), b.fpga.registerMap)
   }
   for (const r of runs) {
-    const patterns = join(outDir, r.run.runDir, 'patterns')
-    mkdirSync(patterns, { recursive: true })
-    copyFileSync(r.manifestPath, join(patterns, `${r.manifest.testcase}.json`))
-    for (const f of r.manifest.files) {
-      mkdirSync(dirname(join(patterns, f.file)), { recursive: true })
-      copyFileSync(join(dirname(r.manifestPath), f.file), join(patterns, f.file))
+    if (r.testcase !== undefined) {
+      const { manifestPath, manifest } = r.testcase
+      const patterns = join(outDir, r.run.runDir, 'patterns')
+      mkdirSync(patterns, { recursive: true })
+      copyFileSync(manifestPath, join(patterns, `${manifest.testcase}.json`))
+      for (const f of manifest.files) {
+        mkdirSync(dirname(join(patterns, f.file)), { recursive: true })
+        copyFileSync(join(dirname(manifestPath), f.file), join(patterns, f.file))
+      }
     }
-    if (r.loadList !== undefined) writeFileSync(join(outDir, r.run.runDir, DEFAULT_LOAD_LIST), r.loadList)
+    if (r.loadList !== undefined) writeFileSync(join(outDir, r.run.runDir, r.loadList.file), r.loadList.text)
   }
   const index = runs.map(r => r.run)
   writeFileSync(join(outDir, REGRESSION_INDEX), formatRegressionIndex(index))

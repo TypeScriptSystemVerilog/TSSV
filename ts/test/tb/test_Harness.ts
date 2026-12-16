@@ -15,11 +15,14 @@
  *   - a reloaded harness gets a load port as wide as its deepest and widest memories need, and a
  *     load net per component port; a component whose memories differ in width, a cycleExact
  *     checker's two tables, gets load_data as wide as the widest (TSSV#225);
- *   - each memory loads in its component's domain;
- *   - bad registrations are refused.
+ *   - each memory loads in its component's domain, and load_en has a bit per domain with memories;
+ *   - bad registrations are refused;
+ *   - a check made in simOnly() is marked so, and keeps its bit of `fail` (TSSV#232); a check in
+ *     another view, and memories or finish() in simOnly(), are refused. test_checkHarness.ts checks
+ *     the synthesizable harness, and tb_RecordStream_sources simulates a simulation-only check.
  */
 import TSSV, { type Module } from 'tssv/lib/core/TSSV'
-import { Harness, type Harness_Parameters } from 'tssv/lib/tb/Harness'
+import { Harness, SIM_VIEW, type Harness_Parameters } from 'tssv/lib/tb/Harness'
 import { type ComponentMemory, type PatternMemoryMode } from 'tssv/lib/tb/PatternMemory'
 import { RecordInjector } from 'tssv/lib/tb/RecordInjector'
 import { RecordChecker } from 'tssv/lib/tb/RecordChecker'
@@ -136,7 +139,7 @@ void test('reloaded memories add a load port as wide as the deepest and widest m
   assert.deepEqual(ports(h), ['input clk', 'input rst_b', 'input load_en', 'input load_sel', 'input load_addr', 'input load_data', 'input records', 'output done', 'output fail'])
   // 4 memories: a 2-bit select. Depth 20 needs 5 address bits; the injector's word is 4 + 40 bits;
   // the counts are 4 bits for depth 8, and 5 for each of the three of depth 20
-  assert.deepEqual(h.loadPort, { selWidth: 2, addrWidth: 5, dataWidth: 44, recordsWidth: 19 })
+  assert.deepEqual(h.loadPort, { enables: [undefined], selWidth: 2, addrWidth: 5, dataWidth: 44, recordsWidth: 19 })
   assert.deepEqual(h.memories.map(m => [m.path, m.select, m.recordsLo, m.recordsWidth, m.file, m.records]), [
     ['inj_s.pattern', 0, 0, 4, undefined, undefined],
     ['chk_m.pattern_0', 1, 4, 5, undefined, undefined],
@@ -160,11 +163,11 @@ void test('a component whose memories differ in width gets load_data as wide as 
     ['chk_m.play.pattern', 4, 0, 0, 4], ['chk_m.chk.pattern', 44, 1, 4, 4]
   ])
   assert.deepEqual(['load_en_chk_m', 'load_src_chk_m', 'load_addr_chk_m', 'load_data_chk_m', 'records_chk_m'].map(n => width(h, n)), [1, 1, 4, 44, 8])
-  assert.deepEqual(h.loadPort, { selWidth: 1, addrWidth: 4, dataWidth: 44, recordsWidth: 8 })
+  assert.deepEqual(h.loadPort, { enables: [undefined], selWidth: 1, addrWidth: 4, dataWidth: 44, recordsWidth: 8 })
 })
 
 void test('one reloaded memory has a 1-bit select', () => {
-  assert.deepEqual(new PartsHarness({ name: 'one', parts: [{ instance: 'inj_s', component: inj('reloaded') }] }).loadPort, { selWidth: 1, addrWidth: 3, dataWidth: 44, recordsWidth: 4 })
+  assert.deepEqual(new PartsHarness({ name: 'one', parts: [{ instance: 'inj_s', component: inj('reloaded') }] }).loadPort, { enables: [undefined], selWidth: 1, addrWidth: 3, dataWidth: 44, recordsWidth: 4 })
 })
 
 void test('each memory loads in its component\'s domain; with one domain, that one', () => {
@@ -179,6 +182,18 @@ void test('each memory loads in its component\'s domain; with one domain, that o
   assert.deepEqual(solo.memories.map(m => m.domain), ['core'])
   const none = new PartsHarness({ name: 'none', parts: [{ instance: 'inj_s', component: inj('reloaded') }] })
   assert.deepEqual(none.memories.map(m => m.domain), [undefined])
+})
+
+void test('load_en has a bit for each domain that has memories, in the order declared', () => {
+  const build = (parts: ConstructorParameters<typeof PartsHarness>[0]['parts']): Harness => new PartsHarness({
+    name: 'three', domains: [{ name: 'wr', period: 10 }, { name: 'idle', period: 12 }, { name: 'rd', period: 14 }], reportDomain: 'rd', parts
+  })
+  const both = build([{ instance: 'chk_m', component: chk('reloaded'), domain: 'rd' }, { instance: 'inj_s', component: inj('reloaded'), domain: 'wr' }])
+  assert.deepEqual(both.loadPort?.enables, ['wr', 'rd'])
+  assert.equal(both.signalWidth('load_en'), 2)
+  const one = build([{ instance: 'inj_s', component: inj('reloaded'), domain: 'wr' }])
+  assert.deepEqual(one.loadPort?.enables, ['wr'])
+  assert.equal(one.signalWidth('load_en'), 1)
 })
 
 /** A component that says it holds a reloaded memory, but has no load port */
@@ -224,6 +239,45 @@ void test('bad registrations are refused', () => {
       'h: p: a reloaded component needs input load_en of 1 bits, got none'],
     ['a reloaded component whose memories differ in depth', () => new PartsHarness({ name: 'h', parts: [{ instance: 'p', component: new TwoDepths() }] }),
       'h: p: its memories differ in depth, so they can\'t share one load port']
+  ]
+  for (const [what, build, message] of refused) assert.throws(build, { message }, what)
+})
+
+/** A harness whose constructor calls `build`, with its protected helpers, and then `finish()` */
+class BuiltHarness extends Harness {
+  constructor (build: (h: BuiltHarness) => void, finish = true) {
+    super({ name: 'h' })
+    build(this)
+    if (finish) this.finish()
+  }
+
+  inSimOnly (build: () => void): void { this.simOnly(build) }
+  register (instance: string, component: RecordInjector): void { this.registerMemories(instance, component) }
+  end (): void { this.finish() }
+}
+
+void test('a check made in simOnly() is marked so, and fail has a bit for every check, in order', () => {
+  const h = new BuiltHarness(h => {
+    h.check('order', 'a')
+    h.inSimOnly(() => { h.check('hold', 'b') })
+    h.check('progress', 'c')
+  })
+  assert.deepEqual(h.checks.map(c => [c.name, c.simOnly]), [['order', false], ['hold', true], ['progress', false]])
+  assert.equal((h as unknown as { IOs: Record<string, { width?: number }> }).IOs.fail?.width, 3)
+})
+
+void test('what can\'t be simulation-only, or in another view, is refused', () => {
+  const refused: Array<[string, () => Harness, string]> = [
+    ['a check in another view', () => new BuiltHarness(h => { h.inView(['TSSV_XILINX'], () => { h.check('order', 'a') }) }),
+      'h: check order is in view TSSV_XILINX; a check is in every build, or in simOnly()'],
+    ['a check in either of two views', () => new BuiltHarness(h => { h.inView([SIM_VIEW, 'TSSV_FPV'], () => { h.check('order', 'a') }) }),
+      'h: check order is in view TSSV_SIM or TSSV_FPV; a check is in every build, or in simOnly()'],
+    ['a check in the default branch beside the simulation view', () => new BuiltHarness(h => { h.views({ [SIM_VIEW]: () => {}, default: () => { h.check('order', 'a') } }) }),
+      'h: check order is in the default branch beside TSSV_SIM; a check is in every build, or in simOnly()'],
+    ['pattern memories in simOnly()', () => new BuiltHarness(h => { h.inSimOnly(() => { h.register('inj_s', inj('preloaded')) }) }),
+      'h: inj_s: a component with pattern memories can\'t be in a view, simOnly()\'s included: every build of the harness has the same memories, and one load port for them'],
+    ['finish() in simOnly()', () => new BuiltHarness(h => { h.inSimOnly(() => { h.check('hold', 'a'); h.end() }) }, false),
+      'h: finish() is for every build, so it can\'t be called in a view, simOnly()\'s included']
   ]
   for (const [what, build, message] of refused) assert.throws(build, { message }, what)
 })

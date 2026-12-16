@@ -11,7 +11,8 @@
 //   - SliceCycleHarness: an injector, a StreamSlice and a cycleExact checker, whose table stalls
 //     the slice's output. Built by the testbench generator, preloaded, from a configuration (the
 //     slice's stages) and a testcase whose table is for those stages.
-//   - MergeSourcesHarness: two injectors, a StreamMerge and a perSource checker.
+//   - MergeSourcesHarness: two injectors, a StreamMerge and a perSource checker, with a
+//     simulation-only contract check (StreamHoldCheck.ts) on the merge's output.
 //   - SplitTiedHarness: an injector, a StreamSplit and two inOrder checkers, tied so that the
 //     input order is checked across the outputs.
 import { Expr } from 'tssv/lib/core/TSSV'
@@ -24,6 +25,7 @@ import { STANDARD_PHASES, TrafficPhases } from 'tssv/lib/tb/TrafficPhases'
 import { type PatternObject } from 'tssv/lib/tb/patternFile'
 import { type PatternRecord, type RecordField } from 'tssv/lib/tb/patternRecord'
 import { lfsrPayloads, mixSeed, type RecordLfsr } from 'tssv/lib/tb/recordStream'
+import { StreamHoldCheck } from './StreamHoldCheck.js'
 import { StreamMerge, StreamSlice, StreamSplit } from './streamDuts.js'
 
 // ---- Generators
@@ -326,7 +328,11 @@ export interface MergeSourcesHarness_Parameters {
  * MergeSourcesHarness — a StreamMerge of two sources, `inj_a` (src 0) and `inj_b` (src 1), each
  * offering at its own random rate, checked by a perSource RecordChecker, `chk_m_out`, throttled
  * at random. The merge interleaves the sources as their rates fall, and must keep each source's
- * records in their order. Check: `order`.
+ * records in their order. Checks:
+ *   - `order`: each source's records arrive once, in order, unchanged.
+ *   - `hold`, in simulation only (Harness.simOnly()): the merge keeps its choice while its output
+ *     stalls. A StreamHoldCheck, `chk_hold`, judges it every cycle. `order` can't: a merge that
+ *     changes its choice still delivers every record.
  */
 export class MergeSourcesHarness extends Harness {
   constructor (params: MergeSourcesHarness_Parameters) {
@@ -404,6 +410,14 @@ export class MergeSourcesHarness extends Harness {
       fail: order,
       drained: 'drained'
     }, false)
+
+    // The merge's output contract, which a few cycles of simulation cover
+    this.simOnly(() => {
+      const hold = this.check('hold', 'a word the merge offers holds until it is taken', StreamHoldCheck.detail('chk_hold'))
+      this.addSubmodule('chk_hold', new StreamHoldCheck({ width: 18 }), {
+        clk: 'clk', rst_b: 'rst_b', valid: 'm_out_valid', ready: 'm_out_ready', word: 'm_out_word', fail: hold
+      }, false)
+    })
     this.finish()
   }
 }
