@@ -79,12 +79,14 @@ export class AXI4 extends Interface {
 ```
 
 The first argument to `super()` is the SV name. The second is the **complete, defaulted**
-parameter set; it becomes `this.params`. Together they make the SV type name:
-`AXI4_32_32_4_0_withQOS_noREGION`.
+parameter set; it becomes `this.params`. Together they make the expanded name,
+`AXI4_32_32_4_0_withQOS_noREGION`, which names the interface's file and the package in it. The SV
+interface in that file is the expanded name followed by `_intf`,
+`AXI4_32_32_4_0_withQOS_noREGION_intf` ([concepts.md §4](../framework/concepts.md#4-interfaces)).
 
 An interface class takes no `name` unless it opts in, with `static takesName = true` and
 parameters that extend `NamedParameters`. A class that opts in passes the caller's `name` on to
-`super()`, and it is then the SV type name as given
+`super()`, and it is then the expanded name as given
 ([concepts.md §4](../framework/concepts.md#4-interfaces)). The bundled classes don't opt in.
 
 **The signals**, sized from the parameters, with optional ones added conditionally:

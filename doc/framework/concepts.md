@@ -216,7 +216,7 @@ that every module carrying it is the same module. TSSV checks the promise during
   two different modules are named leaf: Leaf8 {} at top2.u8, and Leaf4 {} at top2.u4. Two modules in one design may share a name only if they are the same class with the same parameter values (doc/framework/concepts.md §2)
   ```
 
-- **Interfaces** follow the same rule, by the SV interface name from `interfaceName()` (§4), so
+- **Interfaces** follow the same rule, by the expanded name from `interfaceName()` (§4), so
   two interface classes that both call their interface `bus_8` can't meet in one design. A local
   bundle that `createMissing` makes (§5) is a copy of the child's port, of its class and with its
   parameter values, so it is the same definition.
@@ -303,28 +303,30 @@ Some methods name the signals they create. You'll see these names in emitted SV:
 ## 4. Interfaces
 
 An [`Interface`](../reference/Base.md#interface) is a bundle of signals plus a set of modports,
-each giving every signal a direction. It has a name and its own parameters. Its SV type name,
+each giving every signal a direction. It has a name and its own parameters. Its expanded name,
 from `interfaceName()`, is the name followed by the parameter values: `memory_bidi_32_32`, or
-`AXI4_32_32_4_0_withQOS_noREGION`. Two instances are the same SV type only if those strings are
-equal.
+`AXI4_32_32_4_0_withQOS_noREGION`. Two instances are the same type only if those strings are
+equal. The expanded name names the interface's file and a package in it. The SV interface in that
+file is named by `svInterfaceName()`: the expanded name followed by `_intf`, such as
+`memory_bidi_32_32_intf`.
 
 An interface class opts in to a `name` in its parameters as a module class does (§2): with
-`static takesName = true` and parameters that extend `NamedParameters`. Its `name` is then the SV
-type name as given, so a class can build a short one, such as `PacketBus_d8` for a `dataWidth` of
-8. Without a `name`, the name is the base name and the other values, as above. A class that
-hasn't opted in fails to compile when given a `name`, and its constructor throws on one that
-reaches `super()`. `Interface` used directly takes a `name`, and no interface class in TSSV opts
+`static takesName = true` and parameters that extend `NamedParameters`. Its `name` is then the
+expanded name as given, so a class can build a short one, such as `PacketBus_d8` for a
+`dataWidth` of 8. Without a `name`, the name is the base name and the other values, as above. A
+class that hasn't opted in fails to compile when given a `name`, and its constructor throws on one
+that reaches `super()`. `Interface` used directly takes a `name`, and no interface class in TSSV opts
 in.
 
 `addInterface(instanceName, intf)` adds an instance to the module. Whether it is a port depends
 on its **role**:
 
 - **With a role** (`new Memory({}, 'inward')`), the instance is a port. The module header gets
-  `memory_bidi_32_32.inward regs`, and the role must name one of the interface's modports. The
+  `memory_bidi_32_32_intf.inward regs`, and the role must name one of the interface's modports. The
   bundled interfaces use `inward` (responder) and `outward` (initiator), except the generated
   AMBA5 classes (`*_rtl.ts`), which use `master` and `slave`.
 - **Without a role** (`new Memory({})`), it is a local bundle declared inside the module
-  (`memory_bidi_32_32 w ();`). Use it to connect two child instances to each other.
+  (`memory_bidi_32_32_intf w ();`). Use it to connect two child instances to each other.
 
 Logic inside the module refers to a member as `inst.SIGNAL`, both in `Expr` text and as a
 binding (`{ addr: 'regs.ADDR' }`).
@@ -348,6 +350,13 @@ Before these checks, `addSubmodule` checks that one name is one definition (§2)
 with one SV name are the same class with the same parameter values. So two classes that give
 their SV interfaces the same name can't be bound to each other, or meet anywhere in one design,
 even though their names match.
+
+An interface's file, `<interfaceName()>.sv`, holds under its include guard a comment with the
+interface's parameter values, in the format of a module's, then the package `<interfaceName()>`,
+which is empty, then, if the interface declares signals, its SV interface `<svInterfaceName()>`.
+Verilator wants each declaration named as its file, so the SV interface sits inside a
+`DECLFILENAME` waiver. In a run that imports an SV file that sets a `` `timescale ``, the package
+sits inside a `TIMESCALEMOD` waiver too.
 
 An interface's SV definition is written out the first time a module that has it as a **port**
 is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
