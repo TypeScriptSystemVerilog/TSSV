@@ -16,9 +16,12 @@
  * Test 4: the constants example: Consts_d8's numbers, boolean, 64-bit value and enum; a string and
  *         an array that `static localparams` adds; and a module's own localparams
  * Test 5: usePackage() and ref(): the full name of a constant, a type and an enum member, the
- *         include, and the error for a name the package doesn't hold
- * Test 6: the emission scan: a module that names a package it doesn't declare throws; a comment,
- *         a string, an interface instance's package and a package the run doesn't write pass
+ *         include, the error for a name the package doesn't hold, and the error for an interface
+ *         with no constants and no types, which writes no package (#290)
+ * Test 6: the emission scan: a module that names a package it doesn't declare throws, and so does
+ *         one that names the package of an interface that writes none (#290), even through an
+ *         instance; a comment, a string, an interface instance's package and a package the run
+ *         doesn't write pass
  * Test 7: a cycle between packages throws; a constant named as a type, an enum member or an SV
  *         keyword throws; the errors of assigning `types`
  * Test 8: createMissing's copy of an interface port keeps its types, and writes them
@@ -432,6 +435,9 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
     u.usePackage(consts)
     u.usePackage(new Interface('Consts', { name: 'Consts_d8', depth: 4 }))
   }, /two different interfaces are named Consts_d8/)
+  throws('Test 5: usePackage() throws on an interface with no constants and no types, which writes no package',
+    () => new Module({ name: 'NoPackageUser' }).usePackage(new Interface('Plain', { name: 'Plain', mode: 'fast' }, undefined, { a: { width: 1 } })),
+    /^NoPackageUser: usePackage\(Plain\): interface Plain has no constants or types, so it writes no package$/)
 }
 
 // ---- Test 6: the emission scan ---------------------------------------------------------------
@@ -455,6 +461,12 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
   withBundle.addBody('  assign b.a = 1\'b1;\n  assign y = b.a && (Bundle_w1::w == 1);')
   check('Test 6: a module may name the package of an interface it has an instance of', thrown(() => emittedFiles(withBundle)) === '',
     thrown(() => emittedFiles(withBundle)))
+  const plainUser = new Module({ name: 'PlainUser' }, { y: { direction: 'output' } })
+  plainUser.addInterface('p', new Interface('Plain', { name: 'Plain' }, undefined, { a: { width: 1 } }))
+  plainUser.addBody('  assign p.a = 1\'b1;\n  assign y = p.a && Plain::a;')
+  throws('Test 6: a module that names the package of an interface that writes none throws, even with an instance of it',
+    () => emittedFiles(plainUser),
+    /module PlainUser names package Plain, but interface Plain has no constants or types, so it writes no package \(types-and-blasted-ports spec §4\.1\)/)
   const elsewhere = new Module({ name: 'Elsewhere' }, { y: { direction: 'output' } })
   elsewhere.addBody('  assign y = Other_d8::bypass;')
   check('Test 6: a package the run doesn\'t write isn\'t checked (spec §12): lint finds it',

@@ -2,13 +2,14 @@
  * Self-checking test for an interface's file (#260, types-and-blasted-ports spec §4.1). Under
  * the include guard, the file holds the interface's parameter comment, a package named
  * `interfaceName()` with its constants (#262; test_interfacePackages.ts covers the package's
- * constants and types), and, if the interface declares signals, its SV interface,
- * `svInterfaceName()`, `<interfaceName()>_intf`, which every port and local bundle names.
+ * constants and types) if it has constants or types (#290), and, if the interface declares
+ * signals, its SV interface, `svInterfaceName()`, `<interfaceName()>_intf`, which every port and
+ * local bundle names.
  *
  * Test 1: the file holds, in order, the guard, the parameter comment (sorted, without `name`),
  *         the package with its constants, and the SV interface inside a DECLFILENAME waiver with
  *         its reason
- * Test 2: an interface with no parameter but `name` has no parameter comment
+ * Test 2: an interface with no parameter but `name` has no parameter comment, and no package
  * Test 3: an interface with no signals has the package and no SV interface
  * Test 4: ports and local bundles, one declared in a view among them, name `<NAME>_intf`, and
  *         each module includes `<NAME>.sv`
@@ -17,8 +18,16 @@
  * Test 6: Verilator lints both designs clean under -Wall, and the file of the interface with no
  *         signals beside a module; with the TIMESCALEMOD waiver taken out, the second design fails
  *         on it
+ * Test 7: an interface with no constants and no types writes no package (#290): with signals,
+ *         only its SV interface, still `<NAME>_intf`, in a DECLFILENAME waiver that names the file
+ *         after the interface; with none, only its guard and parameter comment; and no
+ *         TIMESCALEMOD waiver in a run that imports a timescale. One with types and no constants
+ *         writes its package
+ * Test 8: Verilator lints a design with a no-package interface under -Wall, with and without the
+ *         timescaled import, and the guard-only file beside a module
  */
 import { Interface, Module, Expr, TSSV_ROOT, type NamedParameters } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
 import { emittedFiles } from 'tssv/test/models/emitted'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -87,6 +96,25 @@ function top (name: string, timescaled?: string): Module {
   return m
 }
 
+// WiresTop passes its input through a local bundle of an interface with no constants and no types,
+// and with `timescaled` also has an imported submodule from a file that sets a `timescale (#290)
+const wires = (): Interface => new Interface('wires', { name: 'wires' }, undefined, { s: { width: 1 } })
+
+function wiresTop (name: string, timescaled?: string): Module {
+  const m = new Module({ name }, {
+    a: { direction: 'input' },
+    y: { direction: 'output' },
+    ...(timescaled !== undefined ? { d: { direction: 'input', width: 8 }, q: { direction: 'output', width: 8 } } : {})
+  })
+  if (timescaled !== undefined) {
+    m.addSystemVerilogSubmodule('u_buf', timescaled, {}, { d: 'd', q: 'q' }, false, { moduleName: 'ts_buf' })
+  }
+  m.addInterface('w', wires())
+  m.addAssign({ in: new Expr('a'), out: 'w.s' })
+  m.addAssign({ in: new Expr('w.s'), out: 'y' })
+  return m
+}
+
 const scratch = mkdtempSync(join(tmpdir(), 'tssv-interfaceFile-'))
 const timescaled = join(scratch, 'ts_buf.sv')
 writeFileSync(timescaled, '`timescale 1ns / 1ps\nmodule ts_buf (\n  input logic [7:0] d,\n  output logic [7:0] q\n);\n  assign q = d;\nendmodule\n')
@@ -133,8 +161,8 @@ try {
   const plain = new Module({ name: 'Plain' })
   plain.addInterface('f', new Interface('flit', { name: 'my_flit' }, undefined, { data: { width: 8 } }))
   const flit = emittedFiles(plain).get('my_flit.sv') ?? ''
-  check('Test 2: an interface with no parameter but name has no parameter comment',
-    !flit.includes('Parameters') && /^package my_flit;$/m.test(flit) && /^interface my_flit_intf;$/m.test(flit), flit)
+  check('Test 2: an interface with no parameter but name has no parameter comment, and no package',
+    !flit.includes('Parameters') && !/\bpackage\b/.test(flit) && /^interface my_flit_intf;$/m.test(flit), flit)
 
   // ---- Test 3: no signals ------------------------------------------------------------------------
   const holder = new Module({ name: 'Holder' })
@@ -169,13 +197,13 @@ try {
   check('Test 5: without one, there is no TIMESCALEMOD waiver', !pkt.includes('TIMESCALEMOD'), pkt)
 
   // ---- Test 6: Verilator -------------------------------------------------------------------------
-  const probe = spawnSync('verilator', ['--version'], { encoding: 'utf8' })
-  if (probe.status === 0) {
-    const lint = (dir: string, topName: string, extra: string[] = []): { ok: boolean, out: string } => {
-      const run = spawnSync('verilator', ['--lint-only', '-Wall', `${TSSV_ROOT}/doc/rtl-style/sv-style/common_waivers.vlt`,
-        '--top-module', topName, '+define+USE_INCLUDES', `+incdir+${dir}`, ...extra, join(dir, `${topName}.sv`)], { encoding: 'utf8' })
-      return { ok: run.status === 0, out: `${run.stdout}${run.stderr}` }
-    }
+  const verilator = spawnSync('verilator', ['--version'], { encoding: 'utf8' }).status === 0
+  const lint = (dir: string, topName: string, extra: string[] = []): { ok: boolean, out: string } => {
+    const run = spawnSync('verilator', ['--lint-only', '-Wall', `${TSSV_ROOT}/doc/rtl-style/sv-style/common_waivers.vlt`,
+      '--top-module', topName, '+define+USE_INCLUDES', `+incdir+${dir}`, ...extra, join(dir, `${topName}.sv`)], { encoding: 'utf8' })
+    return { ok: run.status === 0, out: `${run.stdout}${run.stderr}` }
+  }
+  if (verilator) {
     const plainDir = join(scratch, 'plain')
     top('Top').writeSystemVerilogFiles(plainDir)
     const r1 = lint(plainDir, 'Top')
@@ -192,6 +220,58 @@ try {
     check('Test 6: without the waiver, Verilator flags the package with TIMESCALEMOD', !r4.ok && r4.out.includes('TIMESCALEMOD'), r4.out)
   } else {
     console.log('SKIP: Verilator lints (verilator not found)')
+  }
+
+  // ---- Test 7: no package for an interface with no constants and no types -----------------------
+  const wiresFiles = emittedFiles(wiresTop('WiresTop'))
+  const wiresSV = wiresFiles.get('wires.sv') ?? ''
+  check('Test 7: an interface with no constants and no types writes no package', !/\bpackage\b/.test(wiresSV), wiresSV)
+  const wiresLines = lines(wiresSV)
+  const wiresAt = wiresLines.indexOf('`define DEF__wires__')
+  check('Test 7: its file holds its SV interface, still named wires_intf, in a waiver that names the file after the interface',
+    wiresAt >= 0 && JSON.stringify(wiresLines.slice(wiresAt + 1, wiresAt + 3)) === JSON.stringify([
+      '/* verilator lint_off DECLFILENAME */  // the file has the interface\'s name, without _intf (LINT-3)',
+      'interface wires_intf;'
+    ]) && JSON.stringify(wiresLines.slice(-3)) === JSON.stringify(['endinterface', '/* verilator lint_on DECLFILENAME */', '`endif //!DEF__wires__']), wiresSV)
+  check('Test 7: the file keeps its name, wires.sv, and the module names wires_intf and includes it',
+    [...wiresFiles.keys()].join(' ') === 'wires.sv WiresTop.sv' && /^\s*wires_intf w \(\);/m.test(wiresFiles.get('WiresTop.sv') ?? '') &&
+      (wiresFiles.get('WiresTop.sv') ?? '').includes('`include "wires.sv"'), [...wiresFiles.keys()].join(' '))
+  const nothingHolder = new Module({ name: 'NothingHolder' })
+  nothingHolder.addInterface('n', new Interface('nothing', { name: 'nothing', mode: 'fast' }))
+  const nothingSV = emittedFiles(nothingHolder).get('nothing.sv') ?? ''
+  const nothingLines = lines(nothingSV)
+  check('Test 7: with no signals either, the file holds only its guard and parameter comment',
+    JSON.stringify(nothingLines.slice(nothingLines.indexOf('`ifndef DEF__nothing__'))) === JSON.stringify([
+      '`ifndef DEF__nothing__', '`define DEF__nothing__', RULE, '// Parameters', RULE, '// mode = fast', RULE, '`endif //!DEF__nothing__'
+    ]), nothingSV)
+  const typedHolder = new Module({ name: 'TypedHolder' })
+  const typed = new Interface('typed', { name: 'typed' }, undefined, { k: { width: 1 } })
+  typed.types = { kind_e: new Enum('kind_e', 1, { A: 0, B: 1 }) }
+  typedHolder.addInterface('t', typed)
+  const typedSV = emittedFiles(typedHolder).get('typed.sv') ?? ''
+  check('Test 7: an interface with types and no constants writes its package, with the types and no constants',
+    /^package typed;$/m.test(typedSV) && typedSV.includes('typedef enum') && !typedSV.includes('localparam') &&
+      typedSV.includes('// the file is named after the package; the SV interface shares it (LINT-3)'), typedSV)
+  const wiresOut = join(scratch, 'wiresTimescaled')
+  wiresTop('WiresTopT', timescaled).writeSystemVerilogFiles(wiresOut)
+  const wiresT = readFileSync(join(wiresOut, 'wires.sv'), 'utf8')
+  check('Test 7: in a run that imports a timescale, a file with no package has no TIMESCALEMOD waiver',
+    !wiresT.includes('TIMESCALEMOD') && !/\bpackage\b/.test(wiresT), wiresT)
+
+  // ---- Test 8: Verilator, with no package --------------------------------------------------------
+  if (verilator) {
+    const wiresDir = join(scratch, 'wires')
+    wiresTop('WiresTop').writeSystemVerilogFiles(wiresDir)
+    const r1 = lint(wiresDir, 'WiresTop')
+    check('Test 8: a module that instances an interface with no package lints clean', r1.ok, r1.out)
+    const r2 = lint(wiresOut, 'WiresTopT')
+    check('Test 8: so does the design with the timescaled import', r2.ok, r2.out)
+    writeFileSync(join(scratch, 'nothing.sv'), nothingSV)
+    writeFileSync(join(scratch, 'nothing_user.sv'), '`include "nothing.sv"\nmodule nothing_user (\n  input logic a,\n  output logic y\n);\n  assign y = a;\nendmodule\n')
+    const r3 = spawnSync('verilator', ['--lint-only', '-Wall', `+incdir+${scratch}`, join(scratch, 'nothing_user.sv')], { encoding: 'utf8' })
+    check('Test 8: the file with only its guard and parameter comment lints clean beside a module that includes it', r3.status === 0, `${r3.stdout}${r3.stderr}`)
+  } else {
+    console.log('SKIP: Verilator lints with no package (verilator not found)')
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true })
