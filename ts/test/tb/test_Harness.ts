@@ -15,7 +15,7 @@
  *   - a reloaded harness gets a load port as wide as its deepest and widest memories need, and a
  *     load net per component port; a component whose memories differ in width, a cycleExact
  *     checker's two tables, gets load_data as wide as the widest (TSSV#225);
- *   - each memory loads in its component's domain;
+ *   - each memory loads in its component's domain, and load_en has a bit per domain with memories;
  *   - bad registrations are refused;
  *   - a check made in simOnly() is marked so, and keeps its bit of `fail` (TSSV#232); a check in
  *     another view, and memories or finish() in simOnly(), are refused. test_checkHarness.ts checks
@@ -139,7 +139,7 @@ void test('reloaded memories add a load port as wide as the deepest and widest m
   assert.deepEqual(ports(h), ['input clk', 'input rst_b', 'input load_en', 'input load_sel', 'input load_addr', 'input load_data', 'input records', 'output done', 'output fail'])
   // 4 memories: a 2-bit select. Depth 20 needs 5 address bits; the injector's word is 4 + 40 bits;
   // the counts are 4 bits for depth 8, and 5 for each of the three of depth 20
-  assert.deepEqual(h.loadPort, { selWidth: 2, addrWidth: 5, dataWidth: 44, recordsWidth: 19 })
+  assert.deepEqual(h.loadPort, { enables: [undefined], selWidth: 2, addrWidth: 5, dataWidth: 44, recordsWidth: 19 })
   assert.deepEqual(h.memories.map(m => [m.path, m.select, m.recordsLo, m.recordsWidth, m.file, m.records]), [
     ['inj_s.pattern', 0, 0, 4, undefined, undefined],
     ['chk_m.pattern_0', 1, 4, 5, undefined, undefined],
@@ -163,11 +163,11 @@ void test('a component whose memories differ in width gets load_data as wide as 
     ['chk_m.play.pattern', 4, 0, 0, 4], ['chk_m.chk.pattern', 44, 1, 4, 4]
   ])
   assert.deepEqual(['load_en_chk_m', 'load_src_chk_m', 'load_addr_chk_m', 'load_data_chk_m', 'records_chk_m'].map(n => width(h, n)), [1, 1, 4, 44, 8])
-  assert.deepEqual(h.loadPort, { selWidth: 1, addrWidth: 4, dataWidth: 44, recordsWidth: 8 })
+  assert.deepEqual(h.loadPort, { enables: [undefined], selWidth: 1, addrWidth: 4, dataWidth: 44, recordsWidth: 8 })
 })
 
 void test('one reloaded memory has a 1-bit select', () => {
-  assert.deepEqual(new PartsHarness({ name: 'one', parts: [{ instance: 'inj_s', component: inj('reloaded') }] }).loadPort, { selWidth: 1, addrWidth: 3, dataWidth: 44, recordsWidth: 4 })
+  assert.deepEqual(new PartsHarness({ name: 'one', parts: [{ instance: 'inj_s', component: inj('reloaded') }] }).loadPort, { enables: [undefined], selWidth: 1, addrWidth: 3, dataWidth: 44, recordsWidth: 4 })
 })
 
 void test('each memory loads in its component\'s domain; with one domain, that one', () => {
@@ -182,6 +182,18 @@ void test('each memory loads in its component\'s domain; with one domain, that o
   assert.deepEqual(solo.memories.map(m => m.domain), ['core'])
   const none = new PartsHarness({ name: 'none', parts: [{ instance: 'inj_s', component: inj('reloaded') }] })
   assert.deepEqual(none.memories.map(m => m.domain), [undefined])
+})
+
+void test('load_en has a bit for each domain that has memories, in the order declared', () => {
+  const build = (parts: ConstructorParameters<typeof PartsHarness>[0]['parts']): Harness => new PartsHarness({
+    name: 'three', domains: [{ name: 'wr', period: 10 }, { name: 'idle', period: 12 }, { name: 'rd', period: 14 }], reportDomain: 'rd', parts
+  })
+  const both = build([{ instance: 'chk_m', component: chk('reloaded'), domain: 'rd' }, { instance: 'inj_s', component: inj('reloaded'), domain: 'wr' }])
+  assert.deepEqual(both.loadPort?.enables, ['wr', 'rd'])
+  assert.equal(both.signalWidth('load_en'), 2)
+  const one = build([{ instance: 'inj_s', component: inj('reloaded'), domain: 'wr' }])
+  assert.deepEqual(one.loadPort?.enables, ['wr'])
+  assert.equal(one.signalWidth('load_en'), 1)
 })
 
 /** A component that says it holds a reloaded memory, but has no load port */

@@ -859,6 +859,32 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   }
 
   /**
+   * The width of a signal or plain port of this module, or of one inside its hierarchy. For code
+   * that reads a signal by hierarchical reference, and so needs a net of its width.
+   * @param path the signal's name, after the instance names that lead to it: `chk.err_got` is
+   * signal `err_got` of submodule `chk`
+   * @returns the width in bits
+   * @throws `<module>: <path>: <parent> has no submodule <instance>` or `<module>: <path>: <parent>
+   * has no signal or port <name>` for a path that leads nowhere, and `<module>: <path> is an array`
+   * @group Signals and ports
+   */
+  signalWidth (path: string): number {
+    const names = path.split('.')
+    const name = names.pop() ?? ''
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    let at: Module = this
+    for (const instance of names) {
+      const sub = at.submodules[instance]
+      if (sub === undefined) throw Error(`${this.name}: ${path}: ${at.name} has no submodule ${instance}`)
+      at = sub.module
+    }
+    const signal = at.IOs[name] ?? at.signals[name]
+    if (signal === undefined) throw Error(`${this.name}: ${path}: ${at.name} has no signal or port ${name}`)
+    if (signal.isArray !== undefined) throw Error(`${this.name}: ${path} is an array`)
+    return Number(signal.width ?? 1)
+  }
+
+  /**
    * Promises that this module has no combinational path from input bit `from` to output bit
    * `to`: every path between them goes through a flop. scripts/check-port-contracts.mjs checks it
    * on every configuration a test generates, by tying `to` back into `from` in a wrapper and

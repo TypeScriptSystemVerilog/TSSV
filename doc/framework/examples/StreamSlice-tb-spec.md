@@ -176,13 +176,13 @@ Each run passes in the same number of cycles in both modes:
 
 | Run | preloaded | reloaded |
 |---|---|---|
-| `stages2 seeded_packets` | 148 | 148 |
-| `stages2 continued` | 144 | 144 |
-| `stages3 seeded_packets` | 155 | 155 |
-| `stages3 continued` | 151 | 151 |
+| `stages2 seeded_packets` | 151 | 151 |
+| `stages2 continued` | 147 | 147 |
+| `stages3 seeded_packets` | 153 | 153 |
+| `stages3 continued` | 149 | 149 |
 
-`stages2 seeded_packets` is the content of the earlier `tb_RecordStream_order`, which passed in 148
-cycles too.
+The runner also generates each build's FPGATop ([fpga-top.md](../fpga-top.md)), and those runs take the
+same number of cycles.
 
 ---
 

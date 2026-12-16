@@ -86,11 +86,14 @@ export interface HarnessMemory extends ComponentMemory {
 }
 
 /**
- * The widths of a reloaded harness's load port, which SimTop drives (`load_en` is one bit). Every
- * bit is used: the select names every memory, the address and data are as wide as the deepest and
- * widest memory need, and `records` holds every memory's count, packed with memory 0's lowest.
+ * A reloaded harness's load port, which SimTop or FPGATop drives. Every bit is used: `load_en` has one
+ * for each clock domain that has memories, so that each memory is enabled by a signal of its own domain;
+ * the select names every memory; the address and data are as wide as the deepest and widest memory
+ * need; and `records` holds every memory's count, packed with memory 0's lowest.
  */
 export interface LoadPort {
+  /** The domain that each bit of `load_en` enables, bit 0's first: one, undefined, for a harness without domains. */
+  enables: Array<string | undefined>
   selWidth: number
   addrWidth: number
   dataWidth: number
@@ -178,7 +181,8 @@ function checkDomains (harness: string, domains: ClockDomain[], reportDomain?: s
  * reset is held:
  *
  *   - `load_en`, `load_sel`, `load_addr`, `load_data`: write word `load_data` at `load_addr` of
- *     the memory whose `select` is `load_sel`, on a rising edge of that memory's clock;
+ *     the memory whose `select` is `load_sel`, on a rising edge of that memory's clock. `load_en` has
+ *     a bit per clock domain that has memories, and the memory's own domain's is the one that writes;
  *   - `records`: each memory's record count (HarnessMemory.recordsLo, recordsWidth).
  *
  * The harness decodes the port into each component's own load port. A preloaded harness has no
@@ -404,7 +408,9 @@ export class Harness extends TSSV.Module {
     const mems = this.memories
     const last = mems[mems.length - 1]
     if (last === undefined) return
+    const loading = new Set(mems.map(m => m.domain))
     const port: LoadPort = {
+      enables: this.domains.length === 0 ? [undefined] : this.domains.map(d => d.name).filter(d => loading.has(d)),
       selWidth: Math.max(1, this.bitWidth(mems.length - 1)),
       addrWidth: Math.max(...mems.map(m => this.bitWidth(m.depth - 1))),
       dataWidth: Math.max(...mems.map(m => m.layout.wordWidth)),
@@ -416,7 +422,7 @@ export class Harness extends TSSV.Module {
     const { done, fail, ...clocks } = this.IOs
     this.IOs = {
       ...clocks,
-      load_en: { direction: 'input' },
+      load_en: { direction: 'input', width: port.enables.length },
       load_sel: { direction: 'input', width: port.selWidth },
       load_addr: { direction: 'input', width: port.addrWidth },
       load_data: { direction: 'input', width: port.dataWidth },
@@ -434,7 +440,9 @@ export class Harness extends TSSV.Module {
       const first = own[0]
       if (first === undefined) continue
       const sels = own.map(m => `load_sel == ${sw}'d${m.select}`)
-      this.addAssign({ in: new Expr(`load_en && ${sels.length === 1 ? sels[0] ?? '' : `(${sels.join(' || ')})`}`), out: `load_en_${instance}` })
+      // Its own domain's enable only, so that no other domain's clock reaches the memory
+      const en = port.enables.length === 1 ? 'load_en' : `load_en[${port.enables.indexOf(first.domain)}]`
+      this.addAssign({ in: new Expr(`${en} && ${sels.length === 1 ? sels[0] ?? '' : `(${sels.join(' || ')})`}`), out: `load_en_${instance}` })
       if (own.length > 1) {
         const srcWidth = this.bitWidth(own.length - 1)
         const offset = first.select === 0 ? 'load_sel' : `load_sel - ${sw}'d${first.select}`

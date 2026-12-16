@@ -67,6 +67,7 @@ const runs = generateTestbenches({
   modes: ['preloaded', 'reloaded'],
   parameters: sliceOrderParameters,
   harness: build => new SliceOrderHarness(build),
-  buildDut: config => streamSliceDut(config.parameters)
+  buildDut: config => streamSliceDut(config.parameters),
+  fpga: true
 })
 for (const r of runs) console.log(`${r.mode} ${r.configuration} ${r.testcase}: ${r.top}, run in sv-examples/tb/StreamSlice/SliceOrder/${r.runDir}/`)

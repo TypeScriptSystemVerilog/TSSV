@@ -188,6 +188,11 @@ jobs:
       - name: Generated testbenches
         run: make -C verilatorTB tb_regression_sim
 
+      # Runs that must fail, with the same FAIL lines from SimTop and, over
+      # its registers, from FPGATop.
+      - name: Failing runs
+        run: make -C verilatorTB tb_failing_sim
+
       # PatternMemory in both modes: preloaded from its pattern file, and
       # reloaded through its load port.
       - name: Pattern memory

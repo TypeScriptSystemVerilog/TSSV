@@ -62,6 +62,7 @@ const runs = generateTestbenches({
   modes: ['preloaded', 'reloaded'],
   parameters: sfifoWaveParameters,
   harness: build => new SFIFOWaveHarness(build),
-  buildDut: config => sfifoWaveDut(config.parameters)
+  buildDut: config => sfifoWaveDut(config.parameters),
+  fpga: true
 })
 for (const r of runs) console.log(`${r.mode} ${r.configuration} ${r.testcase}: ${r.top}, run in sv-examples/tb/SFIFO/SFIFOWave/${r.runDir}/`)

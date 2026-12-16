@@ -13,7 +13,8 @@
 //
 // The exception is BUILDING_BLOCKS: TSSV design modules that are building blocks, not DUTs, such as
 // LFSR. Both tiers may import them (tssv/lib/modules/<block>), and tier 1 may reach them by a
-// relative import (ts/src/modules/<block>/).
+// relative import (ts/src/modules/<block>/). Tier 1 may also import one interface, Memory, which
+// TSSV's core builds register blocks on (REGISTER_BUS).
 //
 // Tier 1 is always checked: the ts/src/tb/ of the TSSV this script is in, or with --tier1 <root>,
 // of that directory instead, which is how test_checkTestStructure.ts checks the script on fixtures.
@@ -41,7 +42,10 @@ const TSSV_ROOT = tier1Root === undefined ? resolve(dirname(fileURLToPath(import
 // TSSV design modules that are building blocks, not DUTs: a testbench component of tier 1 or 2 may
 // use them. A module joins only when a generic testbench component needs it, and it must not depend
 // on anything a tier may not import.
-const BUILDING_BLOCKS = ['LFSR']
+const BUILDING_BLOCKS = ['LFSR', 'CDCSynchronizer', 'AXI4Lite_to_Memory']
+// The bus of a core RegisterBlock. FPGATop (ts/src/tb/FPGATop.ts) has one, so tier 1 may import this
+// interface and no other: it isn't a DUT's protocol here, but how a host reaches the testbench.
+const REGISTER_BUS = 'tssv/lib/interfaces/Memory'
 const blockSpecs = BUILDING_BLOCKS.flatMap(b => [`tssv/lib/modules/${b}`, `tssv/lib/modules/${b}/`])
 
 // Each tier: the directory it is (under `root`), and what it may import. `tssv` lists the TSSV
@@ -52,7 +56,7 @@ const TIERS = [
     name: 'tier 1',
     root: TSSV_ROOT,
     dir: 'ts/src/tb',
-    tssv: ['tssv/lib/core/', 'tssv/lib/tb/', ...blockSpecs],
+    tssv: ['tssv/lib/core/', 'tssv/lib/tb/', REGISTER_BUS, ...blockSpecs],
     local: ['ts/src/tb/', 'ts/src/core/', ...BUILDING_BLOCKS.map(b => `ts/src/modules/${b}/`)]
   },
   ...args.map(root => ({
@@ -103,7 +107,7 @@ for (const tier of TIERS) {
       const allowed = spec.startsWith('.') ? tier.local : tier.tssv
       if (isAllowed(allowed, target)) continue
       console.error(`FAIL: ${where}: ${file} (${tier.name}) imports ${target}; ${tier.name} may import only Node, ` +
-        `${tier.tssv.filter(a => a.endsWith('/')).join(', ')}, the building blocks (${BUILDING_BLOCKS.join(', ')}) ` +
+        `${tier.tssv.filter(a => a.endsWith('/') || a === REGISTER_BUS).join(', ')}, the building blocks (${BUILDING_BLOCKS.join(', ')}) ` +
         `and its repo's ${tier.local.join(', ')}`)
       violations++
     }
