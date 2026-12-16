@@ -19,9 +19,10 @@ line "  Verilator lint -Wall, Top (includes the one file)" "$(vl +define+USE_INC
 line "  Verilator lint -Wall, Sink (uses only the types)" "$(vl +define+USE_INCLUDES -I. --top-module Sink Sink.sv)"
 line "  read_slang" "$(ys . Top 'read_slang -D USE_INCLUDES -I . --top Top Top.sv')"
 line "  Yosys's own reader" "$(ys . Top 'read_verilog -sv -DUSE_INCLUDES -I. Top.sv; hierarchy -top Top')"
-line "An empty package beside a module: Verilator" "$(vl +define+USE_INCLUDES -I. --top-module UsesNothing UsesNothing.sv)"
-line "  read_slang" "$(ys . UsesNothing 'read_slang -D USE_INCLUDES -I . --top UsesNothing UsesNothing.sv')"
-line "  Yosys's own reader" "$(ys . UsesNothing 'read_verilog -sv -DUSE_INCLUDES -I. UsesNothing.sv; hierarchy -top UsesNothing')"
+line "No package: Wires_intf alone, a guard-only file: Verible" "$(vb Wires.sv Nothing.sv UsesWires.sv)"
+line "  Verilator lint -Wall, UsesWires (instances Wires_intf)" "$(vl +define+USE_INCLUDES -I. --top-module UsesWires UsesWires.sv)"
+line "  read_slang" "$(ys . UsesWires 'read_slang -D USE_INCLUDES -I . --top UsesWires UsesWires.sv')"
+line "  Yosys's own reader" "$(ys . UsesWires 'read_verilog -sv -DUSE_INCLUDES -I. UsesWires.sv; hierarchy -top UsesWires')"
 cd typedef-in-interface
 for t in "T1:T1:typedef used for the interface's own signals" "T2:T2:named from outside as Bus_if::word_t" "T3:T3top:typedef i.word_t through an interface port" "T4:T4:i.word_t in a port list"; do
   IFS=: read -r f top what <<< "$t"

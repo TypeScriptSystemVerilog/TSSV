@@ -332,16 +332,17 @@ An [`Interface`](../reference/Base.md#interface) is a bundle of signals plus a s
 each giving every signal a direction. It has a name and its own parameters. Its expanded name,
 from `interfaceName()`, is the name followed by the parameter values: `memory_bidi_32_32`, or
 `AXI4_32_32_4_0_withQOS_noREGION`. Two instances are the same type only if those strings are
-equal. The expanded name names the interface's file and a package in it. The SV interface in that
-file is named by `svInterfaceName()`: the expanded name followed by `_intf`, such as
-`memory_bidi_32_32_intf`.
+equal. The expanded name names the interface's file and the package in it, if it has one. The SV
+interface in that file is named by `svInterfaceName()`: the expanded name followed by `_intf`, such
+as `memory_bidi_32_32_intf`, with or without a package.
 
 An interface gives a design more than a bundle of wires. Its file holds a package beside the SV
-interface, and a module can use the package with no instance of the interface:
+interface, if the interface has constants or types, and a module can use the package with no
+instance of the interface:
 
 - **The file and its package** (end of [Binding checks](#binding-checks)): `<interfaceName()>.sv`
-  holds the package `<interfaceName()>` and, if the interface declares signals, the SV interface
-  `<svInterfaceName()>`.
+  holds the package `<interfaceName()>`, if the interface has constants or types, and, if it
+  declares signals, the SV interface `<svInterfaceName()>`.
 - **Constants** ([below](#constants-and-types-in-an-interfaces-package)): the interface's
   parameters, as localparams in its package, by the rules of a module's own localparams (§2).
 - **Types** (the same section): enums, packed structs and packed unions, which may use another
@@ -410,9 +411,12 @@ even though their names match.
 An interface's file, `<interfaceName()>.sv`, holds under its include guard a comment with the
 interface's parameter values, in the format of a module's, then the package `<interfaceName()>`
 with the interface's constants and types (below), then, if the interface declares signals, its SV
-interface `<svInterfaceName()>`. Verilator wants each declaration named as its file, so the SV
-interface sits inside a `DECLFILENAME` waiver. In a run that imports an SV file that sets a
-`` `timescale ``, the package sits inside a `TIMESCALEMOD` waiver too.
+interface `<svInterfaceName()>`. The package is written only when it holds something: an interface
+with no constants and no types writes none, and its SV interface keeps the `_intf` name. With no
+signals either, the file holds only its guard and parameter comment, so every include of it still
+resolves. Verilator wants each declaration named as its file, so the SV interface sits inside a
+`DECLFILENAME` waiver. In a run that imports an SV file that sets a `` `timescale ``, the package
+sits inside a `TIMESCALEMOD` waiver too.
 
 `writeSystemVerilogFiles()` writes an interface's file once, for every module that uses the
 interface: through a port, a local bundle, a type on a port or signal, `usePackage()`, or a typed
@@ -455,10 +459,12 @@ const p = this.usePackage(bus)                                      // includes 
 this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`) // PacketBus_d8::dataWidth
 ```
 
+`usePackage()` throws on an interface that writes no package, since there is nothing to name.
 `writeSystemVerilogFiles()` scans each module's SV, without its comments and strings, for
 `<package>::`. It throws if a package it writes is named by a module that neither has an instance
 of the interface, uses one of its types on a port or signal (below), nor declared the package with
-`usePackage()`. A package that the call doesn't write isn't checked; lint finds it.
+`usePackage()`, and if a module names the package of an interface that writes none. A package that
+the call doesn't write isn't checked; lint finds it.
 
 ### Typed signals and ports
 

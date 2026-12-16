@@ -80,8 +80,8 @@ export class AXI4 extends Interface {
 
 The first argument to `super()` is the SV name. The second is the **complete, defaulted**
 parameter set; it becomes `this.params`. Together they make the expanded name,
-`AXI4_32_32_4_0_withQOS_noREGION`, which names the interface's file and the package in it. The SV
-interface in that file is the expanded name followed by `_intf`,
+`AXI4_32_32_4_0_withQOS_noREGION`, which names the interface's file and the package in it, if it
+has one. The SV interface in that file is the expanded name followed by `_intf`,
 `AXI4_32_32_4_0_withQOS_noREGION_intf` ([concepts.md §4](../framework/concepts.md#4-interfaces)).
 
 An interface class takes no `name` unless it opts in, with `static takesName = true` and
@@ -131,7 +131,8 @@ to one value. A module can use them to type a port.
 
 An interface's file holds a package, named with the expanded name, beside the SV interface. The
 package holds the interface's constants and its types, and a module can use both with no instance
-of the interface ([concepts.md §4](../framework/concepts.md#constants-and-types-in-an-interfaces-package)).
+of the interface. An interface with neither writes no package
+([concepts.md §4](../framework/concepts.md#constants-and-types-in-an-interfaces-package)).
 `PacketBus`, the example on `usePackage()` in
 [`ts/doc-examples/core/usePackage.ts`](../../ts/doc-examples/core/usePackage.ts), declares both:
 

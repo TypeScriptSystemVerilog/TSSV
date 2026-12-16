@@ -793,7 +793,7 @@ assign mode     = cfg_word[3:0];
 
 Each TSSV interface writes one file, `{NAME}.sv`, where `{NAME}` is its expanded name, such as
 `memory_bidi_32_32`. The file holds the package `{NAME}`, with the interface's constants and
-types, and, if the interface declares signals, the SV interface `{NAME}_intf`
+types, if it has either, and, if the interface declares signals, the SV interface `{NAME}_intf`
 ([concepts.md §4](../../framework/concepts.md#4-interfaces)). A module may write its interface
 ports as plain ports, with `noInterfacePorts`. These rules cover the SV around them, most of all
 the text a module passes to the builders. The TSSV guide's MOD-7 to MOD-9 cover the TypeScript.
@@ -839,11 +839,13 @@ module decode
 endmodule
 ```
 
-**PKG-2 (MUST): Name an SV interface `{NAME}_intf`, and its package and file `{NAME}`.**
-TSSV writes them so, and Verilator stops on a package and an interface of one name (`MODDUP`).
-Code that writes an SV interface's name, such as a testbench generator or a hand-written
-testbench, takes it from `svInterfaceName()` or writes the `_intf` name; `interfaceName()` names
-only the package and the file. The generated-SV check fails on an SV interface whose name doesn't
+**PKG-2 (MUST): Name an SV interface `{NAME}_intf`, and its file and its package, if it has one,
+`{NAME}`.** TSSV writes them so, and Verilator stops on a package and an interface of one name
+(`MODDUP`). TSSV writes the package only when it holds constants or types; an SV interface with no
+package keeps the `_intf` name, so the name doesn't change when a package is added. Code that writes
+an SV interface's name, such as a testbench generator or a hand-written testbench, takes it from
+`svInterfaceName()` or writes the `_intf` name; `interfaceName()` names only the package and the
+file. The generated-SV check fails on an SV interface whose name doesn't
 end in `_intf`.
 
 <!-- lint: do file
