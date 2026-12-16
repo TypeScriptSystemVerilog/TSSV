@@ -1582,8 +1582,8 @@ checked here:
   a port one bit wider than the signal.
 - Widths must match, unless `autoWidthExtension` extends a narrower signal on an input.
 - The signal's `type` must suit the port's direction: an input takes an input, `wire`,
-  `reg`, `const logic`, `logic` or `enum`; an output an output, `wire`, `logic` or `enum`;
-  an inout an inout or `wire`.
+  `reg`, `const logic` or `logic`; an output an output, `wire` or `logic`; an inout an
+  inout or `wire`.
 - An interface port binds to a parent interface of the same SV type
   ([Interface.interfaceName](#interfacename-1)). If the parent's instance has a role (it is a port),
   the roles must match; a role-less local bundle binds to any role.
@@ -3085,20 +3085,6 @@ extends it with its own keys.
 
 ***
 
-### SVEnum
-
-A SystemVerilog enum type for a signal of type `'enum'`: its type name, width and values
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="typename"></a> `typeName` | `string` | the enum's type name |
-| <a id="width"></a> `width` | `number` | the width of the enum's base type, in bits |
-| <a id="values"></a> `values` | `Record`\<`string`, `bigint`\> | each enumerator's name and value |
-
-***
-
 ### baseSignal
 
 signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
@@ -3112,14 +3098,13 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="type"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` \| `"enum"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) |
-| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` |
+| <a id="type"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) |
+| <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
 | <a id="issigned"></a> `isSigned?` | `boolean` | declares the signal `signed` |
 | <a id="isarray"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays |
 | <a id="description"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it |
-| <a id="enum"></a> `enum?` | [`SVEnum`](#svenum) | the enum type of a signal of type `'enum'`; the core doesn't emit it |
 | <a id="attributes"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. |
 
 ***
@@ -3136,14 +3121,13 @@ defines an IO signal (a.k.a port of the the TSSV module)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-1"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` \| `"enum"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width-1) |
+| <a id="type-1"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-1"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
 | <a id="isarray-1"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays | [`baseSignal`](#basesignal).[`isArray`](#isarray) |
 | <a id="description-1"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it | [`baseSignal`](#basesignal).[`description`](#description) |
-| <a id="enum-1"></a> `enum?` | [`SVEnum`](#svenum) | the enum type of a signal of type `'enum'`; the core doesn't emit it | [`baseSignal`](#basesignal).[`enum`](#enum) |
 | <a id="attributes-1"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. | [`baseSignal`](#basesignal).[`attributes`](#attributes) |
 | <a id="direction"></a> `direction` | [`PortDirection`](#portdirection) | the port's direction, seen from inside the module | - |
 
@@ -3173,14 +3157,13 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-4"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` \| `"enum"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-3"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width-1) |
+| <a id="type-4"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-2"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
 | <a id="isarray-2"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays | [`baseSignal`](#basesignal).[`isArray`](#isarray) |
 | <a id="description-2"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it | [`baseSignal`](#basesignal).[`description`](#description) |
-| <a id="enum-2"></a> `enum?` | [`SVEnum`](#svenum) | the enum type of a signal of type `'enum'`; the core doesn't emit it | [`baseSignal`](#basesignal).[`enum`](#enum) |
 | <a id="attributes-2"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. | [`baseSignal`](#basesignal).[`attributes`](#attributes) |
 | <a id="value"></a> `value?` | `bigint` \| `bigint`[] | a constant's value, set by [Module.addConstSignal](#addconstsignal) and [Module.addConstSignals](#addconstsignals) | - |
 
