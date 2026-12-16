@@ -7,7 +7,7 @@ import { expandSVFileList, guardSVImport, importGuard } from './SVFileList.js'
 import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } from './ModuleCheck.js'
 import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
-import { SV_KEYWORDS } from './Types.js'
+import { SV_KEYWORDS, SVType, Enum, typeClosure } from './Types.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
 import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, type ViewsManifest, UNCHECKED_MARKER, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
 
@@ -416,6 +416,13 @@ export class Interface {
    * directly takes a `name` too.
    */
   static takesName?: boolean
+  /**
+   * The parameters the class writes as constants in its package beyond the default, and those it
+   * leaves out, as {@link Module.localparams} does for a module's localparams
+   * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
+   * bigint or a boolean is written, and no other; `name` never is. A subclass inherits it.
+   */
+  static localparams?: LocalparamRequest
   /** @internal where this interface came from, for its generated file's file header */
   readonly origin: Origin
   /**
@@ -464,6 +471,107 @@ export class Interface {
   svInterfaceName (): string {
     return `${this.interfaceName()}_intf`
   }
+
+  /**
+   * The types of the interface's package, by name (types-and-blasted-ports spec §4.4). The
+   * constructor assigns them, as `this.types = { kind_e: kind, word_t: word }`, and the
+   * assignment links each type to this interface: TSSV then writes it in this interface's package,
+   * names it `<package>::<type>` everywhere else, and includes this interface's file wherever it
+   * is used. The package declares them after its constants, each after the types it uses. A type
+   * may use a type of another interface's package; that package's file comes first, and this
+   * one's includes it.
+   *
+   * The types are kept outside the object, so a copy of it made with `Object.assign()` has none.
+   * @throws `<interface>: ...` for a key that isn't its type's name, a type that belongs to another
+   * interface, a type that uses one that belongs to no interface and isn't among them, or two
+   * types or enum members of one name
+   */
+  get types (): Readonly<Record<string, SVType>> {
+    return interfaceTypes.get(this) ?? {}
+  }
+
+  /** links each type to this interface, as the getter describes */
+  set types (types: Readonly<Record<string, SVType>>) {
+    const where = this.interfaceName()
+    const own = new Set<SVType>()
+    for (const [key, t] of Object.entries(types)) {
+      if (!(t instanceof SVType)) throw Error(`${where}: types.${key} is not an Enum, a PackedStruct or a PackedUnion`)
+      if (key !== t.name) throw Error(`${where}: types.${key} holds type ${t.name}: each key is its type's name`)
+      if (t.owner !== undefined && t.owner !== this) {
+        throw Error(`${where}: type ${t.name} already belongs to ${t.owner.interfaceName()}`)
+      }
+      own.add(t)
+    }
+    for (const t of own) {
+      for (const used of typeClosure([t])) {
+        if (!own.has(used) && used.owner === undefined) {
+          throw Error(`${where}: type ${t.name} uses ${used.name}, which belongs to no interface: add it to types`)
+        }
+      }
+    }
+    packageTypeNames(where, [...own])
+    for (const t of own) t.owner = this
+    interfaceTypes.set(this, { ...types })
+  }
+
+  /**
+   * The other interfaces whose packages this one's types use, each once: the files this
+   * interface's file includes, which come before it in the compile order
+   * @returns the interfaces, in the order their types are first used
+   */
+  packageDependencies (): Interface[] {
+    const name = this.interfaceName()
+    const deps: Interface[] = []
+    for (const t of typeClosure(Object.values(this.types))) {
+      const owner = t.owner
+      if (owner instanceof Interface && t.packageName() !== name && !deps.some(d => d.interfaceName() === t.packageName())) deps.push(owner)
+    }
+    return deps
+  }
+
+  /**
+   * The names the interface's package declares: its constants, its types, and their enum members
+   * @throws `<interface>: parameter <name> ...` for a constant that can't be written
+   * ({@link Interface.localparams})
+   */
+  packageNames (): Set<string> {
+    const types = packageTypeNames(this.interfaceName(), Object.values(this.types))
+    return new Set([...packageConstants(this).map(c => c.name), ...types.keys()])
+  }
+}
+
+// Each interface object's types. They are kept outside the class, because a private field makes
+// TypeScript's mapped types of an interface class, such as AXI4XBar's, no longer match
+const interfaceTypes = new WeakMap<Interface, Readonly<Record<string, SVType>>>()
+
+/**
+ * The names that `types` declare in package `where`, each with what it names: each type's name,
+ * and each enum member's
+ * @throws `<where>: ...` for two of one name
+ */
+function packageTypeNames (where: string, types: readonly SVType[]): Map<string, string> {
+  const names = new Map<string, string>()
+  const declare = (name: string, what: string): void => {
+    const other = names.get(name)
+    if (other !== undefined) throw Error(`${where}: ${what} and ${other} share the name ${name}, which the package declares once`)
+    names.set(name, what)
+  }
+  for (const t of types) {
+    declare(t.name, `type ${t.name}`)
+    if (t instanceof Enum) for (const m of Object.keys(t.members)) declare(m, `a member of enum ${t.name}`)
+  }
+  return names
+}
+
+/**
+ * The constants of `intf`'s package: its parameters as localparams, by the rules of a module's
+ * (types-and-blasted-ports spec §4.3), given the class's `static localparams`. A constant may not
+ * take the name of one of the package's types or enum members.
+ */
+function packageConstants (intf: Interface): Localparam[] {
+  const where = intf.interfaceName()
+  const taken = packageTypeNames(where, Object.values(intf.types))
+  return localparams(intf.params, (intf.constructor as typeof Interface).localparams, taken, where, '§4.3')
 }
 
 /**
@@ -644,11 +752,12 @@ function localparamDeclaration (name: string, value: ParameterValue, added: bool
  * @param taken the names already declared where the localparams go, each with what it names, such
  * as `'a port'`
  * @param where the module or package, for error messages
+ * @param section the spec's section that the error message cites
  * @throws `<where>: parameter <name> ...` for a parameter written whose name isn't a legal
  * SystemVerilog identifier, is an SV keyword, or is in `taken`; or one that `add` names that
  * can't be written ({@link localparamDeclaration})
  */
-function localparams (params: NamedParameters, request: LocalparamRequest | undefined, taken: ReadonlyMap<string, string>, where: string): Localparam[] {
+function localparams (params: NamedParameters, request: LocalparamRequest | undefined, taken: ReadonlyMap<string, string>, where: string, section = '§6'): Localparam[] {
   const written: Localparam[] = []
   for (const name of Object.keys(params).sort()) {
     const value = params[name]
@@ -660,7 +769,7 @@ function localparams (params: NamedParameters, request: LocalparamRequest | unde
       : SV_KEYWORDS.has(name) ? 'is an SV keyword' : taken.has(name) ? `is also the name of ${taken.get(name)}` : undefined
     if (clash !== undefined) {
       throw Error(`${where}: parameter ${name} ${clash}, so it can't be written as a localparam. Rename it, ` +
-        `or leave it out with static localparams = { omit: ['${name}'] } (types-and-blasted-ports spec §6)`)
+        `or leave it out with static localparams = { omit: ['${name}'] } (types-and-blasted-ports spec ${section})`)
     }
     written.push({ name, declaration })
   }
@@ -686,7 +795,9 @@ function localparamBlock (declarations: readonly string[]): string {
  * The text of `intf`'s file inside its guard, unformatted (types-and-blasted-ports spec §4.1):
  * - the parameter comment, in the format of a module's Parameters block, or none if `intf` has
  *   no parameters other than `name`;
- * - always, the package `<interfaceName()>`, empty for now;
+ * - always, the package `<interfaceName()>`, with the interface's constants
+ *   ({@link Interface.localparams}), then the types of its own that {@link Interface.types} use,
+ *   each after those it uses; empty if it has neither;
  * - if `intf` declares signals, its SV interface, `<svInterfaceName()>`, with its signals and
  *   modports.
  *
@@ -700,14 +811,18 @@ function localparamBlock (declarations: readonly string[]): string {
 function interfaceSystemVerilog (intf: Interface, waiveTimescale = false): string {
   const name = intf.interfaceName()
   const paramComment = formatParametersAsVerilogComment(parameterCommentLines(intf.params))
+  const constants = localparamBlock(packageConstants(intf).map(c => c.declaration))
+  const types = typeClosure(Object.values(intf.types)).filter(t => t.packageName() === name)
+    .map(t => t.definition().split('\n').map(line => `   ${line}`).join('\n') + '\n')
+  const contents = [constants, ...types].filter(part => part !== '').join('\n')
   const packageText = waiveTimescale
     ? `/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
 package ${name};
-endpackage
+${contents}endpackage
 /* verilator lint_on TIMESCALEMOD */
 `
     : `package ${name};
-endpackage
+${contents}endpackage
 `
   if (Object.keys(intf.signals).length === 0) return `${paramComment}${packageText}`
 
@@ -754,6 +869,15 @@ endinterface
 `
 
   return `${paramComment}${packageText}${interfaceText}`
+}
+
+/** What {@link Module.usePackage} returns: the full names of what a package holds */
+export interface PackageRef {
+  /**
+   * The full name, `<package>::<name>`, of one of the package's constants, types or enum members.
+   * Throws on a name the package doesn't hold.
+   */
+  ref: (name: string) => string
 }
 
 /** A module's interface instances, by instance name */
@@ -1181,6 +1305,44 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   }
 
   /**
+   * Declares that this module's own text, in {@link addBody} or an {@link Expr}, names the package
+   * of `intf`: one of its constants, types or enum members (types-and-blasted-ports spec §5.2).
+   * TSSV can't read the text it passes on, so the module says which packages it names. Its file
+   * then includes the interface's file, whether or not the module has an instance of it.
+   *
+   * The helper's `ref(name)` writes a name in full, `<package>::<name>`, and throws on a name the
+   * package doesn't hold, so a misspelt name fails when the module is built. A module that names a
+   * package without declaring it, or without an instance of it, fails at
+   * {@link writeSystemVerilogFiles}.
+   * @param intf an object of the interface whose package the text names
+   * @returns the helper, whose `ref(name)` returns `<package>::<name>`
+   * @throws from `ref(name)`: `<module>: package <package> holds no <name>; ...` for a name that
+   * isn't one of the package's constants, types or enum members
+   * @throws `two different interfaces are named <name>: ...` as {@link addInterface} does
+   * @example
+   * ```typescript
+   * const p = this.usePackage(bus)                                       // includes PacketBus_d8.sv
+   * this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`)  // PacketBus_d8::dataWidth
+   * this.addBody(`assign k = ${p.ref('kind_e')}'(raw);`)                 // PacketBus_d8::kind_e'(raw)
+   * ```
+   * @group Signals and ports
+   */
+  usePackage (intf: Interface): PackageRef {
+    const pkg = intf.interfaceName()
+    this.recordDefinitions([{ key: `interface ${pkg}`, item: intf, path: [`usePackage(${pkg})`] }])
+    if (!this.usedPackages.includes(intf)) this.usedPackages.push(intf)
+    return {
+      ref: (name: string): string => {
+        const names = intf.packageNames()
+        if (!names.has(name)) {
+          throw Error(`${this.name}: package ${pkg} holds no ${name}; it holds ${names.size === 0 ? 'nothing' : [...names].sort().join(', ')}`)
+        }
+        return `${pkg}::${name}`
+      }
+    }
+  }
+
+  /**
    * This module's ports as seen from outside: its plain ports, in declaration order, then each
    * interface port with the signals of its modport, in the modport's order. A local interface
    * bundle (one without a role) is not a port. Wrappers that bring every port out, such as a
@@ -1425,6 +1587,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
               // A copy of the child's port, of its class, so that it keeps the class's name. The
               // copy is shallow: it shares params, signals and modports, which TSSV only reads
               const bundle: Interface = Object.assign(Object.create(Object.getPrototypeOf(thisInterface) as object) as Interface, thisInterface)
+              // The types are kept outside the object, so the copy takes the child's
+              interfaceTypes.set(bundle, thisInterface.types)
               bundle.role = undefined
               this.addInterface(_interface, bundle)
               thisModule.bindings[_interface] = _interface
@@ -2941,8 +3105,10 @@ ${caseAssignments}
    * for each module and each interface, each defined once.
    *
    * Each file starts with its file header, then sits inside an include guard, `DEF__<name>__` for
-   * what it defines. A module's file includes the files of the interfaces it uses and the modules
-   * it instantiates directly:
+   * what it defines. A module's file includes the files of the interfaces it uses, through an
+   * instance or {@link usePackage}, and the modules it instantiates directly. An interface's file
+   * includes the files of the other interfaces whose types its own types use
+   * ({@link Interface.types}):
    *
    * ```systemverilog
    * // Generated by TSSV. Don't edit this file: change its generator and regenerate.
@@ -2962,8 +3128,8 @@ ${caseAssignments}
    * `endif //!DEF__mid__
    * ```
    *
-   * A module with no interfaces and no submodules, and every interface, has the file header and
-   * the guard only. The guard lets a file be reached more than once, from two parents or from the
+   * A module with no interfaces and no submodules, and an interface whose types use no other
+   * interface's, has the file header and the guard only. The guard lets a file be reached more than once, from two parents or from the
    * command line as well, and still define its module once.
    *
    * The file header traces the file back to the code that built it (`doc/framework/concepts.md`
@@ -3078,7 +3244,15 @@ ${caseAssignments}
    * holding a quote, backslash or newline, an unsupported value, or any attribute on an interface signal)
    * @throws `<module>: parameter <name> ...` for a parameter written as a localparam whose name is a
    * port's, a signal's, an interface or submodule instance's, or an SV keyword, or one that
-   * {@link Module.localparams} adds that can't be written
+   * {@link Module.localparams} adds that can't be written; and `<package>: parameter <name> ...`
+   * for an interface's constant that clashes with one of its package's types or enum members, or
+   * an SV keyword, or that {@link Interface.localparams} adds and can't be written
+   * @throws `writeSystemVerilogFiles: packages <A> -> <B> -> <A> use each other's types in a
+   * cycle, ...` for interfaces whose types use each other's, since a cycle has no file order
+   * @throws `writeSystemVerilogFiles: module <name> names package <package>, but ...` for a module
+   * whose text names `<package>::` of a package this call writes, without an instance of its
+   * interface or a {@link usePackage} declaration. A package this call doesn't write isn't
+   * checked, and fails in lint instead
    * @throws the formatter's diagnostic, if it fails and `failOnFormatError` is true (the default)
    * @group Output and utilities
    */
@@ -3149,6 +3323,28 @@ ${caseAssignments}
     markLinted(this)
     // The modules with a null view, each of which also gets <nullViewDir>/<name>.sv
     const nullViews: Module[] = []
+    // The packages whose units are being built, outermost first, for the check that packages
+    // don't use each other's types in a cycle, which has no file order
+    const visiting: string[] = []
+    // Adds the unit of `intf`, met at `where`, after the units of the packages its types use, if
+    // it is the first met with its name; returns its file's name
+    const visitInterface = (intf: Interface, where: string, usedBy: string): string => {
+      const name = intf.interfaceName()
+      if (visiting.includes(name)) {
+        throw Error(`writeSystemVerilogFiles: packages ${[...visiting.slice(visiting.indexOf(name)), name].join(' -> ')} ` +
+          'use each other\'s types in a cycle, which has no file order. Move the types one uses into the other\'s package')
+      }
+      if (meet(`interface ${name}`, intf, where)) {
+        visiting.push(name)
+        const deps = intf.packageDependencies().map(d => visitInterface(d, `${where}, through the types of ${name}`, name))
+        visiting.pop()
+        units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf, importsTimescale())), generatedHeader(name, intf.origin)) })
+      }
+      return `${name}.sv`
+    }
+    // The packages each module may name in its text: those of its interfaces and those it declares
+    // with usePackage(), by module name
+    const allowedPackages = new Map<string, Set<string>>()
     const visit = (m: Module, where: string, usedBy?: string): void => {
       if (!meet(`module ${m.name}`, m, where)) return
       if (m.nullView !== undefined) nullViews.push(m)
@@ -3174,15 +3370,18 @@ ${caseAssignments}
           else conditional.set(file, [...(conditional.get(file) ?? []), scope.path()])
         }
       }
-      const interfaceNames: string[] = []
-      for (const [inst, intf] of Object.entries(m.interfaces)) {
-        const name = intf.interfaceName()
-        if (meet(`interface ${name}`, intf, `${where}.${inst}`)) {
-          units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy: m.name, contents: () => guardSVFile(name, [], this.applyFormatter(interfaceSystemVerilog(intf, importsTimescale())), generatedHeader(name, intf.origin)) })
-        }
-        if (!interfaceNames.includes(name)) interfaceNames.push(name)
+      // The files of the packages the module uses: its interfaces', then those it declares
+      const interfaceFiles: string[] = []
+      const packages: Array<[Interface, string]> = [
+        ...Object.entries(m.interfaces).map(([inst, intf]): [Interface, string] => [intf, `${where}.${inst}`]),
+        ...m.usedPackages.map((intf): [Interface, string] => [intf, `${where}.usePackage(${intf.interfaceName()})`])
+      ]
+      for (const [intf, at] of packages) {
+        const file = visitInterface(intf, at, m.name)
+        if (!interfaceFiles.includes(file)) interfaceFiles.push(file)
       }
-      const includes: Array<string | { file: string, under: ViewCondition[] }> = interfaceNames.map(name => `${name}.sv`)
+      allowedPackages.set(m.name, new Set(packages.map(([intf]) => intf.interfaceName())))
+      const includes: Array<string | { file: string, under: ViewCondition[] }> = [...interfaceFiles]
       for (const file of submoduleFiles) {
         if (unconditional.has(file)) includes.push(file)
         else for (const under of conditional.get(file) ?? []) includes.push({ file, under })
@@ -3225,6 +3424,21 @@ ${caseAssignments}
 
     // Generate everything before writing anything, so a failure leaves no partial output
     const files = units.map(u => ({ path: join(outDir, u.file), sv: u.contents() }))
+    // A module's text may name a package this run writes only if the module has an instance of
+    // its interface or declares it with usePackage() (types-and-blasted-ports spec §5.2). The scan
+    // skips comments and strings, and sees only the packages this run writes
+    const written = new Set(units.filter(u => u.kind === 'interface').map(u => u.name))
+    files.forEach(({ sv }, i) => {
+      const u = units[i]
+      if (u.kind !== 'module') return
+      const code = sv.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, '').replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+      for (const [, pkg] of code.matchAll(/(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_$]*)\s*::/g)) {
+        if (written.has(pkg) && allowedPackages.get(u.name)?.has(pkg) !== true) {
+          throw Error(`writeSystemVerilogFiles: module ${u.name} names package ${pkg}, but neither has an instance of its ` +
+            'interface nor declares it with usePackage(), so its file doesn\'t include the package (types-and-blasted-ports spec §5.2)')
+        }
+      }
+    })
     const contractFiles = manifests.map(m => ({ path: join(outDir, `${m.name}.contracts.json`), json: JSON.stringify(m.contractManifest(), null, 2) + '\n' }))
     const viewFiles = viewManifests.map(v => ({ path: join(outDir, `${v.module}.views.json`), json: JSON.stringify(v, null, 2) + '\n' }))
     const nullViewDir = options.nullViewDir
@@ -3623,6 +3837,8 @@ endmodule
   // Each module that instantiates this one, with the instance's name, so that a name recorded
   // below this module after it was instantiated reaches their records too
   private readonly parents: Array<{ module: Module, instance: string }> = []
+  // The interfaces whose packages this module's own text names, declared with usePackage()
+  private readonly usedPackages: Interface[] = []
 
   // The registers of the module's top level; a view scope keeps its own
   private readonly rootRegisterBlocks: Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> = {}

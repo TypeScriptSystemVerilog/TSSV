@@ -1,11 +1,13 @@
 /**
  * Self-checking test for an interface's file (#260, types-and-blasted-ports spec §4.1). Under
  * the include guard, the file holds the interface's parameter comment, a package named
- * `interfaceName()`, empty for now, and, if the interface declares signals, its SV interface,
+ * `interfaceName()` with its constants (#262; test_interfacePackages.ts covers the package's
+ * constants and types), and, if the interface declares signals, its SV interface,
  * `svInterfaceName()`, `<interfaceName()>_intf`, which every port and local bundle names.
  *
  * Test 1: the file holds, in order, the guard, the parameter comment (sorted, without `name`),
- *         the empty package, and the SV interface inside a DECLFILENAME waiver with its reason
+ *         the package with its constants, and the SV interface inside a DECLFILENAME waiver with
+ *         its reason
  * Test 2: an interface with no parameter but `name` has no parameter comment
  * Test 3: an interface with no signals has the package and no SV interface
  * Test 4: ports and local bundles, one declared in a view among them, name `<NAME>_intf`, and
@@ -99,16 +101,24 @@ try {
   const got = lines(pkt)
   const guard = got.indexOf('`ifndef DEF__pkt__')
   const RULE = '// ------------------------------------------------------------------'
+  // The package's constants, in their waiver (#262)
+  const CONSTANTS = [
+    '/* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)',
+    'localparam int unsigned dataWidth = 8;',
+    'localparam int unsigned depth = 4;',
+    '/* verilator lint_on UNUSEDPARAM */'
+  ]
   const expected = [
     '`ifndef DEF__pkt__',
     '`define DEF__pkt__',
     RULE, '// Parameters', RULE, '// dataWidth = 8', '// depth = 4', RULE,
     'package pkt;',
+    ...CONSTANTS,
     'endpackage',
     '/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)',
     'interface pkt_intf;'
   ]
-  check('Test 1: under the guard, the parameter comment, the empty package, then the SV interface in its waiver',
+  check('Test 1: under the guard, the parameter comment, the package with its constants, then the SV interface in its waiver',
     guard >= 0 && JSON.stringify(got.slice(guard, guard + expected.length)) === JSON.stringify(expected), pkt)
   check('Test 1: the comment leaves out name', !pkt.includes('// name ='), pkt)
   const tail = got.slice(-3)
@@ -152,6 +162,7 @@ try {
     lines(pktT).join('\n').includes([
       '/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)',
       'package pkt;',
+      ...CONSTANTS,
       'endpackage',
       '/* verilator lint_on TIMESCALEMOD */'
     ].join('\n')), pktT)
@@ -171,7 +182,7 @@ try {
     check('Test 6: the design without an import lints clean', r1.ok, r1.out)
     const r2 = lint(out, 'TopT')
     check('Test 6: the design with the timescaled import lints clean', r2.ok, r2.out)
-    // An empty package lints beside a module that includes its file
+    // A package without an SV interface lints beside a module that includes its file
     writeFileSync(join(scratch, 'consts_8.sv'), consts)
     writeFileSync(join(scratch, 'consts_user.sv'), '`include "consts_8.sv"\nmodule consts_user (\n  input logic a,\n  output logic y\n);\n  assign y = a;\nendmodule\n')
     const r3 = spawnSync('verilator', ['--lint-only', '-Wall', `+incdir+${scratch}`, join(scratch, 'consts_user.sv')], { encoding: 'utf8' })

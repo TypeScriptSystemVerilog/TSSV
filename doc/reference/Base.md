@@ -165,6 +165,55 @@ that hasn't opted in to one
 | <a id="modports"></a> `modports?` | `public` | `Record`\<`string`, `Record`\<`string`, [`PortDirection`](#portdirection)\>\> | each modport's signals and their directions, by modport name |
 | <a id="spec"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo, for the Spec line in its generated file's file header. Set it as on a module class ([Module.spec](#spec-1)). |
 | <a id="takesname"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then the SV interface's name as given ([Interface.interfaceName](#interfacename-1)). Set it as on a module class ([Module.takesName](#takesname-1)), with parameters that extend [NamedParameters](#namedparameters). A subclass inherits it. `Interface` used directly takes a `name` too. |
+| <a id="localparams"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as constants in its package beyond the default, and those it leaves out, as [Module.localparams](#localparams-1) does for a module's localparams (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A subclass inherits it. |
+
+#### Accessors
+
+##### types
+
+###### Get Signature
+
+```ts
+get types(): Readonly<Record<string, SVType>>;
+```
+
+The types of the interface's package, by name (types-and-blasted-ports spec §4.4). The
+constructor assigns them, as `this.types = { kind_e: kind, word_t: word }`, and the
+assignment links each type to this interface: TSSV then writes it in this interface's package,
+names it `<package>::<type>` everywhere else, and includes this interface's file wherever it
+is used. The package declares them after its constants, each after the types it uses. A type
+may use a type of another interface's package; that package's file comes first, and this
+one's includes it.
+
+The types are kept outside the object, so a copy of it made with `Object.assign()` has none.
+
+###### Throws
+
+`<interface>: ...` for a key that isn't its type's name, a type that belongs to another
+interface, a type that uses one that belongs to no interface and isn't among them, or two
+types or enum members of one name
+
+###### Returns
+
+`Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\>
+
+###### Set Signature
+
+```ts
+set types(types): void;
+```
+
+links each type to this interface, as the getter describes
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `types` | `Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\> |
+
+###### Returns
+
+`void`
 
 #### Methods
 
@@ -204,6 +253,38 @@ in the same file keeps the expanded name, so the two names differ, as Verilator 
 `string`
 
 the SV interface's name, e.g. `memory_bidi_32_32_intf`
+
+##### packageDependencies()
+
+```ts
+packageDependencies(): Interface[];
+```
+
+The other interfaces whose packages this one's types use, each once: the files this
+interface's file includes, which come before it in the compile order
+
+###### Returns
+
+[`Interface`](#interface)[]
+
+the interfaces, in the order their types are first used
+
+##### packageNames()
+
+```ts
+packageNames(): Set<string>;
+```
+
+The names the interface's package declares: its constants, its types, and their enum members
+
+###### Returns
+
+`Set`\<`string`\>
+
+###### Throws
+
+`<interface>: parameter <name> ...` for a constant that can't be written
+([Interface.localparams](#localparams))
 
 ***
 
@@ -307,6 +388,51 @@ module InterfaceExample (
 endmodule
 
 `endif //!DEF__InterfaceExample__
+```
+
+##### usePackage()
+
+```ts
+usePackage(intf): PackageRef;
+```
+
+Declares that this module's own text, in [addBody](#addbody) or an [Expr](#expr), names the package
+of `intf`: one of its constants, types or enum members (types-and-blasted-ports spec §5.2).
+TSSV can't read the text it passes on, so the module says which packages it names. Its file
+then includes the interface's file, whether or not the module has an instance of it.
+
+The helper's `ref(name)` writes a name in full, `<package>::<name>`, and throws on a name the
+package doesn't hold, so a misspelt name fails when the module is built. A module that names a
+package without declaring it, or without an instance of it, fails at
+[writeSystemVerilogFiles](#writesystemverilogfiles).
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `intf` | [`Interface`](#interface) | an object of the interface whose package the text names |
+
+###### Returns
+
+[`PackageRef`](#packageref)
+
+the helper, whose `ref(name)` returns `<package>::<name>`
+
+###### Throws
+
+from `ref(name)`: `<module>: package <package> holds no <name>; ...` for a name that
+isn't one of the package's constants, types or enum members
+
+###### Throws
+
+`two different interfaces are named <name>: ...` as [addInterface](#addinterface) does
+
+###### Example
+
+```typescript
+const p = this.usePackage(bus)                                       // includes PacketBus_d8.sv
+this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`)  // PacketBus_d8::dataWidth
+this.addBody(`assign k = ${p.ref('kind_e')}'(raw);`)                 // PacketBus_d8::kind_e'(raw)
 ```
 
 ##### ports()
@@ -2920,8 +3046,10 @@ Writes this module and everything it reaches one definition per file: `<outDir>/
 for each module and each interface, each defined once.
 
 Each file starts with its file header, then sits inside an include guard, `DEF__<name>__` for
-what it defines. A module's file includes the files of the interfaces it uses and the modules
-it instantiates directly:
+what it defines. A module's file includes the files of the interfaces it uses, through an
+instance or [usePackage](#usepackage), and the modules it instantiates directly. An interface's file
+includes the files of the other interfaces whose types its own types use
+([Interface.types](#types)):
 
 ```systemverilog
 // Generated by TSSV. Don't edit this file: change its generator and regenerate.
@@ -2941,8 +3069,8 @@ endmodule
 `endif //!DEF__mid__
 ```
 
-A module with no interfaces and no submodules, and every interface, has the file header and
-the guard only. The guard lets a file be reached more than once, from two parents or from the
+A module with no interfaces and no submodules, and an interface whose types use no other
+interface's, has the file header and the guard only. The guard lets a file be reached more than once, from two parents or from the
 command line as well, and still define its module once.
 
 The file header traces the file back to the code that built it (`doc/framework/concepts.md`
@@ -3089,7 +3217,21 @@ holding a quote, backslash or newline, an unsupported value, or any attribute on
 
 `<module>: parameter <name> ...` for a parameter written as a localparam whose name is a
 port's, a signal's, an interface or submodule instance's, or an SV keyword, or one that
-[Module.localparams](#localparams) adds that can't be written
+[Module.localparams](#localparams-1) adds that can't be written; and `<package>: parameter <name> ...`
+for an interface's constant that clashes with one of its package's types or enum members, or
+an SV keyword, or that [Interface.localparams](#localparams) adds and can't be written
+
+###### Throws
+
+`writeSystemVerilogFiles: packages <A> -> <B> -> <A> use each other's types in a
+cycle, ...` for interfaces whose types use each other's, since a cycle has no file order
+
+###### Throws
+
+`writeSystemVerilogFiles: module <name> names package <package>, but ...` for a module
+whose text names `<package>::` of a package this call writes, without an instance of its
+interface or a [usePackage](#usepackage) declaration. A package this call doesn't write isn't
+checked, and fails in lint instead
 
 ###### Throws
 
@@ -3139,7 +3281,7 @@ that hasn't opted in to one
 | <a id="interfaces-1"></a> `interfaces` | `protected` | [`Interfaces`](#interfaces) | the interface instances [Module.addInterface](#addinterface) added, by instance name: its interface ports and local bundles |
 | <a id="spec-1"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo: the folder of the `package.json` nearest the class's source file. A module class sets it once, as `static spec = 'doc/modules/AFIFO/AFIFO-spec.md'`, and [Module.writeSystemVerilogFiles](#writesystemverilogfiles) names it on the Spec line in the file header of each file the class generates. The spec must exist. A class that only inherits a spec from the class it extends gets no Spec line. |
 | <a id="takesname-1"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then its module name as given. A class sets it once, as `static takesName = true`, and its parameters type extends [NamedParameters](#namedparameters) instead of [TSSVParameters](#tssvparameters), so that callers can pass a name. A subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the name derived from its parameters, and its constructor throws on a `name` (`doc/framework/concepts.md` §2). A class opts in when something outside TSSV refers to it by name, such as a testbench top, or when it builds a short name itself because the derived one is unwieldy. Either way the name must differ for each set of parameter values its instances in one design take: the check of [Module.addSubmodule](#addsubmodule) throws on one name with two parameter sets. |
-| <a id="localparams"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as localparams beyond the default, and those it leaves out (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top of its body, below the parameter comment, for its own body text and for hand-written SV such as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A module imported with [Module.addSystemVerilogSubmodule](#addsystemverilogsubmodule) writes none. |
+| <a id="localparams-1"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as localparams beyond the default, and those it leaves out (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top of its body, below the parameter comment, for its own body text and for hand-written SV such as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A module imported with [Module.addSystemVerilogSubmodule](#addsystemverilogsubmodule) writes none. |
 
 ## Interfaces
 
@@ -3342,7 +3484,7 @@ How [Module.writeSystemVerilogFiles](#writesystemverilogfiles) formats the SV it
 
 ### LocalparamRequest
 
-What a class asks of its localparams beyond the default, as [Module.localparams](#localparams) sets it
+What a class asks of its localparams beyond the default, as [Module.localparams](#localparams-1) sets it
 (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
 bigint or a boolean is written, and no other.
 
@@ -3352,6 +3494,18 @@ bigint or a boolean is written, and no other.
 | ------ | ------ | ------ |
 | <a id="add"></a> `add?` | readonly `string`[] | parameters written that aren't by default: a string, an array of numbers or bigints, or a number that isn't whole, which is written as `real` |
 | <a id="omit"></a> `omit?` | readonly `string`[] | parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) |
+
+***
+
+### PackageRef
+
+What [Module.usePackage](#usepackage) returns: the full names of what a package holds
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="ref"></a> `ref` | (`name`) => `string` | The full name, `<package>::<name>`, of one of the package's constants, types or enum members. Throws on a name the package doesn't hold. |
 
 ***
 
