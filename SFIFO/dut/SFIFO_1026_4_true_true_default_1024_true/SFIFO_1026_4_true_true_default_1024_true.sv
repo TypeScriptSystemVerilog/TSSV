@@ -4,7 +4,7 @@
 `ifndef DEF__SFIFO_1026_4_true_true_default_1024_true__
 `define DEF__SFIFO_1026_4_true_true_default_1024_true__
 `ifdef USE_INCLUDES
-`include "SRAM_1026_4_default_1024_1r_1w_undefOnWrite_none.sv"
+`include "SFIFO_1026_4_true_true_default_1024_true_sram.sv"
 `endif //USE_INCLUDES
 
 module SFIFO_1026_4_true_true_default_1024_true (
@@ -116,7 +116,7 @@ module SFIFO_1026_4_true_true_default_1024_true (
       bypass_q <= push_data;
     end
 
-  SRAM_1026_4_default_1024_1r_1w_undefOnWrite_none u_sram (
+  SFIFO_1026_4_true_true_default_1024_true_sram u_sram (
       .clk(clk),
       .a_re(sram_re),
       .a_addr(rd_addr_inc),
