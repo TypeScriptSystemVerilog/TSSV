@@ -17,9 +17,9 @@ export interface AHB_Parameters extends TSSVParameters {
 }
 
 export interface AHB_Signals extends Signals {
-  HCLK: { width: 1 }
+  HCLK: { width: 1, isClock: 'posedge' }
   HCLKEN: { width: 1 }
-  HRESETn: { width: 1 }
+  HRESETn: { width: 1, isReset: 'lowasync' }
   HADDR: { width: 32 }
   HBURST: { width: 3 }
   HMASTLOCK: { width: 1 }
@@ -85,9 +85,9 @@ export class AHB extends Interface {
       role
     )
     this.signals = {
-      HCLK: { width: 1 },
+      HCLK: { width: 1, isClock: 'posedge' },
       HCLKEN: { width: 1 },
-      HRESETn: { width: 1 },
+      HRESETn: { width: 1, isReset: 'lowasync' },
       HADDR: { width: 32 },
       HBURST: { width: 3 },
       HMASTLOCK: { width: 1 },

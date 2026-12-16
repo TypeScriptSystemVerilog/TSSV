@@ -64,10 +64,10 @@ export class ACE5_Lite_rtl extends Interface {
       role
     )
     this.signals = {
-      ACLK: { width: 1 },
+      ACLK: { width: 1, isClock: 'posedge' },
       ACLKEN: { width: 1 },
       ACLKENCHK: { width: 1 },
-      ARESETn: { width: 1 },
+      ARESETn: { width: 1, isReset: 'lowasync' },
       AWVALID: { width: 1 },
       AWREADY: { width: 1 },
       AWID: { width: params.DIW || 8 },

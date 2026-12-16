@@ -64,9 +64,9 @@ export class LTI_rtl extends Interface {
       role
     )
     this.signals = {
-      CLK: { width: 1 },
+      CLK: { width: 1, isClock: 'posedge' },
       CLKEN: { width: 1 },
-      RESETn: { width: 1 },
+      RESETn: { width: 1, isReset: 'lowasync' },
       LAVALID: { width: 1 },
       LAVC: { width: params.DIW || 8 },
       LACREDIT: { width: params.DIW || 8 },

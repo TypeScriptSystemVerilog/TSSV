@@ -10,7 +10,7 @@ export interface P_Channel_Parameters extends TSSVParameters {
 }
 
 export interface P_Channel_Signals extends Signals {
-  RESETn: { width: 1 }
+  RESETn: { width: 1, isReset: 'lowasync' }
   PACTIVE: Signal
   PSTATE: Signal
   PREQ: { width: 1 }
@@ -59,7 +59,7 @@ export class P_Channel extends Interface {
       role
     )
     this.signals = {
-      RESETn: { width: 1 },
+      RESETn: { width: 1, isReset: 'lowasync' },
       PACTIVE: { width: params.PERIPHERALS || 0 },
       PSTATE: { width: params.STATES || 0 },
       PREQ: { width: 1 },

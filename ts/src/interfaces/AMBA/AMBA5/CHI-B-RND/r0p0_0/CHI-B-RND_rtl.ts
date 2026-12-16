@@ -64,9 +64,9 @@ export class CHI_B_RND_rtl extends Interface {
       role
     )
     this.signals = {
-      CLK: { width: 1 },
+      CLK: { width: 1, isClock: 'posedge' },
       CLKEN: { width: 1 },
-      RESETn: { width: 1 },
+      RESETn: { width: 1, isReset: 'lowasync' },
       TXLINKACTIVEREQ: { width: 1 },
       TXLINKACTIVEACK: { width: 1 },
       RXLINKACTIVEREQ: { width: 1 },

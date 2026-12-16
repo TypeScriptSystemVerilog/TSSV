@@ -11,9 +11,9 @@ export interface ATB_Parameters extends TSSVParameters {
 }
 
 export interface ATB_Signals extends Signals {
-  ATCLK: { width: 1 }
+  ATCLK: { width: 1, isClock: 'posedge' }
   ATCLKEN: { width: 1 }
-  ATRESETn: { width: 1 }
+  ATRESETn: { width: 1, isReset: 'lowasync' }
   ATBYTES: Signal
   ATDATA: Signal
   ATID: { width: 7 }
@@ -64,9 +64,9 @@ export class ATB extends Interface {
       role
     )
     this.signals = {
-      ATCLK: { width: 1 },
+      ATCLK: { width: 1, isClock: 'posedge' },
       ATCLKEN: { width: 1 },
-      ATRESETn: { width: 1 },
+      ATRESETn: { width: 1, isReset: 'lowasync' },
       ATBYTES: { width: params.TRACE_DATA_WIDTH || 4 },
       ATDATA: { width: params.DATA_WIDTH || 32 },
       ATID: { width: 7 },
