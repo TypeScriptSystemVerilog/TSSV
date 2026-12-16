@@ -10,15 +10,35 @@
 Over that port the host loads the pattern memories, starts a run, waits for its end and reads the
 result.
 
-```text
-            FPGATop                                              ┌────────────────────────┐
- s_axil_* ─▶ axil_to_regs ──▶ registers ──┬─ START ─▶ resets ───▶│ h: the harness         │
-            AXI4Lite_to_Memory  Register- ├─ load windows ──────▶│   injectors, DUT,      │
-                                Block     ├─ STATUS, FAIL ◀──────│   checkers             │
-                                          └─ records ◀───────────│                        │
- clk_mmio, rst_b_mmio                                            └────────────────────────┘
-                                              clk, or clk_<d> per domain, from the board ─▶
+```mermaid
+flowchart LR
+  HOST["Host"]
+  subgraph TOP["FPGATop"]
+    subgraph MMIO["host's clock: clk_mmio"]
+      REG["registers<br/>AXI4Lite_to_Memory,<br/>RegisterBlock"]
+    end
+    subgraph HCLK["harness's clocks: clk, or clk_‹d›"]
+      H["h: the harness<br/>pattern memories, injectors,<br/>DUT, checkers"]
+    end
+    REG -- "records to load" --> H
+    REG -- "START releases its resets" --> H
+    H -- "done, fail, first-error records" --> REG
+  end
+  HOST <-- "AXI4-Lite<br/>s_axil_*" --> REG
+
+  classDef t1 fill:#e8e4f8,stroke:#5b4fa8,color:#111
+  classDef t3 fill:#fff4e0,stroke:#c77700,color:#111
+  classDef off fill:#eeeeee,stroke:#666666,color:#111
+  class REG t1
+  class H t3
+  class HOST off
+  style TOP fill:#f6f4fd,stroke:#5b4fa8,color:#111
+  style MMIO fill:#ffffff,stroke:#999999,color:#111,stroke-dasharray:4 3
+  style HCLK fill:#ffffff,stroke:#999999,color:#111,stroke-dasharray:4 3
 ```
+
+The registers run on the host's clock and the harness on its own, so everything between them crosses
+clocks ([How signals cross](#how-signals-cross)). The board supplies both.
 
 ---
 
