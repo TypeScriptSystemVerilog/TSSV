@@ -1,6 +1,7 @@
 import TSSV from 'tssv/lib/core/TSSV'
+import { wrapInConditions } from 'tssv/lib/core/View'
 import { markTestbench } from './testbench.js'
-import { type ClockDomain, type Harness, type LoadPort } from './Harness.js'
+import { SIM_VIEW, type ClockDomain, type Harness, type LoadPort } from './Harness.js'
 import { type Manifest } from './patternFile.js'
 
 export interface SimTop_Parameters {
@@ -44,6 +45,11 @@ const svFormat = (s: string): string => svString(s).replace(/%/g, '%%')
  * Failures end in `$fatal`, not `$finish(1)`, because Verilator discards the `$finish` argument:
  * the simulation's exit status is what tells a failed run from a passing one. Build it with
  * `verilator --binary --timing`.
+ *
+ * For a harness with simulation-only checks (Harness.simOnly()), build it with
+ * `+define+TSSV_SIM` as well (SIM_VIEW). Without that macro the checks aren't in the harness and
+ * their `fail` bits are 0, so SimTop ends such a run with `$fatal` at time 0, naming the checks.
+ * Their FAIL lines are under the macro too, since a detail reads the checker that made the check.
  *
  * For a harness whose pattern memories are reloaded (Harness.registerMemories()), SimTop also
  * loads them, so one build runs any testcase that fits its memories. Its loader reads the load
@@ -89,12 +95,15 @@ export class SimTop extends TSSV.Module {
 
     // A harness with one check has a 1-bit fail, which takes no index
     const bit = (i: number): string => h.checks.length === 1 ? 'fail' : `fail[${i}]`
-    const failLines = h.checks.flatMap((c, i) => [
-      `      if (${bit(i)}) $display("FAIL ${svFormat(c.name)}: ${svFormat(c.description)}");`,
-      ...(c.detail === undefined
-        ? []
-        : [`      if (${bit(i)}) $display("  ${svString(c.detail.format)}", ${c.detail.args.map(a => `h.${a}`).join(', ')});`])
-    ])
+    const failLines = h.checks.map((c, i) => {
+      const lines = [
+        `      if (${bit(i)}) $display("FAIL ${svFormat(c.name)}: ${svFormat(c.description)}");`,
+        ...(c.detail === undefined
+          ? []
+          : [`      if (${bit(i)}) $display("  ${svString(c.detail.format)}", ${c.detail.args.map(a => `h.${a}`).join(', ')});`])
+      ].join('\n')
+      return c.simOnly ? wrapInConditions([{ anyOf: [SIM_VIEW] }], lines) : lines
+    })
     const resetCycles = params.resetCycles ?? 4
     // The result at every rising edge of clk after reset, as the body of a process
     const result = (clk: string): string => `  forever begin
@@ -111,6 +120,14 @@ ${failLines.join('\n')}
     end
     cycle = cycle + 1;
   end`
+
+    // A build without the simulation-only checks would pass without making them
+    const simOnly = h.checks.filter(c => c.simOnly).map(c => c.name)
+    if (simOnly.length > 0) {
+      this.addBody(wrapInConditions([{ noneOf: [SIM_VIEW] }], `
+// Built without its simulation-only checks, whose fail bits are then 0
+initial $fatal(1, "${params.name}: built without +define+${SIM_VIEW}, so it doesn't make these checks: ${simOnly.join(', ')}");`) + '\n', { indentMode: 'relative' })
+    }
 
     // The reset and the result are one process, so nothing reads rst_b at a clock edge: the
     // harness's flops use it as an asynchronous reset, and lint -Wall reports a net used both
