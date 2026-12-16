@@ -35,6 +35,7 @@ it has no Vivado.
 - The errors, critical warnings and warnings, and each message ID's count.
 - What each pattern memory became: block RAM, UltraRAM, LUT RAM or logic. For block RAM, also how many
   hold contents from the bitstream: a preloaded memory's do, and a reloaded one's don't. Look for a large
-  memory that became logic, which no warning reports.
+  memory that became logic, which no warning reports. Two preloaded memories with the same
+  contents can share their block RAMs, a port each: then only one of them is listed.
 - The flops of the first-error records. If Vivado had removed them, a host would read nothing.
 - The utilization, and the slack of each clock.
