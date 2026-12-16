@@ -11,7 +11,7 @@
  *         addSubmodule(), ports() or writeSystemVerilogFiles(), it throws
  * Test 3: a member of a type of an interface's package stays one port, of its type
  * Test 4: a parent that leaves a blasted port unbound ties each input member to 0, a typed one to
- *         its type's 0 value, and writes each output member open; binding one throws until #266
+ *         its type's 0 value, and writes each output member open
  * Test 5: a port contract that names <port>.<member>, declared before the setting, maps to the
  *         plain ports: check-port-contracts passes the kept contract and finds the broken one
  * Test 6: a plain port's name that clashes with a port, a signal or an interface instance throws
@@ -223,12 +223,6 @@ class Unbound extends Module {
     check('Test 4: the parent\'s ties lint under -Wall, but for PINCONNECTEMPTY on the open outputs', run.status === 0, run.stderr)
     rmSync(dir, { recursive: true, force: true })
   }
-  throws('Test 4: binding a blasted port throws until the parent side is built (#266)', () => {
-    const top = new Module({ name: 'Bound' }, clk())
-    top.addInterface('bus', new Memory(memParams))
-    top.addSubmodule('u_regs', new RegFile(), { regs: 'bus' })
-    return emittedFiles(top)
-  }, /^Bound: u_regs binds regs, an interface port of RegFile, which has noInterfacePorts; binding it member by member is not built yet/)
 }
 
 // ---- Test 5: contracts at the boundary -------------------------------------------------------

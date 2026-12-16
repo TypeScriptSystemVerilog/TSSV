@@ -459,8 +459,12 @@ an object calls it for that one object. It must come before anything reads the m
 ports: [addSubmodule](#addsubmodule) adding the module to a parent, [ports](#ports), or
 [writeSystemVerilogFiles](#writesystemverilogfiles). It can't be turned off.
 
-A parent that leaves such a port unbound, with `autoBind` off, writes each input member tied
-to 0 and each output member open, `.<port>_<member>()`, in its instance.
+A parent binds such a port as it binds any interface port, `{ regs: 'bus' }`, and its
+instance writes the binding one connection per member, `.regs_<member>(bus.<member>)`, to
+the members of its interface `bus`: a local instance or its own interface port. The
+parent's own text, and its bindings to modules without the setting, don't change. A parent
+that leaves such a port unbound, with `autoBind` off, writes each input member tied to 0 and
+each output member open, `.<port>_<member>()`, in its instance.
 
 ###### Returns
 
@@ -1857,7 +1861,9 @@ checked here:
   inout or `wire`.
 - An interface port binds to a parent interface of the same SV type
   ([Interface.interfaceName](#interfacename-1)). If the parent's instance has a role (it is a port),
-  the roles must match; a role-less local bundle binds to any role.
+  the roles must match; a role-less local bundle binds to any role. If the submodule has
+  [setNoInterfacePorts](#setnointerfaceports), the instance writes the binding one connection per member,
+  `.<port>_<member>(<interface>.<member>)`.
 
 With `autoBind`, an unbound output that matches nothing in the parent is left unconnected.
 Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has the details.
