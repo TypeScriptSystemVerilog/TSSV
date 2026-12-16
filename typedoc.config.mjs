@@ -15,6 +15,7 @@ export default {
     'ts/src/core/SVFileList.ts',
     'ts/src/core/Paths.ts',
     'ts/src/core/PortContract.ts',
+    'ts/src/core/Types.ts',
     'ts/src/interfaces/Memory.ts'
   ],
   out: 'doc/reference',
