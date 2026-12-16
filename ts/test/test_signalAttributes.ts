@@ -48,6 +48,7 @@ const lines = (sv: string): string[] => sv.split('\n').map((l) => l.trim())
 
 // ---- Test 1: attributes on every kind of declaration --------------------------------------
 class AttrDemo extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'attr_demo' })
     this.IOs = {
@@ -95,6 +96,7 @@ for (const [label, line] of expected) {
 
 // ---- Test 2: an empty map changes nothing --------------------------------------------------
 class EmptyMap extends Module {
+  static takesName = true
   constructor (attributes: SVAttributes | undefined) {
     super({ name: 'empty_map' })
     this.IOs = {
@@ -110,6 +112,7 @@ check('Test 2: attributes: {} emits the same SV as no attributes',
 
 // ---- Test 3: invalid attributes throw -----------------------------------------------------
 class OneAttr extends Module {
+  static takesName = true
   constructor (attributes: SVAttributes, onPort = false) {
     super({ name: 'one_attr' })
     this.IOs = {
@@ -144,6 +147,7 @@ check('Test 4: vec_q is declared without vec\'s attributes', demoLines.includes(
 
 // ---- Test 5: addSubmodule(createMissing) --------------------------------------------------
 class Child extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'attr_child' })
     this.IOs = {
@@ -154,6 +158,7 @@ class Child extends Module {
   }
 }
 class Parent extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'attr_parent' })
     this.IOs = { dout: { direction: 'output', width: 8 } }
@@ -177,6 +182,7 @@ class AttrBus extends Interface {
   }
 }
 class BusUser extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'bus_user' })
     this.IOs = { y: { direction: 'output' } }

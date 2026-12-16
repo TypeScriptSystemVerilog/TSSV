@@ -23,7 +23,7 @@
  *         checked again; a build with an unlinted view isn't checked; defineBuild()'s argument
  *         errors
  */
-import { Module, Expr, TSSV_ROOT, type TSSVParameters, type ViewCondition } from 'tssv/lib/core/TSSV'
+import { Module, Expr, TSSV_ROOT, type NamedParameters, type ViewCondition } from 'tssv/lib/core/TSSV'
 import { Memory } from 'tssv/lib/interfaces/Memory'
 import { writeLintFilelist } from 'tssv/test/models/lintFilelist'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'fs'
@@ -65,7 +65,8 @@ Module.defineView('TSSV_SIM', { lint: false })
 
 /** Flags a value above a limit, a cycle later: the kind of check #232 keeps out of synthesis */
 class RangeCheck extends Module {
-  constructor (params: TSSVParameters & { name: string }) {
+  static takesName = true
+  constructor (params: NamedParameters & { name: string }) {
     super(params)
     this.IOs = { clk: CLK, rst_b: RST, value: BYTE_IN, limit: BYTE_IN, fail: { direction: 'output' } }
     this.addSignal('over', {})
@@ -77,6 +78,7 @@ class RangeCheck extends Module {
 const views: Record<string, readonly ViewCondition[]> = {}
 
 class ViewTop extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'ViewTop' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT, x_q: BYTE_OUT, fail: { direction: 'output' }, over: { direction: 'output' } }
@@ -183,6 +185,7 @@ check('every module is written', ['ViewTop', 'RangeCheck', 'SimRangeCheck', 'Fpg
 // Two views beside each other that bind the same constant each get a copy of their own: one
 // shared at the top level would be unused, and fail -Wall, in a build that defines neither
 class Siblings extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'Siblings' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, y: { direction: 'output' } }
@@ -219,6 +222,7 @@ check('activeViews lists the nested views, outermost first',
   JSON.stringify(views.nested) === JSON.stringify([{ anyOf: ['TSSV_XILINX'] }, { anyOf: ['TSSV_ULTRASCALE'] }]), JSON.stringify(views.nested))
 
 class Leaky extends Module {
+  static takesName = true
   constructor (use: 'top' | 'sibling') {
     super({ name: 'Leaky' })
     this.IOs = { a: { direction: 'input' }, y: { direction: 'output' } }
@@ -276,6 +280,7 @@ check('the same operation at the top level and in a view throws, rather than mov
 // ---- Test 5: a view with lint off ---------------------------------------------------------
 /** A check with a flop and no reset: it breaks RST-5, which a simulation-only view doesn't mind */
 class SloppyCheck extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'SloppyCheck' })
     this.IOs = { clk: CLK, value: BYTE_IN, seen: { direction: 'output', width: 8 } }
@@ -283,6 +288,7 @@ class SloppyCheck extends Module {
   }
 }
 class SimOnlyTop extends Module {
+  static takesName = true
   constructor (simOnly: boolean) {
     super({ name: 'SimOnlyTop' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT }
@@ -301,6 +307,7 @@ const checkedError = errorOf(() => new SimOnlyTop(false).writeSystemVerilogFiles
 check('the same module reached from the top level is checked, and fails RST-5', checkedError.includes('SloppyCheck') && checkedError.includes('RST-5'), checkedError)
 // A linted view is checked with its macro defined, and the error names the macro
 class XilinxNoReset extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'XilinxNoReset' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT }
@@ -320,6 +327,7 @@ if (haveVerilator) {
 
 // ---- Test 6: the null view ----------------------------------------------------------------
 class HeavyLeaf extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'HeavyLeaf' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT }
@@ -327,6 +335,7 @@ class HeavyLeaf extends Module {
   }
 }
 class Heavy extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'Heavy' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT, ready: { direction: 'output' } }
@@ -339,6 +348,7 @@ class Heavy extends Module {
   }
 }
 class NullTop extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'NullTop' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT, ready: { direction: 'output' } }
@@ -391,6 +401,7 @@ if (haveVerilator) {
 // the modport's outputs, READY to 1 and DATA_RD to 0, and gathers its inputs
 const ROM_BUS = { type: 'rd_only' } as const
 class MemoryServer extends Module {
+  static takesName = true
   constructor (ties: Record<string, bigint> = { 'mem.READY': 1n }) {
     super({ name: 'MemoryServer' })
     this.IOs = { clk: CLK, rst_b: RST }
@@ -402,6 +413,7 @@ class MemoryServer extends Module {
 }
 /** Reads MemoryServer through a local bus */
 class MemoryTop extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'MemoryTop' })
     this.IOs = {
@@ -505,6 +517,7 @@ if (haveVerilator) {
  * (RST-5) that only a build with both macros compiles. Each view alone lints clean
  */
 class LowLatencyStage extends Module {
+  static takesName = true
   constructor (rst5: boolean) {
     super({ name: rst5 ? 'LowLatencyNoReset' : 'LowLatencyStage' })
     this.IOs = { clk: CLK, rst_b: RST, d: BYTE_IN, q: BYTE_OUT, x_q: BYTE_OUT }

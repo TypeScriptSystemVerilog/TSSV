@@ -33,16 +33,42 @@ export type ParameterValue =
   object
 
 /**
- * A module's parameters, the first argument of {@link Module}'s constructor. Each module class
- * extends it with its own keys.
+ * A module's or interface's parameters, the first argument of its class's constructor. Each class
+ * extends it with its own keys. A class whose parameters extend it takes no `name`: its module
+ * name, or its interface's name, is derived from its parameters (`doc/framework/concepts.md` §2).
+ * A class that takes a `name` extends {@link NamedParameters} instead.
  */
 export interface TSSVParameters {
   /**
-   * the SystemVerilog module name. Without it, the name is derived from the class name and the
-   * other parameters' values (`doc/framework/concepts.md` §2); the constructor then sets it
+   * not taken: the name is derived from the parameters. Passing one fails to compile, and the
+   * constructor throws if the type is bypassed. A class opts in to `name` with
+   * `static takesName = true` and parameters that extend {@link NamedParameters}
+   */
+  name?: never
+  [name: string]: ParameterValue | undefined
+}
+
+/**
+ * The parameters of a class that takes a `name`: one that sets `static takesName = true`
+ * ({@link Module.takesName}, {@link Interface.takesName}). A class opts in when something outside
+ * TSSV refers to it by name, or when the class builds a short name itself because the derived one
+ * is unwieldy. Either way the name must differ for each set of parameter values that the class's
+ * instances in one design take (`doc/framework/concepts.md` §2).
+ */
+export interface NamedParameters {
+  /**
+   * the SystemVerilog module name, or the SV interface's name, as given. Without it, the name is
+   * derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2);
+   * a module's constructor then sets it
    */
   name?: string | undefined
   [name: string]: ParameterValue | undefined
+}
+
+// The error for a `name` given to a class that hasn't opted in to one
+function nameRefused (cls: { name: string }, kind: string, name: unknown): Error {
+  return Error(`${cls.name}: got name ${typeof name === 'string' ? JSON.stringify(name) : String(name)}, but the class takes no name: its ${kind} name is ` +
+    'derived from its parameters. A class opts in to name with static takesName = true (doc/framework/concepts.md §2)')
 }
 
 /**
@@ -366,8 +392,8 @@ enum BinaryOp {
 export class Interface {
   /** the interface's base name; {@link Interface.interfaceName} appends the parameter values */
   name: string
-  /** the parameters; their values name the SV interface type */
-  params: TSSVParameters
+  /** the parameters; their values, or a `name` among them, name the SV interface type */
+  params: NamedParameters
   /** the bundle's signals, by name */
   signals: Signals
   /**
@@ -382,15 +408,28 @@ export class Interface {
    * file's file header. Set it as on a module class ({@link Module.spec}).
    */
   static spec?: string
+  /**
+   * Opts the class in to a `name` in its parameters, which is then the SV interface's name as
+   * given ({@link Interface.interfaceName}). Set it as on a module class ({@link Module.takesName}),
+   * with parameters that extend {@link NamedParameters}. A subclass inherits it. `Interface` used
+   * directly takes a `name` too.
+   */
+  static takesName?: boolean
   /** @internal where this interface came from, for its generated file's file header */
   readonly origin: Origin
   /**
    * @param name the base name of the SV interface type
-   * @param params the parameters, whose values are appended to `name` to name the type
+   * @param params the parameters, whose values are appended to `name` to name the type. A class
+   * that takes a name ({@link Interface.takesName}) may set the whole name with `params.name`
    * @param role the modport the module sees; omit it for a local bundle
    * @param signals the bundle's signals
+   * @throws `<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+   * that hasn't opted in to one
    */
-  constructor (name: string, params: TSSVParameters = {}, role: string | undefined = undefined, signals = {}) {
+  constructor (name: string, params: NamedParameters = {}, role: string | undefined = undefined, signals = {}) {
+    if (params.name !== undefined && new.target !== Interface && new.target.takesName !== true) {
+      throw nameRefused(new.target, 'interface', params.name)
+    }
     this.name = name
     this.params = params
     this.role = role
@@ -399,15 +438,17 @@ export class Interface {
   }
 
   /**
-   * The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
-   * instances bind only if their names match, so two `Memory` instances with different
-   * `DATA_WIDTH`s are different types. Two interfaces in one design may share a name only if they
-   * are the same class with the same parameter values ({@link Module.addInterface}).
+   * The SV interface type's name: `params.name` if it is set, which only a class that takes a
+   * name allows ({@link Interface.takesName}); otherwise `name`, then each other parameter value,
+   * joined with `_`. Two instances bind only if their names match, so two `Memory` instances with
+   * different `DATA_WIDTH`s are different types. Two interfaces in one design may share a name
+   * only if they are the same class with the same parameter values ({@link Module.addInterface}).
    * @returns the SV interface type's name, e.g. `memory_bidi_32_32`
    */
   interfaceName (): string {
-    const vName = `${this.name}_${Object.values(this.params).join('_')}`
-    return vName
+    if (typeof this.params.name === 'string') return this.params.name
+    const values = Object.entries(this.params).filter(([key]) => key !== 'name').map(([, value]) => value)
+    return `${this.name}_${values.join('_')}`
   }
 }
 
@@ -496,11 +537,15 @@ const bundleSources = new WeakMap<Interface, Interface>()
 * constructor, then describes its logic with the `add*()` builders below. Each builder checks
 * its arguments and records the result; {@link Module.writeSystemVerilogFiles} emits the SV
 * (`doc/framework/concepts.md` §1).
+*
+* `P` is the class's parameters type: one that extends {@link TSSVParameters}, or
+* {@link NamedParameters} for a class that takes a name ({@link Module.takesName}).
 */
-export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSignals = IOSignals> {
+export class Module<P extends NamedParameters = NamedParameters, IO extends IOSignals = IOSignals> {
   /**
-    * name contains the resulting SystemVerilog module name: `params.name` if it is set, otherwise
-    * one derived from the class name and the parameter values (`doc/framework/concepts.md` §2)
+    * name contains the resulting SystemVerilog module name: `params.name` if it is set, which only
+    * a class that takes a name allows ({@link Module.takesName}), otherwise one derived from the
+    * class name and the parameter values (`doc/framework/concepts.md` §2)
     */
   readonly name: string
 
@@ -539,18 +584,41 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    */
   static spec?: string
 
+  /**
+   * Opts the class in to a `name` in its parameters, which is then its module name as given. A
+   * class sets it once, as `static takesName = true`, and its parameters type extends
+   * {@link NamedParameters} instead of {@link TSSVParameters}, so that callers can pass a name. A
+   * subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the
+   * name derived from its parameters, and its constructor throws on a `name`
+   * (`doc/framework/concepts.md` §2).
+   *
+   * A class opts in when something outside TSSV refers to it by name, such as a testbench top, or
+   * when it builds a short name itself because the derived one is unwieldy. Either way the name
+   * must differ for each set of parameter values its instances in one design take: the check of
+   * {@link Module.addSubmodule} throws on one name with two parameter sets.
+   */
+  static takesName?: boolean
+
   /** @internal where this module came from, for its generated file's file header */
   readonly origin: Origin
 
   /**
      * base constructor
      * @param params parameter value bundle. Without a `name`, the module name is `<ClassName>_`
-     * followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2)
+     * followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2). Only a
+     * class that takes a name ({@link Module.takesName}) may set it. A class passes its caller's
+     * `name` on, as `name: params.name`, whether it takes one or not, so that a name given past the
+     * type reaches the check
      * @param IOs IO port bundle
      * @param signals signal bundle: internal signals declared up front
      * @param body SystemVerilog body text, emitted verbatim in the module body
+     * @throws `<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+     * that hasn't opted in to one
      */
   constructor (params: P = {} as P, IOs: IO = {} as IO, signals = {}, body = '') {
+    if (params.name !== undefined && new.target !== Module && new.target.takesName !== true) {
+      throw nameRefused(new.target, 'module', params.name)
+    }
     this.params = params
     if (typeof params.name === 'string') {
       this.name = params.name
@@ -1342,10 +1410,10 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (source instanceof Module && source.importedFrom !== undefined) {
       return { cls: Module, key: `imported from ${source.importedFrom}`, text: `a module imported from ${source.importedFrom}`, origin: source.origin }
     }
-    // A module's `name` parameter is the name that both share, so it is left out
-    const params = canonicalJSON(source instanceof Module
-      ? Object.fromEntries(Object.entries(source.params).filter(([key]) => key !== 'name'))
-      : source.params)
+    // A `name` parameter is the name that both share, so it is left out. A module's params are
+    // protected, so each branch reads its own
+    const all: NamedParameters = source instanceof Module ? source.params : source.params
+    const params = canonicalJSON(Object.fromEntries(Object.entries(all).filter(([key]) => key !== 'name')))
     return { cls: source.constructor, key: params, text: `${source.constructor.name} ${params}`, origin: source.origin }
   }
 
@@ -2591,7 +2659,7 @@ ${caseAssignments}
    * @group Output and utilities
    */
   protected formatParametersForComment (
-    params: TSSVParameters = this.params,
+    params: NamedParameters = this.params,
     opts?: {
       prefix?: string
       skipName?: boolean
@@ -2630,7 +2698,7 @@ ${caseAssignments}
    * Convenience wrapper that emits a nice comment block.
    * @internal
    */
-  protected formatParametersAsVerilogComment (params: TSSVParameters = this.params): string {
+  protected formatParametersAsVerilogComment (params: NamedParameters = this.params): string {
     const body = this.formatParametersForComment(params)
     if (!body.trim()) return ''
     return [

@@ -70,7 +70,7 @@ export class AFIFOStreamHarness extends Harness {
     }), { clk: 'clk_wr', rst_b: 'rst_b_wr', ready: 'wr_ready', valid: 'wr_valid', last: 'wr_last', data: 'wr_data', done: 'inj_done', valid_rate: 160n }, false)
     this.addAssign({ in: new Expr('{wr_last, wr_data}'), out: 'wr_word' })
     this.addAssign({ in: new Expr('!full'), out: 'wr_ready' })
-    this.addSubmodule('dut', new AFIFO({ name: `AFIFO_${params.name}`, dataWidth: 17n, depth: 4n }), {
+    this.addSubmodule('dut', new AFIFO({ dataWidth: 17n, depth: 4n }), {
       wr_clk: 'clk_wr',
       wr_rst_n: 'rst_b_wr',
       push_en: 'wr_valid',
@@ -106,7 +106,7 @@ export class AFIFOStreamHarness extends Harness {
 
     // The end: every record sent, as rd sees it, and every record received
     const injDone = this.addRegister({ d: 'inj_done', clk: 'clk_wr', reset: 'rst_b_wr' })
-    this.addSubmodule('sync_inj_done', new CDCSynchronizer({ name: `CDCSynchronizer_${params.name}`, width: 1n }), {
+    this.addSubmodule('sync_inj_done', new CDCSynchronizer({ width: 1n }), {
       clk: 'clk_rd',
       rst_n: 'rst_b_rd',
       d: injDone.toString(),

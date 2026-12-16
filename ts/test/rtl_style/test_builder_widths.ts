@@ -20,6 +20,8 @@ type Values = Record<string, bigint>
 
 // A Module that can expose an auto-sized builder result as an output port, and report a port's width.
 class WidthCase extends Module {
+  static takesName = true
+
   expose (result: { toString: () => string }, out: string): void {
     const sig = this.signals[result.toString()]
     if (sig === undefined) throw new Error(`no signal ${result.toString()}`)

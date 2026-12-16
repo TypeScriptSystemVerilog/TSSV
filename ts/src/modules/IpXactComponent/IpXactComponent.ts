@@ -1,4 +1,4 @@
-import { Module, type Sig, type TSSVParameters, absolutePath } from 'tssv/lib/core/TSSV'
+import { Module, type Sig, type NamedParameters, absolutePath } from 'tssv/lib/core/TSSV'
 import { XMLParser } from 'fast-xml-parser'
 import * as amba from 'tssv/lib/tools/index'
 import * as fs from 'fs'
@@ -17,7 +17,11 @@ interface ParameterData {
   realName: string
 }
 
-export interface IpXactComponent_Parameters extends TSSVParameters {
+/**
+ * The parameters of an {@link IpXactComponent}. A component takes a `name`: integrators
+ * instantiate the wrapper by name
+ */
+export interface IpXactComponent_Parameters extends NamedParameters {
   /**
    * path to the SystemVerilog file that defines the component's module; it is instantiated as is.
    * Environment variables in it are expanded, and it must then be absolute, as in
@@ -35,7 +39,7 @@ export interface IpXactComponent_Parameters extends TSSVParameters {
 
 // The parameters the module holds: the files' contents rather than their paths, so the same files
 // at two paths give one derived name, and a changed file gives a new one
-interface IpXactComponent_ModuleParameters extends TSSVParameters {
+interface IpXactComponent_ModuleParameters extends NamedParameters {
   moduleName: string
   svContents: string
   xmlContents: string
@@ -47,6 +51,8 @@ interface IpXactComponent_ModuleParameters extends TSSVParameters {
 export class IpXactComponent extends Module {
   /** this module's spec, named in the file header of each file it generates */
   static spec = 'doc/modules/IpXactComponent/IpXactComponent-spec.md'
+  /** a component takes a `name` ({@link IpXactComponent_Parameters}) */
+  static takesName = true
 
   declare params: IpXactComponent_ModuleParameters
   // The paths as given, for messages, the parameter comment and the import of the SV file
@@ -222,7 +228,7 @@ export class IpXactComponent extends Module {
   // The files' contents are long, so the SV's parameter comment gives each one's size, its hash (the
   // same one a derived module name holds) and the path it was read from
   protected override formatParametersForComment (
-    params: TSSVParameters = this.params,
+    params: NamedParameters = this.params,
     opts?: { prefix?: string, skipName?: boolean }
   ): string {
     const summary = (text: unknown, path: string): string | undefined =>

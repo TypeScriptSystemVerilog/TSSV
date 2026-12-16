@@ -1,5 +1,5 @@
 /** @module Registers */
-import { Module, type TSSVParameters, type IntRange, Expr, type Interface } from 'tssv/lib/core/TSSV'
+import { Module, type NamedParameters, type IntRange, Expr, type Interface } from 'tssv/lib/core/TSSV'
 
 import { Memory } from 'tssv/lib/interfaces/Memory'
 import { APB4 } from 'tssv/lib/interfaces/AMBA/AMBA4/APB4/r0p0_0/APB4'
@@ -121,8 +121,11 @@ export interface RegisterBlockDef<T extends Record<string, bigint>> {
   registers: { [name in keyof T]?: Register }
 }
 
-/** The parameters of a {@link RegisterBlock} */
-export interface RegisterBlockParameters extends TSSVParameters {
+/**
+ * The parameters of a {@link RegisterBlock}. A block takes a `name`, since a parent such as `FIR`
+ * and the software that uses it refer to it by name; the name is also its RALF `block`'s
+ */
+export interface RegisterBlockParameters extends NamedParameters {
   /** the bus type. The bus interface argument picks it; if this is set, it must agree */
   busInterface?: 'Memory' | 'TL_UL' | 'APB'
   /** the byte order; only `'little'`, the default. It appears only in the parameter comment and the name */
@@ -176,6 +179,8 @@ function ralfAccessType (type: RegisterType): string {
  * @noInheritDoc
  */
 export class RegisterBlock<T extends Record<string, bigint>> extends Module {
+  /** a block takes a `name` ({@link RegisterBlockParameters}) */
+  static takesName = true
   declare params: RegisterBlockParameters
   /** the register map the block was built from */
   regDefs: RegisterBlockDef<T>
@@ -721,7 +726,7 @@ ${selects.join('\n')}
    * @returns one `// key = value` line per parameter
    */
   protected override formatParametersForComment (
-    params: TSSVParameters = this.params,
+    params: NamedParameters = this.params,
     opts?: { prefix?: string, skipName?: boolean }
   ): string {
     const regDefs = params.regDefs as RegisterBlockDef<T> | undefined

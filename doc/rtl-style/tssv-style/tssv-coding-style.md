@@ -477,7 +477,7 @@ import { Module, Expr } from 'tssv/lib/core/TSSV'
 
 class Stage extends Module {
   constructor () {
-    super({ name: 'stage' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       y: { direction: 'output', width: 8 }
     })
@@ -488,7 +488,7 @@ class Stage extends Module {
 // Don't: there is no parent signal named y, so the child's y is left unconnected
 class Top extends Module {
   constructor () {
-    super({ name: 'top' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       out: { direction: 'output', width: 8 }
     })
@@ -507,7 +507,7 @@ import { Module, Expr } from 'tssv/lib/core/TSSV'
 
 class Stage extends Module {
   constructor () {
-    super({ name: 'stage' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       y: { direction: 'output', width: 8 }
     })
@@ -518,7 +518,7 @@ class Stage extends Module {
 // Do
 class Top extends Module {
   constructor () {
-    super({ name: 'top' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       out: { direction: 'output', width: 8 }
     })

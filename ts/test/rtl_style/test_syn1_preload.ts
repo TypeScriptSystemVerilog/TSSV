@@ -39,7 +39,6 @@ const syn1 = (sv: string): string[] => scans.scanFile(sv).filter((f) => f.rule =
 
 const fields = [{ name: 'head', width: 1 }, { name: 'data', width: 8 }]
 const memory = (radix: 'h' | 'b', mode: 'preloaded' | 'reloaded'): string => moduleSV(new PatternMemory({
-  name: `syn1_${mode}_${radix}`,
   layout: recordLayout(fields, radix),
   depth: 4,
   mode,

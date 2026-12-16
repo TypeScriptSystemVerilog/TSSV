@@ -198,6 +198,7 @@ void test('load_en has a bit for each domain that has memories, in the order dec
 
 /** A component that says it holds a reloaded memory, but has no load port */
 class Portless extends TSSV.Module {
+  static takesName = true
   readonly memories: ComponentMemory[] = [{ path: 'pattern', depth: 4, layout: recordLayout([{ name: 'data', width: 8 }]), mode: 'reloaded' }]
   constructor () {
     super({ name: 'portless' })
@@ -207,6 +208,7 @@ class Portless extends TSSV.Module {
 
 /** A component whose two reloaded memories differ in depth, so they can't share its load port */
 class TwoDepths extends TSSV.Module {
+  static takesName = true
   readonly memories: ComponentMemory[] = [4, 8].map((depth, k) => ({ path: `pattern_${k}`, depth, layout: recordLayout([{ name: 'data', width: 8 }]), mode: 'reloaded' }))
   constructor () {
     super({ name: 'two_depths' })

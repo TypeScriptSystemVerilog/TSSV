@@ -95,6 +95,7 @@ class Leaf extends Module {
 }
 
 class MidA extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'MidA' })
     this.IOs = {
@@ -114,6 +115,7 @@ class MidA extends Module {
 }
 
 class MidB extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'MidB' })
     this.IOs = {
@@ -138,6 +140,7 @@ class MidB extends Module {
 }
 
 class Top extends Module {
+  static takesName = true
   constructor (a: MidA = new MidA()) {
     super({ name: 'Top' })
     this.IOs = {
@@ -273,6 +276,7 @@ if (probe.status === 0) {
 
 // ---- Test 7: names that can't be files ----------------------------------------------------
 class Named extends Module {
+  static takesName = true
   constructor (name: string) {
     super({ name })
     this.IOs = { clk: CLK, d: { direction: 'input' }, q: { direction: 'output' } }
@@ -291,6 +295,7 @@ function errorOf (top: Module, dir: string): string {
 }
 
 class Pair extends Module {
+  static takesName = true
   constructor (a: string, b: string) {
     super({ name: 'Pair' })
     this.IOs = { clk: CLK, d: { direction: 'input' }, qa: { direction: 'output' }, qb: { direction: 'output' } }
