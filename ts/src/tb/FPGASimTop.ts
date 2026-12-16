@@ -86,6 +86,8 @@ export class FPGASimTop extends TSSV.Module {
         ...(reloaded ? [] : [[`MEM_${k}_LENGTH`, m.registers + MEMORY_REGISTERS.LENGTH, h.memories[k]?.records ?? 0] as [string, number, number]])
       ])
     ]
+    // The checks in each FAIL word
+    const failWords = Array.from({ length: Math.ceil(map.checks.length / BITS) }, (_, i) => Math.min(BITS, map.checks.length - i * BITS))
     const reportArgs = reloaded ? ', testcase' : ''
     const named = reloaded ? ', testcase %s' : ''
 
@@ -100,8 +102,8 @@ export class FPGASimTop extends TSSV.Module {
         ? []
         : [
             '',
-        `// ${d.name}'s reset is released after ${d.releaseAfter}'s`,
-        `always @(posedge fpga.rst_b_${d.name}) if (!fpga.rst_b_${d.releaseAfter}) $fatal(1, "${top}: rst_b_${d.name} is released before rst_b_${d.releaseAfter}");`
+        `// ${d.name}'s reset is released after ${d.releaseAfter}'s, which sets released_${d.releaseAfter}`,
+        `always @(posedge fpga.rst_b_${d.name}) if (!fpga.released_${d.releaseAfter}) $fatal(1, "${top}: rst_b_${d.name} is released before rst_b_${d.releaseAfter}");`
           ]),
       ...hostTasks(),
       '',
@@ -109,7 +111,7 @@ export class FPGASimTop extends TSSV.Module {
       'int unsigned now;',
       'int unsigned started;',
       `always @(posedge ${reportClock}) now <= now + 1;`,
-      'string testcase;',
+      ...(reloaded ? ['string testcase;'] : []),
       'logic [31:0] value;',
       ...map.memories.flatMap((m, k) => reloaded ? [`logic [${m.wordWidth - 1}:0] words_${k} [${m.depth}];`, `int length_${k};`] : []),
       '',
@@ -118,7 +120,7 @@ export class FPGASimTop extends TSSV.Module {
       'task automatic report(input string how);',
       '  logic [31:0] status;',
       '  logic [31:0] cycles;',
-      ...Array.from({ length: Math.ceil(map.checks.length / BITS) }, (_, i) => `  logic [31:0] fail_${i};`),
+      ...failWords.map((width, i) => `  logic [${width - 1}:0] fail_${i};`),
       `  do begin`,
       `    host_read(${hex(STATUS)}, status);`,
       `    if (!status[${STATUS_BITS.DONE}] && now - started > ${params.maxCycles}) begin`,
@@ -129,7 +131,7 @@ export class FPGASimTop extends TSSV.Module {
       `  host_read(${hex(CYCLES)}, cycles);`,
       `  if (status[${STATUS_BITS.PASS}] == status[${STATUS_BITS.FAIL}] || status[${STATUS_BITS.RUNNING}]) $fatal(1, "${top}: STATUS is %h after the run", status);`,
       `  if (status[${STATUS_BITS.FAIL}]) begin`,
-      ...Array.from({ length: Math.ceil(map.checks.length / BITS) }, (_, i) => `    host_read(${hex(FPGA_BLOCKS.FAIL + i * WORD_BYTES)}, fail_${i});`),
+      ...failWords.flatMap((width, i) => [`    host_read(${hex(FPGA_BLOCKS.FAIL + i * WORD_BYTES)}, value);`, `    fail_${i} = value[${width - 1}:0];`]),
       ...map.checks.flatMap(failLines),
       `    $fatal(1, "${top}${named}%s failed in cycle %0d"${reportArgs}, how, cycles);`,
       '  end',
