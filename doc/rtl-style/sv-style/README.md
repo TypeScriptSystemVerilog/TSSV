@@ -124,6 +124,13 @@ file it points at. One in a file outside `sv-examples/`, such as a hand-written 
 module imported with `addSystemVerilogSubmodule()`: `writeSystemVerilogFiles()` copies it in
 untouched, inside its `SVIMPORT__` guard, and the check leaves such files out.
 
+**Views** (`doc/framework/concepts.md` §9). A unit that reaches a module with views is linted
+again with each set of macros in the `<name>.views.json` beside that module: each branch's set,
+and each named build's. A finding from such a run names its set, as in
+`(with TSSV_XILINX defined)`. A module that only unlinted views reach, such as a
+simulation-only check, has the header line `// tssv: unchecked: ...`, and the check leaves its
+file out, as it does an imported file.
+
 **Testbenches.** SYN-1's constructs are what testbenches are for, and a file can hold a
 testbench and the design it instantiates, as a hand-written one or an imported one can. So a test script marks each testbench module
 it generates, and each simulation model, with this comment inside the module:

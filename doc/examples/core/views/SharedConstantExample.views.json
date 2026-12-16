@@ -1,0 +1,10 @@
+{
+  "module": "SharedConstantExample",
+  "lint": [
+    {
+      "defines": [
+        "TSSV_SIM"
+      ]
+    }
+  ]
+}
