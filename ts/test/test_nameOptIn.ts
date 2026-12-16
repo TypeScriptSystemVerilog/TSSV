@@ -15,6 +15,7 @@
  * Test 4: the derived names that replaced the names TSSV's own classes and testbenches gave the
  *         classes that now take none: SFIFO's SRAM, the testbench components' LFSRs, throttles
  *         and memories, and the two-domain example's AFIFO and synchronizer
+ * Test 5: one parameters object builds two modules, and a later change to it renames neither
  */
 import { Interface, Module, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { RegisterBlock } from 'tssv/lib/core/Registers'
@@ -271,6 +272,19 @@ check('Test 4: the two-domain example\'s AFIFO and synchronizer have their deriv
   `${String(sub(twoDomains, 'dut')?.name)} ${String(sub(twoDomains, 'sync_inj_done')?.name)}`)
 const phases = new TrafficPhases({ recordsPerPhase: 2, timeout: 9 })
 check('Test 4: TrafficPhases has its derived name', phases.name === 'TrafficPhases_5zlcly9z_16_2_9', phases.name)
+
+// ---- Test 5: one parameters object builds two modules ------------------------------------------
+// The constructor keeps a copy, so the derived name it writes never reaches the caller's object
+class Accum extends Module<TSSVParameters> {}
+const shared: TSSVParameters = { width: 8 }
+const firstAccum = new Accum(shared)
+let secondName = ''
+try { secondName = new Accum(shared).name } catch (e) { secondName = String(e) }
+check('Test 5: one parameters object builds two modules', firstAccum.name === 'Accum_8' && secondName === 'Accum_8', secondName)
+check('Test 5: the caller\'s object gets no name', shared.name === undefined, String(shared.name))
+shared.width = 4
+check('Test 5: after the object changes, a new module takes the new value and the first keeps its name',
+  new Accum(shared).name === 'Accum_4' && firstAccum.name === 'Accum_8')
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

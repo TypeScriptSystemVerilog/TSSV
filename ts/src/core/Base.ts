@@ -619,7 +619,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (params.name !== undefined && new.target !== Module && new.target.takesName !== true) {
       throw nameRefused(new.target, 'module', params.name)
     }
-    this.params = params
+    // A copy: the derived name written into it below must not reach the caller's object, which
+    // may build another module, and a later change to that object must not rename this one
+    this.params = { ...params }
     if (typeof params.name === 'string') {
       this.name = params.name
     } else {

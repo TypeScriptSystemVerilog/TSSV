@@ -172,6 +172,7 @@ const adder = new IpXactComponent({
 
 // A design that instantiates it, and passes its own APB port through to the adder's
 class AdderTop extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'adder_top' })
     this.addInterface('apb', new APB({ ADDR_WIDTH: 16, DATA_WIDTH: 32 }, 'inward'))
