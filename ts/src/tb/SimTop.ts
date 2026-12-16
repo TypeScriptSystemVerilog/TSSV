@@ -3,6 +3,7 @@ import { wrapInConditions } from 'tssv/lib/core/View'
 import { markTestbench } from './testbench.js'
 import { SIM_VIEW, type ClockDomain, type Harness, type LoadPort } from './Harness.js'
 import { type Manifest } from './patternFile.js'
+import { clockLines, svFormat, svString } from './simText.js'
 
 export interface SimTop_Parameters {
   /** The testbench's name: its top module, written to `<name>.sv`. */
@@ -21,11 +22,6 @@ export interface SimTop_Parameters {
 
 /** Where a reloaded SimTop reads its load list, relative to the directory the simulation runs in. */
 export const DEFAULT_LOAD_LIST = 'patterns/load.txt'
-
-/** `s` inside an SV string literal: each backslash and each double quote escaped with a backslash. */
-const svString = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-/** `s` as literal text in a $display format: an SV string with each `%` doubled. */
-const svFormat = (s: string): string => svString(s).replace(/%/g, '%%')
 
 /**
  * SimTop — the simulation-only top of a block testbench (doc/framework/testbench.md), and the
@@ -136,9 +132,7 @@ initial $fatal(1, "${params.name}: built without +define+${SIM_VIEW}, so it does
     if (port !== undefined) this.addBody(loaderBody(params.name, h, port, params.loadList ?? DEFAULT_LOAD_LIST), { indentMode: 'relative' })
     if (h.domains.length === 0) {
       this.addBody(`
-// Clock
-initial clk = 1'b0;
-always #5 clk = ~clk;
+${clockLines([]).join('\n')}
 
 // Reset${reloaded ? ', held until the loader is done' : ''}, then the result at every rising edge after it: fail first, then done
 int unsigned cycle;
@@ -165,13 +159,7 @@ end
  */
 function domainsBody (domains: ClockDomain[], report: string, resetCycles: number, result: (clk: string) => string, reloaded: boolean): string {
   const awaited = new Set(domains.flatMap(d => d.releaseAfter ?? []))
-  const lines: string[] = []
-  for (const d of domains) {
-    const phase = d.phase ?? 0
-    lines.push('', `// Clock ${d.name}: period ${d.period}${phase === 0 ? '' : `, phase ${phase}`}`, 'initial begin', `  clk_${d.name} = 1'b0;`)
-    if (phase !== 0) lines.push(`  #${phase};`)
-    lines.push(`  forever #${d.period / 2} clk_${d.name} = ~clk_${d.name};`, 'end')
-  }
+  const lines = clockLines(domains)
   if (awaited.size > 0) {
     lines.push(
       '',

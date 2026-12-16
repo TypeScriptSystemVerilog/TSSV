@@ -60,6 +60,7 @@ const runs = generateTestbenches({
   modes: ['reloaded'],
   parameters: loadBusParameters,
   harness: build => new LoadBusHarness(build),
-  buildDut: () => loadBusDut()
+  buildDut: () => loadBusDut(),
+  fpga: true
 })
 for (const r of runs) console.log(`${r.mode} ${r.configuration} ${r.testcase}: ${r.top}, run in sv-examples/tb/AFIFO/LoadBus/${r.runDir}/`)
