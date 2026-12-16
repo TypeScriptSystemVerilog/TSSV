@@ -450,7 +450,8 @@ port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), 
 
 [`ModulePorts`](PortContract.md#moduleports)
 
-the ports, each with its direction, width and signedness
+the ports, each with its direction, width and signedness, and the full name of the
+type of a port or signal of a type of an interface's package
 
 ###### Throws
 

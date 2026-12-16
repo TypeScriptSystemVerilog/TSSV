@@ -16,6 +16,9 @@ instantiates the module and ties `to` back into `from`, and any path through the
 a loop. `writeSystemVerilogFiles()` writes the wrappers into `<module>.contracts.json`, and
 `scripts/check-port-contracts.mjs` lints them.
 
+A port of a type of an interface's package is brought out with its type, so a wrapper binds it
+as the module declares it; where a loop closes into one, the wrapper casts the bits to the type.
+
 ## Interfaces
 
 ### PortSignal
@@ -30,6 +33,7 @@ One bit-level view of a port: a plain port, or one signal of an interface port
 | <a id="direction"></a> `direction` | `"input"` \| `"output"` \| `"inout"` | the direction the module sees it in |
 | <a id="width"></a> `width` | `number` | the width in bits |
 | <a id="issigned"></a> `isSigned` | `boolean` | whether it is declared `signed` |
+| <a id="type"></a> `type?` | `string` | its type's full name, such as `PacketBus_d8::kind_e`, for a port or signal of a type of an interface's package, which sets its width |
 
 ***
 
@@ -161,11 +165,13 @@ The SV text of a wrapper module, `top`, that instantiates `module` as `dut`, for
 `-Wall`. A module with an interface port can't be linted as the top on its own: nothing would
 drive the interface. So the wrapper instantiates each interface port's interface, as
 `<port>_bus`, and brings each of its signals out to a wrapper port `<port>_<signal>`. A plain
-port keeps its name. Every wrapper port has the direction the module sees.
+port keeps its name. Every wrapper port has the direction the module sees, and the type a typed
+port or signal has.
 
 With `close`, the wrapper also ties output bit `close.to` back into input bit `close.from`, so a
 combinational path from `from` to `to` inside the module becomes a loop, which Verilator reports
-as UNOPTFLAT. The other bits of `from`'s signal still come from the wrapper port.
+as UNOPTFLAT. The other bits of `from`'s signal still come from the wrapper port. For a typed
+`from`, the bits are cast to its type.
 
 #### Parameters
 

@@ -1434,13 +1434,16 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * interface port with the signals of its modport, in the modport's order. A local interface
    * bundle (one without a role) is not a port. Wrappers that bring every port out, such as a
    * port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), are built from it.
-   * @returns the ports, each with its direction, width and signedness
+   * @returns the ports, each with its direction, width and signedness, and the full name of the
+   * type of a port or signal of a type of an interface's package
    * @throws `<module>.<port>: no modport <role>` if an interface port's role names no modport
    * @group Signals and ports
    */
   ports (): ModulePorts {
+    // A typed port or signal carries its type's full name; the type sets its width
+    const typeOf = (sig: baseSignal | undefined): { type?: string } => sig?.type instanceof SVType ? { type: sig.type.qualifiedName() } : {}
     const plain = Object.entries(this.IOs).map(([name, io]) =>
-      ({ name, direction: io.direction, width: sigWidth(io), isSigned: io.isSigned === true }))
+      ({ name, direction: io.direction, width: sigWidth(io), isSigned: io.isSigned === true, ...typeOf(io) }))
     const interfaces: ModulePorts['interfaces'] = []
     for (const [port, intf] of Object.entries(this.interfaces)) {
       if (intf.role === undefined) continue // a local bundle, not a port
@@ -1450,7 +1453,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         port,
         type: intf.svInterfaceName(),
         signals: Object.entries(modport).map(([name, direction]) =>
-          ({ name, direction, width: sigWidth(intf.signals[name]), isSigned: intf.signals[name]?.isSigned === true }))
+          ({ name, direction, width: sigWidth(intf.signals[name]), isSigned: intf.signals[name]?.isSigned === true, ...typeOf(intf.signals[name]) }))
       })
     }
     return { plain, interfaces }

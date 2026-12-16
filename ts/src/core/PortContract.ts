@@ -9,6 +9,9 @@
  * a loop. `writeSystemVerilogFiles()` writes the wrappers into `<module>.contracts.json`, and
  * `scripts/check-port-contracts.mjs` lints them.
  *
+ * A port of a type of an interface's package is brought out with its type, so a wrapper binds it
+ * as the module declares it; where a loop closes into one, the wrapper casts the bits to the type.
+ *
  * @module PortContract
  */
 
@@ -22,6 +25,11 @@ export interface PortSignal {
   width: number
   /** whether it is declared `signed` */
   isSigned: boolean
+  /**
+   * its type's full name, such as `PacketBus_d8::kind_e`, for a port or signal of a type of an
+   * interface's package, which sets its width
+   */
+  type?: string
 }
 
 /**
@@ -122,21 +130,32 @@ export function resolveContract (module: string, ports: ModulePorts, c: PortCont
   }
 }
 
-function decl (direction: string, width: number, isSigned: boolean, name: string): string {
-  const range = width > 1 ? `[${width - 1}:0] ` : ''
-  return `${direction === 'input' ? 'input ' : 'output'} logic ${isSigned ? 'signed ' : ''}${range}${name}`
+// A wrapper port's declaration: the type and range of the module's port, or its type's full name
+function decl (direction: string, sig: PortSignal, name: string): string {
+  return `${direction === 'input' ? 'input ' : 'output'} ${typeAndRange(sig)}${name}`
 }
+
+// What a declaration of `sig` writes before the name: `logic signed [7:0] `, or `PacketBus_d8::word_t `
+function typeAndRange (sig: PortSignal): string {
+  if (sig.type !== undefined) return `${sig.type} `
+  return `logic ${sig.isSigned ? 'signed ' : ''}${sig.width > 1 ? `[${sig.width - 1}:0] ` : ''}`
+}
+
+// `bits` as a value of `sig`: cast to its type, since an enum takes no plain bits, or as they are
+const asValue = (sig: PortSignal, bits: string): string => sig.type !== undefined ? `${sig.type}'(${bits})` : bits
 
 /**
  * The SV text of a wrapper module, `top`, that instantiates `module` as `dut`, for a lint run with
  * `-Wall`. A module with an interface port can't be linted as the top on its own: nothing would
  * drive the interface. So the wrapper instantiates each interface port's interface, as
  * `<port>_bus`, and brings each of its signals out to a wrapper port `<port>_<signal>`. A plain
- * port keeps its name. Every wrapper port has the direction the module sees.
+ * port keeps its name. Every wrapper port has the direction the module sees, and the type a typed
+ * port or signal has.
  *
  * With `close`, the wrapper also ties output bit `close.to` back into input bit `close.from`, so a
  * combinational path from `from` to `to` inside the module becomes a loop, which Verilator reports
- * as UNOPTFLAT. The other bits of `from`'s signal still come from the wrapper port.
+ * as UNOPTFLAT. The other bits of `from`'s signal still come from the wrapper port. For a typed
+ * `from`, the bits are cast to its type.
  * @param module the module to wrap
  * @param ports its ports, `Module.ports()`
  * @param top the wrapper's name
@@ -159,12 +178,11 @@ export function wrapperSV (module: string, ports: ModulePorts, top: string, head
   }
   const closing = (c: { from: Endpoint, to: Endpoint }): string => `  // The contract's loop: ${bitOf(c.to)} back into ${bitOf(c.from)}`
   for (const io of ports.plain) {
-    portDecls.push(decl(io.direction, io.width, io.isSigned, io.name))
+    portDecls.push(decl(io.direction, io, io.name))
     if (close !== undefined && close.from.signal === undefined && close.from.port === io.name) {
       // The module's port is bound to contract_from, so `from` is driven only through the loop
-      const range = io.width > 1 ? `[${io.width - 1}:0] ` : ''
-      body.push(`  logic ${io.isSigned ? 'signed ' : ''}${range}contract_from;`, closing(close),
-        `  assign contract_from = ${closed(close.from, close.to, io.name)};`)
+      body.push(`  ${typeAndRange(io)}contract_from;`, closing(close),
+        `  assign contract_from = ${asValue(io, closed(close.from, close.to, io.name))};`)
       binds.push(`.${io.name}(contract_from)`)
     } else {
       binds.push(`.${io.name}(${io.name})`)
@@ -174,9 +192,9 @@ export function wrapperSV (module: string, ports: ModulePorts, top: string, head
     body.push(`  ${type} ${port}_bus ();`)
     for (const sig of signals) {
       // The module's output is the wrapper's output, and the module's input the wrapper's input
-      portDecls.push(decl(sig.direction, sig.width, sig.isSigned, `${port}_${sig.name}`))
+      portDecls.push(decl(sig.direction, sig, `${port}_${sig.name}`))
       if (close !== undefined && close.from.port === port && close.from.signal === sig.name) {
-        body.push(closing(close), `  assign ${port}_bus.${sig.name} = ${closed(close.from, close.to, `${port}_${sig.name}`)};`)
+        body.push(closing(close), `  assign ${port}_bus.${sig.name} = ${asValue(sig, closed(close.from, close.to, `${port}_${sig.name}`))};`)
       } else {
         body.push(sig.direction === 'input'
           ? `  assign ${port}_bus.${sig.name} = ${port}_${sig.name};`
