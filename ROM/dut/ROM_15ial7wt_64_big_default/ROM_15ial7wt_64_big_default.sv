@@ -19,6 +19,9 @@ module ROM_15ial7wt_64_big_default (
   // endianness = big
   // macroConfig = default
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 64;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

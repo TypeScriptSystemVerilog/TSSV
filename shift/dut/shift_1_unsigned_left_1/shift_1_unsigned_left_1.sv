@@ -17,6 +17,10 @@ module shift_1_unsigned_left_1 (
   // shift_direct = left
   // shift_val = 1
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 1;
+  localparam int unsigned shift_val = 1;
+  /* verilator lint_on UNUSEDPARAM */
 
   assign data_out = {data_in, {1{1'b0}}};
 

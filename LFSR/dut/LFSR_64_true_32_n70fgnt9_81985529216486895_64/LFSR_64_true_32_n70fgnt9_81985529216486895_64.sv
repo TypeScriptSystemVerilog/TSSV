@@ -23,6 +23,13 @@ module LFSR_64_true_32_n70fgnt9_81985529216486895_64 (
   // seed = 81985529216486895n
   // width = 64n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned advance = 64;
+  localparam bit loadable = 1'b1;
+  localparam int unsigned outWidth = 32;
+  localparam longint unsigned seed = 64'h123456789abcdef;
+  localparam int unsigned width = 64;
+  /* verilator lint_on UNUSEDPARAM */
   logic [63:0] state_q;
   logic [63:0] cur;
   logic [63:0] state_nxt;

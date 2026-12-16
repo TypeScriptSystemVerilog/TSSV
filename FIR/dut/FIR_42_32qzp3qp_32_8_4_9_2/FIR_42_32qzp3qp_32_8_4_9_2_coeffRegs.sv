@@ -24,6 +24,9 @@ module FIR_42_32qzp3qp_32_8_4_9_2_coeffRegs (
   // endianess = little
   // regDefs = 4 registers, hash 2as4ui0x
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned busAddressWidth = 32;
+  /* verilator lint_on UNUSEDPARAM */
   logic COEFF_0_matchExpr;
   logic COEFF_0_rd_hit;
   logic COEFF_0_wr_hit;

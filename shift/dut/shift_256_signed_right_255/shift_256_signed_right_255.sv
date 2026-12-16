@@ -17,6 +17,10 @@ module shift_256_signed_right_255 (
   // shift_direct = right
   // shift_val = 255
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 256;
+  localparam int unsigned shift_val = 255;
+  /* verilator lint_on UNUSEDPARAM */
 
   assign data_out = $unsigned($signed(data_in) >>> 8'd255);
 

@@ -20,6 +20,10 @@ module StreamSlice_33_3 (
   // stages = 3
   // width = 33
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned stages = 3;
+  localparam int unsigned width  = 33;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

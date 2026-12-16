@@ -28,6 +28,14 @@ module myFIR3 (
   // outWidth = 8
   // rShift = 7
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned accumulatorWidth = 19;
+  localparam int unsigned coefficientsWidth = 8;
+  localparam int unsigned inWidth = 8;
+  localparam int unsigned numTaps = 13;
+  localparam int unsigned outWidth = 8;
+  localparam int unsigned rShift = 7;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

@@ -22,6 +22,10 @@ module TwoClockRegFile_8_4_distributed (
   // depth = 4n
   // fpgaRamStyle = distributed
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 8;
+  localparam int unsigned depth = 4;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

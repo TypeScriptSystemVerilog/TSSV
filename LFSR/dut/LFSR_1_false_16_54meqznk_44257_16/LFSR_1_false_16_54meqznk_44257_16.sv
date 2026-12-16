@@ -21,6 +21,13 @@ module LFSR_1_false_16_54meqznk_44257_16 (
   // seed = 44257n
   // width = 16n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned advance = 1;
+  localparam bit loadable = 1'b0;
+  localparam int unsigned outWidth = 16;
+  localparam int unsigned seed = 44257;
+  localparam int unsigned width = 16;
+  /* verilator lint_on UNUSEDPARAM */
   logic [15:0] state_q;
   logic [15:0] state_nxt;
 

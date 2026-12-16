@@ -21,6 +21,13 @@ module LFSR_1_false_7_i8or02xt_1_7 (
   // seed = 1n
   // width = 7n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned advance = 1;
+  localparam bit loadable = 1'b0;
+  localparam int unsigned outWidth = 7;
+  localparam int unsigned seed = 1;
+  localparam int unsigned width = 7;
+  /* verilator lint_on UNUSEDPARAM */
   logic [6:0] state_q;
   logic [6:0] state_nxt;
 

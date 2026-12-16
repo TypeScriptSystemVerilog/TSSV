@@ -32,6 +32,14 @@ module SFIFO_8_5_false_true_default_1024_true (
   // minMacroBits = 1024n
   // simultPushPop = true
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 8;
+  localparam int unsigned depth = 5;
+  localparam bit inclAlmostEmpty = 1'b0;
+  localparam bit inclAlmostFull = 1'b1;
+  localparam int unsigned minMacroBits = 1024;
+  localparam bit simultPushPop = 1'b1;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

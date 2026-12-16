@@ -28,6 +28,14 @@ module FIR_9_naqyqi9x_4_4_3_12_0 (
   // outWidth = 12
   // rShift = 0
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned accumulatorWidth = 9;
+  localparam int unsigned coefficientsWidth = 4;
+  localparam int unsigned inWidth = 4;
+  localparam int unsigned numTaps = 3;
+  localparam int unsigned outWidth = 12;
+  localparam int unsigned rShift = 0;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

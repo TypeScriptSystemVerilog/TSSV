@@ -25,6 +25,11 @@ module SRAM_1026_4_default_1024_1r_1w_undefOnWrite_none (
   // readBehavior = undefOnWrite
   // writeEnableMask = none
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 1026;
+  localparam int unsigned depth = 4;
+  localparam int unsigned minMacroBits = 1024;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()
