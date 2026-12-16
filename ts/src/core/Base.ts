@@ -3994,6 +3994,8 @@ endmodule
           name: this.name,
           signals: { ...this.IOs, ...this.signals },
           interfaces: Object.keys(this.interfaces),
+          interfaceTypes: Object.fromEntries(Object.entries(this.interfaces).flatMap(([inst, intf]) =>
+            Object.entries(intf.signals).flatMap(([sig, def]) => def?.type instanceof SVType ? [[`${inst}.${sig}`, def.type]] : []))),
           resetBindings,
           resetWaivers: this.resetWaivers.filter(w => isSelected(this.waiverViews.get(w.register), defines)),
           testbench: moduleString.split('\n').some(line => line.trim() === TESTBENCH_MARKER)

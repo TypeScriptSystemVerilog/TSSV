@@ -2,8 +2,10 @@
 // came from a builder or is raw SV: COMB-2, COMB-3, SEQ-1, SEQ-4, SEQ-5, SEQ-6, RST-2, RST-4 and
 // RST-5. ModuleBody.ts reads the module's SV. The module's signal table says which signals are
 // resets, of which kind, and which are constants; its reset waivers say which flops may go
-// without an async reset.
+// without an async reset. RST-5 follows the members of a signal of an interface's type: resetting
+// each member that a register has resets the register.
 import { type AlwaysBlock, readModuleBody } from './ModuleBody.js'
+import { SVType } from './Types.js'
 
 type ResetKind = 'lowasync' | 'highasync' | 'lowsync' | 'highsync'
 
@@ -27,12 +29,17 @@ export interface ModuleTable {
   /** the module's name, for error messages */
   name: string
   /**
-   * its ports and signals. Of a `type`, the checks read only whether it is `'const logic'`; a
-   * signal of an interface's type has an object there
+   * its ports and signals. A constant has `type` `'const logic'`, or a type of an interface's
+   * package (an `SVType`) and a bigint `value`. RST-5 follows the members of a typed signal
    */
-  signals: Record<string, { direction?: string, type?: string | object, isReset?: ResetKind }>
+  signals: Record<string, { direction?: string, type?: string | object, isReset?: ResetKind, value?: unknown }>
   /** its interfaces, ports and instances both */
   interfaces: string[]
+  /**
+   * the types of its interfaces' typed signals, by `<interface>.<signal>`, so RST-5 follows their
+   * members as it follows a typed signal's
+   */
+  interfaceTypes?: Record<string, object>
   /** each submodule port that is a reset (`isReset`), and what the module binds to it */
   resetBindings: Array<{ instance: string, port: string, binding: string }>
   /** the flops the module lets go without an async reset (RST-5) */
@@ -50,6 +57,49 @@ const isAsync = (kind: ResetKind): boolean => kind === 'lowasync' || kind === 'h
 const isLow = (kind: ResetKind): boolean => kind === 'lowasync' || kind === 'lowsync'
 // register `ref` is `name`, or a member of it: `s.f` and `s.f.g` are under `s`
 const under = (ref: string, name: string): boolean => ref === name || ref.startsWith(`${name}.`)
+
+// The typed signal that register `ref` is, or is a member of: `word` for `word.head.kind`, or
+// `bus.word` for an interface's signal; undefined if it is in no typed signal
+function typedSignal (table: ModuleTable, ref: string): { name: string, type: SVType } | undefined {
+  const [first, second] = ref.split('.')
+  const own = table.signals[first]?.type
+  if (own instanceof SVType) return { name: first, type: own }
+  const member = second === undefined ? undefined : table.interfaceTypes?.[`${first}.${second}`]
+  if (member instanceof SVType) return { name: `${first}.${second}`, type: member }
+  return undefined
+}
+
+// The bits that register `ref`, in typed signal `sig`, takes: its lowest bit and its width.
+// Undefined for a member select that names no field, which lint reports.
+function bitsOf (sig: { name: string, type: SVType }, ref: string): { lsb: number, width: number } | undefined {
+  if (ref === sig.name) return { lsb: 0, width: sig.type.width }
+  try {
+    const { msb, lsb } = sig.type.range(ref.slice(sig.name.length + 1))
+    return { lsb, width: msb - lsb + 1 }
+  } catch {
+    return undefined
+  }
+}
+
+// The names among `names`, registers that a reset branch writes or that waivers name, that cover
+// every bit of register `ref`: one that `ref` is, or is a member of. Or, for a register of a type
+// of an interface's package, the names of its members, if together they take every bit of it:
+// every field of a struct, or any one member of a union, which takes all of its bits. Empty if
+// they don't cover it.
+function covering (table: ModuleTable, ref: string, names: string[]): string[] {
+  const whole = names.find((name) => under(ref, name))
+  if (whole !== undefined) return [whole]
+  const sig = typedSignal(table, ref)
+  const target = sig === undefined ? undefined : bitsOf(sig, ref)
+  if (sig === undefined || target === undefined) return []
+  const members = names.filter((name) => name.startsWith(`${ref}.`))
+  let bits = 0n
+  for (const name of members) {
+    const b = bitsOf(sig, name)
+    if (b !== undefined) bits |= ((1n << BigInt(b.width)) - 1n) << BigInt(b.lsb - target.lsb)
+  }
+  return bits === (1n << BigInt(target.width)) - 1n ? members : []
+}
 
 // A signal, a bit, part or member of one, or either inverted: the root signal's name, or
 // undefined for any other expression. `!rst_n`, `~(rst_q[1])` and `bus.PRESETn` are wiring, not
@@ -79,7 +129,7 @@ export function checkModule (table: ModuleTable, src: string): void {
   // variable or net declared in raw SV
   const isSignal = (id: string): boolean => {
     const signal = table.signals[id]
-    if (signal !== undefined) return signal.type !== 'const logic'
+    if (signal !== undefined) return signal.type !== 'const logic' && !(signal.type instanceof SVType && typeof signal.value === 'bigint')
     return table.interfaces.includes(id) || module.declared.has(id)
   }
 
@@ -152,13 +202,13 @@ export function checkModule (table: ModuleTable, src: string): void {
     const covered = blockResets.filter((r) => isAsync(r.kind)).flatMap(resetBy)
     const flops = new Set(block.writes.flatMap((w) => w.refs).filter((ref) => !block.locals.has(ref.split('.')[0] ?? ref)))
     for (const ref of flops) {
-      if (covered.some((name) => under(ref, name))) continue
-      const waiver = table.resetWaivers.find((w) => under(ref, w.register))
-      if (waiver !== undefined) {
-        waived.add(waiver.register)
+      if (covering(table, ref, covered).length > 0) continue
+      const waivers = covering(table, ref, table.resetWaivers.map((w) => w.register))
+      if (waivers.length > 0) {
+        for (const w of waivers) waived.add(w)
         continue
       }
-      const sync = blockResets.find((r) => !isAsync(r.kind) && resetBy(r).some((name) => under(ref, name)))
+      const sync = blockResets.find((r) => !isAsync(r.kind) && covering(table, ref, resetBy(r)).length > 0)
       let why = 'has no reset'
       if (sync !== undefined) why = `is reset only by ${sync.name}, a sync reset (${sync.kind})`
       else if (blockResets.length > 0) why = `isn't assigned in the reset branch of ${blockResets.map((r) => r.name).join(' or ')}`
