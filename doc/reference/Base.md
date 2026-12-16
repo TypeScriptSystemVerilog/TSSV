@@ -475,7 +475,7 @@ that reads a signal by hierarchical reference, and so needs a net of its width.
 
 `number`
 
-the width in bits
+the width in bits: a typed signal's is its type's
 
 ###### Throws
 

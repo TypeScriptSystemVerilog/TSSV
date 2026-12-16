@@ -14,8 +14,9 @@
  *         names Inner_d16, whose type its port has
  * Test 3: an interface whose signal has another interface's type includes that package's file,
  *         and a module drives the member from a port of the type
- * Test 4: widths: ports() gives a typed port's width, and a builder takes a member select's width,
- *         through a port, a signal or an interface member; a name that isn't a field throws
+ * Test 4: widths: ports() gives a typed port's width, as does signalWidth() to a typed signal or
+ *         port, here or in a submodule, and a builder takes a member select's width, through a
+ *         port, a signal or an interface member; a name that isn't a field throws
  * Test 5: bindings: the same type from two objects binds, as does a member select of the port's
  *         type, and createMissing copies the type; two different types, or a plain and a typed
  *         signal, throw
@@ -379,6 +380,15 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   check('Test 4: ports() gives a typed port its type\'s width', width('word') === 12 && width('kind_q') === 2, JSON.stringify(parse))
   const gen = new PacketGen().ports().interfaces[0].signals
   check('Test 4: ports() gives a typed interface signal its type\'s width', gen.find(s => s.name === 'word')?.width === 12, JSON.stringify(gen))
+
+  // signalWidth() takes a path of instance names, then a signal or port: no member select
+  const widths = (m: Module, paths: string[]): string => paths.map(p => `${p}:${m.signalWidth(p)}`).join(' ')
+  const own = widths(new PacketGen(), ['word', 'n'])
+  check('Test 4: signalWidth() gives a typed signal its type\'s width', own === 'word:12 n:8', own)
+  const portWidths = widths(new PacketParse(), ['word', 'kind_q', 'dest_q'])
+  check('Test 4: signalWidth() gives a typed port its type\'s width', portWidths === 'word:12 kind_q:2 dest_q:4', portWidths)
+  const sub = widths(new PacketTop(), ['u_gen.word', 'u_parse.kind_q', 'u_parse.dest_q'])
+  check('Test 4: signalWidth() gives a typed signal in a submodule its type\'s width', sub === 'u_gen.word:12 u_parse.kind_q:2 u_parse.dest_q:4', sub)
 
   const probe = (): Module => {
     const m = new Module({ name: 'WidthProbe' }, {

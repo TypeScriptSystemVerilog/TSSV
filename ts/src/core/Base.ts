@@ -1417,7 +1417,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * that reads a signal by hierarchical reference, and so needs a net of its width.
    * @param path the signal's name, after the instance names that lead to it: `chk.err_got` is
    * signal `err_got` of submodule `chk`
-   * @returns the width in bits
+   * @returns the width in bits: a typed signal's is its type's
    * @throws `<module>: <path>: <parent> has no submodule <instance>` or `<module>: <path>: <parent>
    * has no signal or port <name>` for a path that leads nowhere, and `<module>: <path> is an array`
    * @group Signals and ports
@@ -1435,7 +1435,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     const signal = at.IOs[name] ?? at.signals[name]
     if (signal === undefined) throw Error(`${this.name}: ${path}: ${at.name} has no signal or port ${name}`)
     if (signal.isArray !== undefined) throw Error(`${this.name}: ${path} is an array`)
-    return Number(signal.width ?? 1)
+    return sigWidth(signal)
   }
 
   /**
