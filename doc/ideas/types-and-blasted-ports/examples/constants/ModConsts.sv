@@ -16,7 +16,7 @@ module ModConsts (
   // depth = 16
   // macroConfig = sram_1rw
   // ------------------------------------------------------------------
-  /* verilator lint_off UNUSEDPARAM */
+  /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
   localparam bit          bypass = 1'b0;
   localparam int unsigned dataWidth = 32;
   localparam int unsigned depth = 16;

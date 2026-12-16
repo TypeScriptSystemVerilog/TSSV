@@ -7,7 +7,7 @@ package Stream_d8;
   typedef logic ready_t;
 endpackage
 
-/* verilator lint_off DECLFILENAME */
+/* verilator lint_off DECLFILENAME */  // the file is named after the package (LINT-3)
 interface Stream_d8_intf;
   Stream_d8::beat_t  beat;
   Stream_d8::ready_t ready;

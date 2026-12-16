@@ -14,7 +14,7 @@
 // dataWidth = 8
 // ------------------------------------------------------------------
 package PacketBus_d8;
-  /* verilator lint_off UNUSEDPARAM */
+  /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
   localparam int unsigned dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
 
@@ -41,7 +41,7 @@ package PacketBus_d8;
   } word_t;              // 12 bits
 endpackage
 
-/* verilator lint_off DECLFILENAME */
+/* verilator lint_off DECLFILENAME */  // the file is named after the package (LINT-3)
 interface PacketBus_d8_intf;
   PacketBus_d8::word_t word;
   logic                is_head;

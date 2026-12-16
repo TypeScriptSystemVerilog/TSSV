@@ -5,7 +5,7 @@
 // because a module may use none of them. Beside them is an enum type, the better form for a
 // choice among a few names.
 package Consts_d8;
-  /* verilator lint_off UNUSEDPARAM */
+  /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
   localparam int unsigned dataWidth = 8;
   localparam int unsigned depth = 16;
   localparam bit          bypass = 1'b1;
