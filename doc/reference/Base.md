@@ -1582,7 +1582,7 @@ instantiate another module as a submodule
 | `submodule` | [`Module`](#module) | `undefined` | the module to instantiate |
 | `bindings` | `Record`\<`string`, `string` \| [`Sig`](#sig) \| `bigint`\> | `undefined` | define the connections of the submodule: a port name to a parent signal, a bigint constant, or a parent interface instance's name |
 | `autoBind` | `boolean` | `true` | find signals in parent with matching name for signals that are not explicitly bound: each unbound port, and each unbound interface port, binds to the parent's port, signal or interface of the same name |
-| `createMissing` | `boolean` | `false` | with `autoBind`, an unbound port that matches nothing in the parent gets a new internal signal of the port's width and metadata, and an unbound interface port a new role-less local bundle. It never adds a parent port: to bring a submodule's bus out, give the parent a port of the same interface type and bind to it |
+| `createMissing` | `boolean` | `false` | with `autoBind`, an unbound port that matches nothing in the parent gets a new internal signal of the port's width and metadata, and an unbound interface port a new local bundle: a copy of the port, of the port's interface class, without its role. It never adds a parent port: to bring a submodule's bus out, give the parent a port of the same interface type and bind to it |
 | `autoWidthExtension` | `boolean` | `false` | extend a signal narrower than the input port it is bound to, instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign extended if it is signed and zero extended if not, binds to the port. Outputs aren't extended |
 
 ###### Returns
