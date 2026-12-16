@@ -291,7 +291,7 @@ tb_examples_sim: tsc
 # build runs once per testcase. A build also puts the configuration's DUT folder,
 # <DUT>/<testbench>/dut/<configuration>/, on the include path when it exists: the runner gave the
 # generator a buildDut. A failed run exits nonzero, as in tb_examples_sim.
-TB_REGRESSION_RUNNERS = test_SliceOrderTB test_SliceCycleTB test_SFIFOWaveTB test_loadBusTB
+TB_REGRESSION_RUNNERS = test_SliceOrderTB test_SliceCycleTB test_SFIFOWaveTB test_loadBusTB test_BridgeTableTB
 
 tb_regression_sim: tsc
 	cd ..; set -e; for r in $(TB_REGRESSION_RUNNERS); do node out/test/tb/$$r.js > /dev/null; done
