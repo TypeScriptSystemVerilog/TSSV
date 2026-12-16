@@ -2,8 +2,9 @@
  * Checks scripts/check-test-structure.mjs (doc/framework/testbench.md, "Three tiers") on fixture
  * trees, so that each way it can pass or fail is shown, not only that TSSV passes it:
  *
- *   - tier 1 and tier 2 may import a building block, LFSR, as tssv/lib/modules/LFSR, and tier 1 may
- *     also reach it by a relative import;
+ *   - tier 1 and tier 2 may import a building block, such as LFSR, as tssv/lib/modules/LFSR, and
+ *     tier 1 may also reach it by a relative import;
+ *   - tier 1 may import the Memory interface, which register blocks are built on, and no other;
  *   - each still fails on a file that imports another TSSV module, SFIFO, either way;
  *   - a tier-2 file may not import a project's own module either.
  *
@@ -48,8 +49,8 @@ function run (t1: string, prj?: string): { status: number | null, out: string } 
 
 const CLEAN = tier1('tssv/lib/core/TSSV')
 
-void test('tier 1 may import LFSR, a building block, by its package path or relatively', () => {
-  for (const spec of ['tssv/lib/modules/LFSR', 'tssv/lib/modules/LFSR/model', '../modules/LFSR/LFSR.js']) {
+void test('tier 1 may import a building block, by its package path or relatively', () => {
+  for (const spec of ['tssv/lib/modules/LFSR', 'tssv/lib/modules/LFSR/model', '../modules/LFSR/LFSR.js', 'tssv/lib/modules/CDCSynchronizer', 'tssv/lib/modules/AXI4Lite_to_Memory']) {
     const r = run(tier1(spec))
     assert.equal(r.status, 0, `${spec}: ${r.out}`)
     assert.ok(r.out.includes("PASS: TSSV's ts/src/tb/ (tier 1) import only the tiers below them"), r.out)
@@ -62,6 +63,16 @@ void test('tier 1 still may not import another TSSV module, by its package path 
     const r = run(tier1(spec))
     assert.equal(r.status, 1, `${spec}: ${r.out}`)
     assert.ok(r.out.includes(`FAIL: TSSV: ts/src/tb/Component.ts (tier 1) imports ${target}`), r.out)
+  }
+})
+
+void test('tier 1 may import the Memory interface, and no other', () => {
+  const memory = run(tier1('tssv/lib/interfaces/Memory'))
+  assert.equal(memory.status, 0, memory.out)
+  for (const spec of ['tssv/lib/interfaces/Memory2', 'tssv/lib/interfaces/AMBA/AMBA4/APB4/r0p0_0/APB4']) {
+    const r = run(tier1(spec))
+    assert.equal(r.status, 1, `${spec}: ${r.out}`)
+    assert.ok(r.out.includes(`FAIL: TSSV: ts/src/tb/Component.ts (tier 1) imports ${spec}`), r.out)
   }
 })
 
