@@ -354,6 +354,13 @@ in the module as `<svInterfaceName()> <instanceName> ()`, for connecting two sub
 
 ###### Throws
 
+`<module>.<instanceName>: interface <name> declares no signals, so it has no SV
+interface ...` for an interface with no signals, with a role or without: its file holds no
+`<svInterfaceName()>` to declare (types-and-blasted-ports spec §4.1). A module uses such an
+interface's types and constants through [usePackage](#usepackage)
+
+###### Throws
+
 `two different interfaces are named <name>: ...` if the module, or a module above or
 below it, already has an interface of that SV name that is another class or has other
 parameter values. One name is one definition, so two interfaces in one design may share a

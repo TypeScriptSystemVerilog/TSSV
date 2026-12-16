@@ -10,7 +10,8 @@
  *         the package with its constants, and the SV interface inside a DECLFILENAME waiver with
  *         its reason
  * Test 2: an interface with no parameter but `name` has no parameter comment, and no package
- * Test 3: an interface with no signals has the package and no SV interface
+ * Test 3: an interface with no signals, used through usePackage(), has the package and no SV
+ *         interface
  * Test 4: ports and local bundles, one declared in a view among them, name `<NAME>_intf`, and
  *         each module includes `<NAME>.sv`
  * Test 5: in a run that imports an SV file that sets a `timescale, the package sits inside a
@@ -20,11 +21,14 @@
  *         on it
  * Test 7: an interface with no constants and no types writes no package (#290): with signals,
  *         only its SV interface, still `<NAME>_intf`, in a DECLFILENAME waiver that names the file
- *         after the interface; with none, only its guard and parameter comment; and no
- *         TIMESCALEMOD waiver in a run that imports a timescale. One with types and no constants
- *         writes its package
+ *         after the interface; and no TIMESCALEMOD waiver in a run that imports a timescale.
+ *         One with types and no constants writes its package
  * Test 8: Verilator lints a design with a no-package interface under -Wall, with and without the
- *         timescaled import, and the guard-only file beside a module
+ *         timescaled import
+ * Test 9: an interface that declares no signals has no SV interface, so addInterface() throws on
+ *         it: as a local bundle, in a view, as an interface port, and as an interface port of a
+ *         module with noInterfacePorts, with constants or without. Its constants stay reachable
+ *         through usePackage() (Test 3)
  */
 import { Interface, Module, Expr, TSSV_ROOT, type NamedParameters } from 'tssv/lib/core/TSSV'
 import { Enum } from 'tssv/lib/core/Types'
@@ -36,6 +40,16 @@ import { spawnSync } from 'child_process'
 
 let passed = 0
 let failed = 0
+
+// The error a function throws, or '' if it throws none
+function thrown (f: () => unknown): string {
+  try {
+    f()
+  } catch (e) {
+    return (e as Error).message
+  }
+  return ''
+}
 
 function check (label: string, ok: boolean, detail?: string): void {
   if (ok) {
@@ -166,9 +180,9 @@ try {
 
   // ---- Test 3: no signals ------------------------------------------------------------------------
   const holder = new Module({ name: 'Holder' })
-  holder.addInterface('c', new Interface('consts', { width: 8 }))
+  holder.usePackage(new Interface('consts', { width: 8 }))
   const consts = emittedFiles(holder).get('consts_8.sv') ?? ''
-  check('Test 3: an interface with no signals has its package and no SV interface',
+  check('Test 3: an interface with no signals, used through usePackage(), has its package and no SV interface',
     /^package consts_8;$/m.test(consts) && /^endpackage$/m.test(consts) && !/\binterface\b|DECLFILENAME/.test(consts), consts)
 
   // ---- Test 4: ports and local bundles -----------------------------------------------------------
@@ -236,14 +250,6 @@ try {
   check('Test 7: the file keeps its name, wires.sv, and the module names wires_intf and includes it',
     [...wiresFiles.keys()].join(' ') === 'wires.sv WiresTop.sv' && /^\s*wires_intf w \(\);/m.test(wiresFiles.get('WiresTop.sv') ?? '') &&
       (wiresFiles.get('WiresTop.sv') ?? '').includes('`include "wires.sv"'), [...wiresFiles.keys()].join(' '))
-  const nothingHolder = new Module({ name: 'NothingHolder' })
-  nothingHolder.addInterface('n', new Interface('nothing', { name: 'nothing', mode: 'fast' }))
-  const nothingSV = emittedFiles(nothingHolder).get('nothing.sv') ?? ''
-  const nothingLines = lines(nothingSV)
-  check('Test 7: with no signals either, the file holds only its guard and parameter comment',
-    JSON.stringify(nothingLines.slice(nothingLines.indexOf('`ifndef DEF__nothing__'))) === JSON.stringify([
-      '`ifndef DEF__nothing__', '`define DEF__nothing__', RULE, '// Parameters', RULE, '// mode = fast', RULE, '`endif //!DEF__nothing__'
-    ]), nothingSV)
   const typedHolder = new Module({ name: 'TypedHolder' })
   const typed = new Interface('typed', { name: 'typed' }, undefined, { k: { width: 1 } })
   typed.types = { kind_e: new Enum('kind_e', 1, { A: 0, B: 1 }) }
@@ -266,13 +272,25 @@ try {
     check('Test 8: a module that instances an interface with no package lints clean', r1.ok, r1.out)
     const r2 = lint(wiresOut, 'WiresTopT')
     check('Test 8: so does the design with the timescaled import', r2.ok, r2.out)
-    writeFileSync(join(scratch, 'nothing.sv'), nothingSV)
-    writeFileSync(join(scratch, 'nothing_user.sv'), '`include "nothing.sv"\nmodule nothing_user (\n  input logic a,\n  output logic y\n);\n  assign y = a;\nendmodule\n')
-    const r3 = spawnSync('verilator', ['--lint-only', '-Wall', `+incdir+${scratch}`, join(scratch, 'nothing_user.sv')], { encoding: 'utf8' })
-    check('Test 8: the file with only its guard and parameter comment lints clean beside a module that includes it', r3.status === 0, `${r3.stdout}${r3.stderr}`)
   } else {
     console.log('SKIP: Verilator lints with no package (verilator not found)')
   }
+
+  // ---- Test 9: no signals, no SV interface to declare ----------------------------------------------
+  const noSignals = (what: string, add: (m: Module) => void, name: string): void => {
+    const msg = thrown(() => { add(new Module({ name: 'NoSignals' })) })
+    check(`Test 9: addInterface() throws on ${what}`, new RegExp(`^NoSignals\\.\\w+: interface ${name} declares no signals, so it has no SV interface, ` +
+      `${name}_intf, to declare \\(types-and-blasted-ports spec §4\\.1\\)\\. Use usePackage\\(\\) for its types and constants$`).test(msg), msg === '' ? 'did not throw' : msg)
+  }
+  noSignals('a local bundle of an interface with constants and no signals', m => m.addInterface('c', new Interface('consts', { width: 8 })), 'consts_8')
+  noSignals('a local bundle of an interface with neither constants, types nor signals',
+    m => m.addInterface('n', new Interface('nothing', { name: 'nothing', mode: 'fast' })), 'nothing')
+  noSignals('a local bundle declared in a view', m => { m.inView(['TSSV_SIM'], () => { m.addInterface('v', new Interface('consts', { width: 8 })) }) }, 'consts_8')
+  noSignals('an interface port', m => m.addInterface('p', new Interface('consts', { width: 8 }, 'inward')), 'consts_8')
+  noSignals('an interface port of a module with noInterfacePorts', m => {
+    m.setNoInterfacePorts()
+    m.addInterface('p', new Interface('consts', { width: 8 }, 'inward'))
+  }, 'consts_8')
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }

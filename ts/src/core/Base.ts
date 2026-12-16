@@ -676,6 +676,14 @@ function writesPackage (intf: Interface): boolean {
 }
 
 /**
+ * Whether `intf`'s file holds its SV interface, `<svInterfaceName()>`: only if it declares
+ * signals (types-and-blasted-ports spec §4.1)
+ */
+function writesSVInterface (intf: Interface): boolean {
+  return Object.keys(intf.signals).length > 0
+}
+
+/**
  * A parameter value as compact, readable text for a Verilog comment. An object's keys are sorted,
  * so the text is deterministic.
  */
@@ -903,10 +911,10 @@ function localparamBlock (declarations: readonly string[]): string {
  *   modports. It keeps the `_intf` name with no package, so the name doesn't change when a later
  *   parameter or type adds one.
  *
- * An interface with no package and no signals writes only its parameter comment, so its file
- * holds only that and its guard, and every include of it still resolves. Verilator wants each
- * declaration named as its file, and the SV interface isn't, so it sits inside a `DECLFILENAME`
- * waiver, whose justification says what the file is named after. Internal to emission:
+ * An interface with no signals has no SV interface, so {@link Module.addInterface} throws on it;
+ * a module reaches its file only through its package. Verilator wants each declaration named as
+ * its file, and the SV interface isn't, so it sits inside a `DECLFILENAME` waiver, whose
+ * justification says what the file is named after. Internal to emission:
  * `Module.writeSystemVerilogFiles()` writes it to the interface's own file.
  * @param waiveTimescale wrap the package, if there is one, in a `TIMESCALEMOD` waiver, for a run
  * that imports an SV file that sets a `` `timescale ``: Verilator flags a package compiled before
@@ -930,7 +938,7 @@ ${packageText}/* verilator lint_on TIMESCALEMOD */
 `
     }
   }
-  if (Object.keys(intf.signals).length === 0) return `${paramComment}${packageText}`
+  if (!writesSVInterface(intf)) return `${paramComment}${packageText}`
 
   const signalArray: string[] = []
   Object.keys(intf.signals).forEach((key) => {
@@ -1390,6 +1398,10 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @param _interface the type of interface to add
      * @returns the resulting interface for connecting to modules and add* primitives
      * @throws `<instanceName> interface already exists` if the module already has an interface of that name
+     * @throws `<module>.<instanceName>: interface <name> declares no signals, so it has no SV
+     * interface ...` for an interface with no signals, with a role or without: its file holds no
+     * `<svInterfaceName()>` to declare (types-and-blasted-ports spec §4.1). A module uses such an
+     * interface's types and constants through {@link usePackage}
      * @throws `two different interfaces are named <name>: ...` if the module, or a module above or
      * below it, already has an interface of that SV name that is another class or has other
      * parameter values. One name is one definition, so two interfaces in one design may share a
@@ -1410,6 +1422,10 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (this.interfaces[instanceName]) throw this.duplicateName(`${instanceName} interface already exists`, this.interfaceViews.get(instanceName))
     if (this.currentView !== undefined && _interface.role) {
       throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
+    }
+    if (!writesSVInterface(_interface)) {
+      throw Error(`${this.name}.${instanceName}: interface ${_interface.interfaceName()} declares no signals, so it has no SV interface, ` +
+        `${_interface.svInterfaceName()}, to declare (types-and-blasted-ports spec §4.1). Use usePackage() for its types and constants`)
     }
     this.recordDefinitions([{ key: `interface ${_interface.interfaceName()}`, item: _interface, path: [instanceName] }])
     if (this.currentView !== undefined) this.interfaceViews.set(instanceName, this.currentView)
