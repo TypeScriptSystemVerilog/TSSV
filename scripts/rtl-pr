@@ -110,7 +110,7 @@ walk=$(rtl_base "$ROOT" "$REPO" "$gen_base")
 between=""
 for s in "${skipped[@]}"; do
   read -r sp sb <<<"$s"
-  [ "$sp" != - ] || refuse "$sb, below $gref in its stack, has no open PR to show that it changes no DUT RTL. Open its PR, or stack $gref on main."
+  [ "$sp" != - ] || refuse "$sb, below $gref in its stack, has no open PR to show that it changes no DUT RTL. If it has merged, change $gref's base to main; if not, open its PR."
   state=$(rtl_check "$REPO" "$sp" "Generated RTL reviewed")
   [ "$state" = SUCCESS ] || refuse "#$sp ($sb), below $gref in its stack, has no rtl branch, and its \"Generated RTL reviewed\" check hasn't passed ($state), so it may change DUT RTL. Run scripts/rtl-pr on #$sp first: if #$sp changes DUT RTL, that gives it an rtl branch to compare with; if not, run this again once its check passes."
   note "#$sp ($sb) has no rtl branch and changes no DUT RTL, so this compares with the rtl branch below it"
