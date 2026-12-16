@@ -15,6 +15,12 @@
 // ------------------------------------------------------------------
 /* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
 package AXI_8_53_1024_8_withQOS_noREGION;
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned ADDR_WIDTH = 53;
+  localparam int unsigned DATA_WIDTH = 1024;
+  localparam int unsigned ID_WIDTH   = 8;
+  localparam int unsigned USER_WIDTH = 8;
+  /* verilator lint_on UNUSEDPARAM */
 endpackage
 /* verilator lint_on TIMESCALEMOD */
 
