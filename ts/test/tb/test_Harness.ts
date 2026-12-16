@@ -16,10 +16,13 @@
  *     load net per component port; a component whose memories differ in width, a cycleExact
  *     checker's two tables, gets load_data as wide as the widest (TSSV#225);
  *   - each memory loads in its component's domain;
- *   - bad registrations are refused.
+ *   - bad registrations are refused;
+ *   - a check made in simOnly() is marked so, and keeps its bit of `fail` (TSSV#232); a check in
+ *     another view, and memories or finish() in simOnly(), are refused. test_checkHarness.ts checks
+ *     the synthesizable harness, and tb_RecordStream_sources simulates a simulation-only check.
  */
 import TSSV, { type Module } from 'tssv/lib/core/TSSV'
-import { Harness, type Harness_Parameters } from 'tssv/lib/tb/Harness'
+import { Harness, SIM_VIEW, type Harness_Parameters } from 'tssv/lib/tb/Harness'
 import { type ComponentMemory, type PatternMemoryMode } from 'tssv/lib/tb/PatternMemory'
 import { RecordInjector } from 'tssv/lib/tb/RecordInjector'
 import { RecordChecker } from 'tssv/lib/tb/RecordChecker'
@@ -224,6 +227,45 @@ void test('bad registrations are refused', () => {
       'h: p: a reloaded component needs input load_en of 1 bits, got none'],
     ['a reloaded component whose memories differ in depth', () => new PartsHarness({ name: 'h', parts: [{ instance: 'p', component: new TwoDepths() }] }),
       'h: p: its memories differ in depth, so they can\'t share one load port']
+  ]
+  for (const [what, build, message] of refused) assert.throws(build, { message }, what)
+})
+
+/** A harness whose constructor calls `build`, with its protected helpers, and then `finish()` */
+class BuiltHarness extends Harness {
+  constructor (build: (h: BuiltHarness) => void, finish = true) {
+    super({ name: 'h' })
+    build(this)
+    if (finish) this.finish()
+  }
+
+  inSimOnly (build: () => void): void { this.simOnly(build) }
+  register (instance: string, component: RecordInjector): void { this.registerMemories(instance, component) }
+  end (): void { this.finish() }
+}
+
+void test('a check made in simOnly() is marked so, and fail has a bit for every check, in order', () => {
+  const h = new BuiltHarness(h => {
+    h.check('order', 'a')
+    h.inSimOnly(() => { h.check('hold', 'b') })
+    h.check('progress', 'c')
+  })
+  assert.deepEqual(h.checks.map(c => [c.name, c.simOnly]), [['order', false], ['hold', true], ['progress', false]])
+  assert.equal((h as unknown as { IOs: Record<string, { width?: number }> }).IOs.fail?.width, 3)
+})
+
+void test('what can\'t be simulation-only, or in another view, is refused', () => {
+  const refused: Array<[string, () => Harness, string]> = [
+    ['a check in another view', () => new BuiltHarness(h => { h.inView(['TSSV_XILINX'], () => { h.check('order', 'a') }) }),
+      'h: check order is in view TSSV_XILINX; a check is in every build, or in simOnly()'],
+    ['a check in either of two views', () => new BuiltHarness(h => { h.inView([SIM_VIEW, 'TSSV_FPV'], () => { h.check('order', 'a') }) }),
+      'h: check order is in view TSSV_SIM or TSSV_FPV; a check is in every build, or in simOnly()'],
+    ['a check in the default branch beside the simulation view', () => new BuiltHarness(h => { h.views({ [SIM_VIEW]: () => {}, default: () => { h.check('order', 'a') } }) }),
+      'h: check order is in the default branch beside TSSV_SIM; a check is in every build, or in simOnly()'],
+    ['pattern memories in simOnly()', () => new BuiltHarness(h => { h.inSimOnly(() => { h.register('inj_s', inj('preloaded')) }) }),
+      'h: inj_s: a component with pattern memories can\'t be in a view, simOnly()\'s included: every build of the harness has the same memories, and one load port for them'],
+    ['finish() in simOnly()', () => new BuiltHarness(h => { h.inSimOnly(() => { h.check('hold', 'a'); h.end() }) }, false),
+      'h: finish() is for every build, so it can\'t be called in a view, simOnly()\'s included']
   ]
   for (const [what, build, message] of refused) assert.throws(build, { message }, what)
 })
