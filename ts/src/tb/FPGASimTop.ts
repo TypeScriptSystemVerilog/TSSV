@@ -48,6 +48,8 @@ const hex = (n: number): string => `32'h${n.toString(16)}`
  * channels line up and in how late a response is taken.
  */
 export class FPGASimTop extends TSSV.Module {
+  /** A testbench top takes a `name`: the build and run scripts refer to it by name. */
+  static takesName = true
   constructor (params: FPGASimTop_Parameters) {
     super({ name: params.name })
     const { fpga } = params

@@ -33,6 +33,8 @@ import { SFIFO } from 'tssv/lib/modules/SFIFO'
 import { SRAM } from 'tssv/lib/modules/SRAM'
 import { shift } from 'tssv/lib/modules/shift'
 import { TwoClockRegFile } from 'tssv/lib/modules/TwoClockRegFile'
+import { FPGASimTop } from 'tssv/lib/tb/FPGASimTop'
+import { FPGATop } from 'tssv/lib/tb/FPGATop'
 import { Harness } from 'tssv/lib/tb/Harness'
 import { PatternMemory } from 'tssv/lib/tb/PatternMemory'
 import { recordLayout } from 'tssv/lib/tb/patternRecord'
@@ -156,7 +158,7 @@ check('Test 2: IpXactComponent uses its name as given', component.name === 'my_a
 // parameters type takes a name, which the compiler checks, and the class has opted in
 const xbarName: AXI4XBarParams['name'] = 'my_xbar'
 check('Test 2: AXI4XBar takes a name', AXI4XBar.takesName && xbarName === 'my_xbar')
-for (const cls of [Harness, SimTop, VectorPlayer, VectorChecker, RecordInjector, RecordChecker]) {
+for (const cls of [Harness, SimTop, FPGATop, FPGASimTop, VectorPlayer, VectorChecker, RecordInjector, RecordChecker]) {
   check(`Test 2: ${cls.name} takes a name`, cls.takesName)
 }
 const injector = new RecordInjector({ name: 'inj', fields: [{ name: 'data', width: 8 }], depth: 4, memory: 'reloaded' })
