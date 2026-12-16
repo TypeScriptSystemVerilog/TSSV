@@ -4,7 +4,7 @@
 `ifndef DEF__SFIFO_8_4_false_false_hd_2048_true__
 `define DEF__SFIFO_8_4_false_false_hd_2048_true__
 `ifdef USE_INCLUDES
-`include "SRAM_8_4_hd_2048_1r_1w_undefOnWrite_none.sv"
+`include "SFIFO_8_4_false_false_hd_2048_true_sram.sv"
 `endif //USE_INCLUDES
 
 module SFIFO_8_4_false_false_hd_2048_true (
@@ -110,7 +110,7 @@ module SFIFO_8_4_false_false_hd_2048_true (
       bypass_q <= push_data;
     end
 
-  SRAM_8_4_hd_2048_1r_1w_undefOnWrite_none u_sram (
+  SFIFO_8_4_false_false_hd_2048_true_sram u_sram (
       .clk(clk),
       .a_re(sram_re),
       .a_addr(rd_addr_inc),
