@@ -200,8 +200,8 @@ scripts/rtl-pr               # commit, push, and open or update the RTL PR
 It takes under a minute, most of it in running every test script. It:
 
 1. **Checks where `rtl/main` stands.** It refuses if the branch lacks the `main` commit that
-   `rtl/main` was generated from: merge `origin/main` first. A generator PR stacked on another
-   issue's branch is compared with that issue's `rtl/<P>` instead, when it has one.
+   `rtl/main` was generated from: merge `origin/main` first. A stacked generator PR is compared
+   instead with the `rtl/<P>` of the nearest PR below it that has one ("In a stack", below).
 2. **Regenerates `sv-examples/` from scratch** with `scripts/gen-sv --clean`, which deletes every
    file under a `dut/` folder first, so a configuration that the change removes shows as deleted.
    It refuses if a test script fails. Then `scripts/check-rtl.mjs` checks the files it would
@@ -217,6 +217,24 @@ It takes under a minute, most of it in running every test script. It:
    reviewers and links the RTL PR on the generator PR. After a new commit, it asks for a review
    again from those who asked for changes, and from those whose approval no longer holds (below).
    If the change no longer touches generated DUT RTL, it closes an open RTL PR.
+
+**In a stack** (§8), `scripts/rtl-pr` and `scripts/rtl-reviewed` choose the rtl branch to
+compare with in the same way, through `rtl_base` in `scripts/rtl-lib.sh`:
+- Starting at the generator PR's base branch, they walk down the stack, and take the `rtl/<P>`
+  of the first PR whose issue has one on origin. When the walk reaches `main`, they take
+  `rtl/main`.
+- A PR that changes no DUT RTL has no `rtl/<N>`, and needs none: don't push an unchanged one.
+  The walk skips it.
+- Every PR the walk skips must change no DUT RTL. Its "Generated RTL reviewed" check (below)
+  shows that: with no RTL PR, the check passes only when its regeneration matches the rtl branch
+  below it. If a skipped PR's check is pending or has failed, `scripts/rtl-pr` refuses and names
+  the PR. Run `scripts/rtl-pr` on that PR first: if it changes DUT RTL, that gives it an
+  `rtl/<P>`; if not, wait for its check to pass. `scripts/rtl-pr` also refuses when a branch in
+  the stack has no open PR, since then no check shows what that branch changes.
+- The RTL PR opens into the `rtl/<P>` found. When that PR merges, CI moves the RTL PR onto
+  `rtl/main` (below).
+
+`scripts/test-rtl-base` tests the walk, through both scripts, in a scratch repo.
 
 The RTL PR's description lists the *distinct changes*, made by `scripts/rtl-changes.mjs`. A
 generator change usually repeats across every configuration that uses the changed class, so the
@@ -250,7 +268,8 @@ GitHub's Files tab shows at most 300 files of a PR; past that, the list is what 
 reports. It regenerates the DUT RTL from the PR's merge commit, and `scripts/rtl-reviewed`
 decides:
 - **It passes** when the regenerated DUT files are the same as `rtl/main`'s, because the PR
-  changes no DUT RTL.
+  changes no DUT RTL. A stacked PR is compared with the rtl branch that `scripts/rtl-pr` would
+  choose ("In a stack", above).
 - **It also passes** when the RTL PR from `rtl/<N>` holds exactly those files at its head, and
   someone's approval holds by the rule above, with no request for changes since.
 - **Otherwise it fails** and says what's missing: an RTL PR (run `scripts/rtl-pr`), an RTL PR
@@ -401,9 +420,11 @@ still holds its commits, so decide by hand what to do with them.
 Start the body with the merge order, for example `**Stacked on #<parent-PR>**: merge that
 first.` Keep `Closes #<N>` in the body as usual. GitHub acts on it only when the PR merges
 into `main`, which it will once everything below it has merged ("Merge from the bottom up",
-below). `scripts/rtl-pr` compares a stacked PR's RTL with its parent's `rtl/<P>` and opens its RTL
-PR into `rtl/<P>`; CI moves it onto `rtl/main` when the parent's RTL lands (§5, "Showing the
-generated SV"). To diff testbench files against the parent, use
+below). `scripts/rtl-pr` compares a stacked PR's RTL with the `rtl/<P>` of the nearest PR below
+it that has one, or with `rtl/main`, and opens its RTL PR into that branch; CI moves it onto
+`rtl/main` when that PR's RTL lands. A PR in the stack that changes no DUT RTL needs no `rtl/<N>`
+of its own: the comparison skips it once its "Generated RTL reviewed" check has passed (§5,
+"Showing the generated SV", "In a stack"). To diff testbench files against the parent, use
 `scripts/gen-sv --base origin/<parent-branch>`.
 
 No `pull_request` trigger under `.github/workflows/` filters on the base branch, so CI runs
