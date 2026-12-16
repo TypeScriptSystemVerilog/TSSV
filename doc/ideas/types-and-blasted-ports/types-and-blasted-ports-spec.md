@@ -96,6 +96,11 @@ types or constants. The file holds, in order:
 - **If the interface declares signals, its SV interface, named `{NAME}_intf`,** with today's signals
   and modports. A signal can have one of the package's types, or another interface's.
 
+Each waiver carries its justification, as the SV guide's LINT-3 asks. In a run that imports an SV
+file that sets a `` `timescale ``, the package also sits inside a `TIMESCALEMOD` waiver: a package
+compiled before that file has no timescale, and Verilator flags it, where it didn't flag an
+interface.
+
 ```systemverilog
 `ifndef DEF__PacketBus_d8__                        // today's guard, after the generated header
 `define DEF__PacketBus_d8__
@@ -105,7 +110,7 @@ types or constants. The file holds, in order:
 // dataWidth = 8
 // ------------------------------------------------------------------
 package PacketBus_d8;                              // always: the interface's constants and types
-  /* verilator lint_off UNUSEDPARAM */
+  /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
   localparam int unsigned dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
   typedef enum logic [1:0] { READ = 2'd0, WRITE = 2'd1, DATA = 2'd2 } kind_e;
@@ -114,7 +119,7 @@ package PacketBus_d8;                              // always: the interface's co
   typedef union packed { head_t head; beat_t beat; } word_t;                     // 12 bits
 endpackage
 
-/* verilator lint_off DECLFILENAME */
+/* verilator lint_off DECLFILENAME */  // the file is named after the package (LINT-3)
 interface PacketBus_d8_intf;                         // only if the interface declares signals
   PacketBus_d8::word_t word;
   logic                is_head;
@@ -175,8 +180,8 @@ module includes only that one file.
   field with numbers (PARAM-4 of the TSSV coding style). The localparam gives the same value a
   name, for a module's own text (§5.2) and for hand-written SV, such as a testbench or an
   assertion.
-- **The localparams sit inside a `lint_off UNUSEDPARAM` waiver,** because Verilator's `-Wall`
-  flags a localparam, in a package or a module, that nothing uses.
+- **The localparams sit inside a `lint_off UNUSEDPARAM` waiver,** with its justification,
+  because Verilator's `-Wall` flags a localparam, in a package or a module, that nothing uses.
 - **Names must not clash.** TSSV refuses a parameter whose name is one of the package's types or
   enum members, or an SV keyword.
 - **A choice among a few names is better declared as an enum type** than as a string parameter.
@@ -645,8 +650,10 @@ None. The spike answered the two this spec had (§12):
 
 ## 12. What the spike found
 
-- **The existing tests.** On the prototype, `npx tsc`, `npx eslint .` and `runAllTests.sh` pass: 77
-  test scripts, then 78 with the spike's own. Of the 708 SV files the existing tests write, every
+- **The existing tests and CI's checks.** On the prototype, `npx tsc`, `npx eslint .` and
+  `runAllTests.sh` pass: 77 test scripts, then 78 with the spike's own. So do `npm run lint:sv`
+  (289 lint units), `check:generated-sv` (0 findings), `check:rtl-style` and
+  `check:port-contracts`. Of the 708 SV files the existing tests write, every
   change is the `{NAME}_intf` rename, the packages with their constants, the localparams in
   modules, or the parameter comment at the top of an interface's file. The code and tests that §8
   lists as naming an SV interface by hand follow the rename, and so does `FIR`'s spec table. The
@@ -657,6 +664,11 @@ None. The spike answered the two this spec had (§12):
   written by default.
 - **No two different modules share a name in TSSV's tests,** by the check of #122 run as a report.
   #122's reproducer still shows the problem it describes.
+- **CI's checks found three things,** each fixed on the prototype: LINT-3 wants a justification on
+  each new waiver; the hand-written APB testbench and the TSSV guide's quoted interface port
+  needed the rename; and a package compiled before an imported file that sets a `` `timescale ``
+  trips Verilator's `TIMESCALEMOD`, where an interface didn't (§4.1). `IpXactComponent`'s
+  examples import such files.
 - **A constant has no width of its own** (§4.3). The first prototype wrote a 64-bit seed as 57
   bits, its value's width, and Verilator flagged its use on a 64-bit port. Constants are now 32
   bits, 64 bits, or a multiple of 64.
