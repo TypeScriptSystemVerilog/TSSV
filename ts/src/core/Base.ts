@@ -5,7 +5,7 @@ import { basename, join } from 'path'
 import { type SVModuleHeader, parseSVModules, selectSVModule } from './SVModuleHeader.js'
 import { expandSVFileList, guardSVImport, importGuard } from './SVFileList.js'
 import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } from './ModuleCheck.js'
-import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
+import { type ContractManifest, type ModulePorts, type PortContract, type PortSignal, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
 import { SV_KEYWORDS, SVType, Enum, typeClosure } from './Types.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
@@ -195,6 +195,46 @@ function sigWidth (sig: baseSignal | undefined): number {
   if (sig === undefined) return 1
   if (sig.type instanceof SVType) return sig.type.width
   return Number(sig.width ?? 1)
+}
+
+/**
+ * A value as written into a signal of a type of an interface's package (types-and-blasted-ports
+ * spec §4.4): for an enum, the full name of the member whose value it is, such as
+ * `PacketBus_d8::READ`, since Verilator and slang reject `'0` or `2'd1` there; for a struct or
+ * union, only 0, written `'0`. A register's reset, a constant and a null view's tie are written
+ * with it.
+ * @param where what the value is for, such as `addRegister(kind_q)`, for error messages
+ * @param type the signal's type
+ * @param value the value
+ * @returns the text to write
+ * @throws `<where>: <value> is no member of <type>; its members are ...` for an enum value that
+ * no member has
+ * @throws `<where>: a signal of type <type> takes only 0, not <value>` for a struct or union
+ */
+function typedValue (where: string, type: SVType, value: bigint): string {
+  if (type instanceof Enum) {
+    const member = Object.entries(type.members).find(([, v]) => v === value)
+    if (member === undefined) {
+      const members = Object.entries(type.members).map(([name, v]) => `${name} = ${v}`).join(', ')
+      throw Error(`${where}: ${value} is no member of ${type.qualifiedName()}; its members are ${members}`)
+    }
+    return `${type.packageName()}::${member[0]}`
+  }
+  if (value !== 0n) throw Error(`${where}: a signal of type ${type.qualifiedName()} takes only 0, not ${value}`)
+  return "'0"
+}
+
+/** Whether a signal is a constant: a `const logic`, or a typed signal with a value ({@link Module.addConstSignal}) */
+function isConstant (sig: baseSignal & { value?: unknown }): boolean {
+  return sig.type === 'const logic' || (sig.type instanceof SVType && typeof sig.value === 'bigint')
+}
+
+/**
+ * How a message names a signal's type: as {@link declaredType} does, with `const` before a typed
+ * constant's
+ */
+function typeText (declName: string, sig: baseSignal & { value?: unknown }): string {
+  return `${isConstant(sig) && sig.type instanceof SVType ? 'const ' : ''}${declaredType(declName, sig.type)}`
 }
 
 /**
@@ -1237,10 +1277,12 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * An interface port's signals are tied or gathered by the directions its modport gives them;
    * the stub includes the interface's file, as the module's own file does.
    * @param options `ties`: the value each output is tied to; the default is 0. A key is a port's
-   *   name, or `<port>.<signal>` for an output signal of an interface port
-   * @throws `<module>: null view: ...` for a tie that names no output port. A tie on an
-   *   interface signal is checked when the null view is written, since the interface may be
-   *   added after this call
+   *   name, or `<port>.<signal>` for an output signal of an interface port. An enum output is tied
+   *   to the member whose value it is, by its full name, and a struct or union output takes only 0
+   *   (types-and-blasted-ports spec §4.4)
+   * @throws `<module>: null view: ...` for a tie that names no output port, or a typed output's
+   *   tie that its type doesn't take. A tie on an interface signal is checked when the null view
+   *   is written, since the interface may be added after this call
    * @example A stub with one output tied to 1
    * {@includeCode ../../doc-examples/core/setNullView.ts#example}
    *
@@ -1258,7 +1300,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   setNullView (options: { ties?: Record<string, bigint> } = {}): void {
     for (const port of Object.keys(options.ties ?? {})) {
       if (port.includes('.')) continue // an interface signal: checked when the null view is written
-      if (this.IOs[port]?.direction !== 'output') throw Error(`${this.name}: null view: ${port} is not an output port`)
+      const io = this.IOs[port]
+      if (io?.direction !== 'output') throw Error(`${this.name}: null view: ${port} is not an output port`)
+      if (io.type instanceof SVType) typedValue(`${this.name}: null view: ${port}`, io.type, options.ties?.[port] ?? 0n)
     }
     this.nullView = { ties: { ...options.ties } }
   }
@@ -1513,7 +1557,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @remarks
      * Each binding connects a submodule port to a parent signal or port (a string or `Sig`,
      * `inst.SIGNAL` included), to a bigint constant, which becomes a `const logic` signal of the
-     * port's width, or, for an interface port, to a parent interface instance. Every binding is
+     * port's width, or a constant of a typed port's type ({@link addConstSignal}), or, for an
+     * interface port, to a parent interface instance. Every binding is
      * checked here:
      *
      * - A signed signal binds only to a signed port. An unsigned signal on a signed port needs
@@ -1650,7 +1695,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (thisPort) {
         let thisBinding = bindings[port]
         if (typeof thisBinding === 'bigint') {
-          thisBinding = this.addConstSignal(undefined, thisBinding, (thisBinding < 0n), thisPort.type instanceof SVType ? sigWidth(thisPort) : thisPort.width)
+          thisBinding = thisPort.type instanceof SVType
+            ? this.addTypedConstant(undefined, thisBinding, false, thisPort.type, `${port} on ${submodule.name}`)
+            : this.addConstSignal(undefined, thisBinding, (thisBinding < 0n), thisPort.width)
           bindings[port] = thisBinding
         }
         const thisSig = this.findSignal(thisBinding, true, this.addSubmodule, true)
@@ -1662,8 +1709,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           if (describe(thisPort) !== describe(thisSig)) {
             throw Error(`${port} type mismatch on ${submodule.name}: the port is ${describe(thisPort)}, and ${thisBinding.toString()}, bound to it, is ${describe(thisSig)}`)
           }
-          // a typed signal is a variable, which binds as a logic does
-          if (!(this.bindingRules[thisPort.direction].includes('logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
+          // a typed signal is a variable, which binds as a logic does, and a typed constant as a const logic
+          if (!(this.bindingRules[thisPort.direction].includes(isConstant(thisSig) ? 'const logic' : 'logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
           continue
         }
         if (thisSig.isSigned && (thisPort.isSigned !== true)) {
@@ -2080,16 +2127,27 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * | `'highsync'` | `posedge clk` | `rst` |
      *
      * The clock's edge comes from its `isClock`. A `q` that is a `wire` or has no type becomes
-     * `logic`. `doc/framework/concepts.md` §6 has how the blocks are built.
+     * `logic`. A `q` of a type of an interface's package keeps it (types-and-blasted-ports spec
+     * §4.4): an enum `q` resets to the member whose value `resetVal` is, written by its full name,
+     * such as `PacketBus_d8::READ`, and a struct or union `q` resets only to 0. A signal `d` of a
+     * typed `q` has `q`'s type; a typed `d` into a plain `q` is taken as its bits.
+     * `doc/framework/concepts.md` §6 has how the blocks are built.
      * @param io the input/output of the register. With a reset, q resets to `resetVal` (default 0),
-     * written as `'0`, or as a literal sized to q
+     * written as `'0`, or as a literal sized to q, or for a typed q as above. Without `q`, the
+     * register is `<d>_q`, of `d`'s type or width
      * @returns return the q output signal
      * @throws `<signal> signal not found in addRegister()` for a `d`, `q`, `clk` or `reset` the
      * module doesn't have, or `<signal> array signal used as normal signal in addRegister()` for an array
      * @throws `<d>_q signal already exists` if `q` is omitted and `<d>_q` exists
      * @throws `addRegister(...) auto q naming only allowed when d is a simple signal, not an
      * expression` if `q` is omitted and `d` is an `Expr`
-     * @throws `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire` or untyped
+     * @throws `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
+     * untyped or a type of an interface's package
+     * @throws `addRegister(<q>): <d> is <a type or a plain signal>, not of <q>'s type <type>` for a
+     * signal `d` of a typed `q` that doesn't have `q`'s type
+     * @throws `addRegister(<q>): <value> is no member of <type>; ...` for an enum `q` whose
+     * `resetVal` no member has, or `addRegister(<q>): a signal of type <type> takes only 0, ...`
+     * for a struct or union `q` with a `resetVal` that isn't 0
      * @throws `<clk> is not a clock signal` or `<reset> is not a reset signal` for a `clk` without
      * `isClock` or a `reset` without `isReset`
      * @throws `addRegister(<q>): resetVal must be a bigint constant ...` for a `resetVal` that isn't a bigint
@@ -2108,25 +2166,37 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (io.q === undefined) {
         qName = `${io.d.toString()}_q`
         if (this.signals[qName] || this.IOs[qName]) throw this.duplicateName(`${qName} signal already exists`, this.signalViews.get(qName))
-        // q describes a different net from d, so it doesn't inherit d's attributes. It is a plain
-        // logic, of a typed d's width too
-        const { attributes: _dAttributes, ...dDef } = dSig
-        this.signals[qName] = dSig.type instanceof SVType ? { ...dDef, type: 'logic', width: dSig.type.width } : { ...dDef, type: 'logic' }
+        // q describes a different net from d, so it doesn't inherit d's attributes, nor a
+        // constant's value. A typed d's q keeps its type
+        const { attributes: _dAttributes, value: _dValue, ...dDef } = dSig as Signal
+        this.signals[qName] = dSig.type instanceof SVType ? dDef : { ...dDef, type: 'logic' }
         this.tagSignal(qName)
       }
     }
     if (io.q) {
       const qSig = this.findSignal(io.q, true, this.addRegister, true)
-      switch (qSig.type) {
-        case undefined:
-        case 'wire':
-          qSig.type = 'logic'
-          break
-        case 'reg':
-        case 'logic':
-          break
-        default:
-          throw Error(`${io.q.toString()} is unsupported signal type ${declaredType(io.q.toString(), qSig.type)}`)
+      if (qSig.type instanceof SVType && !isConstant(qSig)) {
+        // A typed q keeps its type (types-and-blasted-ports spec §4.4), and a signal d must have it
+        const qType = qSig.type
+        if ((typeof io.d === 'string') || (io.d.type === 'Sig')) {
+          const dSig = this.findSignal(io.d, true, this.addRegister, true)
+          if (!(dSig.type instanceof SVType) || dSig.type.qualifiedName() !== qType.qualifiedName()) {
+            const what = dSig.type instanceof SVType ? `of type ${dSig.type.qualifiedName()}` : `a plain ${sigWidth(dSig)}-bit signal`
+            throw Error(`addRegister(${io.q.toString()}): ${io.d.toString()} is ${what}, not of ${io.q.toString()}'s type ${qType.qualifiedName()}`)
+          }
+        }
+      } else {
+        switch (qSig.type) {
+          case undefined:
+          case 'wire':
+            qSig.type = 'logic'
+            break
+          case 'reg':
+          case 'logic':
+            break
+          default:
+            throw Error(`${io.q.toString()} is unsupported signal type ${typeText(io.q.toString(), qSig)}`)
+        }
       }
       qName = io.q
     }
@@ -2141,6 +2211,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (resetVal !== undefined && typeof resetVal !== 'bigint') {
       throw Error(`addRegister(${qName.toString()}): resetVal must be a bigint constant (SEQ-6: reset values must be constants)`)
     }
+    // A typed q's reset value must be one its type takes: checked here, so the error is the call's
+    const qType = this.findSignal(qName, false)?.type
+    if (qType instanceof SVType && io.reset !== undefined) typedValue(`addRegister(${qName.toString()})`, qType, io.resetVal ?? 0n)
     let resetSensitivity = ''
     let resetCondition = '#NONE#'
     if (io.reset) {
@@ -2501,7 +2574,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addSequentialAlways)
-      if (thisSig.type instanceof SVType) continue // a typed signal is already a variable
+      if (thisSig.type instanceof SVType && !isConstant(thisSig)) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -2511,7 +2584,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
       }
     }
     const clkSig = this.findSignal(io.clk, true, this.addRegister, true)
@@ -2576,7 +2649,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addCombAlways)
-      if (thisSig.type instanceof SVType) continue // a typed signal is already a variable
+      if (thisSig.type instanceof SVType && !isConstant(thisSig)) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -2586,7 +2659,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -2637,7 +2710,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addLatchAlways)
-      if (thisSig.type instanceof SVType) continue // a typed signal is already a variable
+      if (thisSig.type instanceof SVType && !isConstant(thisSig)) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -2647,7 +2720,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -2835,9 +2908,17 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @param value signal literal value. It's declared with a sized literal at the signal's width.
      * @param isSigned whether the signal is signed or not. A negative value is always signed
      * @param width bit width of the resulting signal. Default: the fewest bits that hold `value`
-     * ({@link Module.bitWidth})
+     * ({@link Module.bitWidth}). Or a type of an interface's package, which sets the width
+     * (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const
+     * PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, its value written as the name of the
+     * enum member that has it, and a struct or union constant takes only 0, written `'0`. Without
+     * a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0`
      * @returns the constant's signal
      * @throws `width:<width> is insufficient for value: <value>` for a `width` too narrow for `value`
+     * @throws `addConstSignal(<name>): <value> is no member of <type>; ...` for an enum value no
+     * member has, `addConstSignal(<name>): a signal of type <type> takes only 0, ...` for a
+     * struct or union value that isn't 0, or `addConstSignal(<name>): a constant of type <type>
+     * takes no isSigned` for a typed constant that is signed
      * @example An 8-bit constant
      * {@includeCode ../../doc-examples/core/addConstSignal.ts#example}
      *
@@ -2846,37 +2927,56 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * {@includeCode ../../../doc/examples/core/addConstSignal/ConstSignalExample.sv}
      * @group Signals and ports
      */
-  addConstSignal (name: string | undefined, value: bigint, isSigned: boolean = false, width: number | undefined = undefined): Sig {
+  addConstSignal (name: string | undefined, value: bigint, isSigned: boolean = false, width: number | SVType | undefined = undefined): Sig {
+    if (width instanceof SVType) return this.addTypedConstant(name, value, isSigned, width)
     const minWidth = this.bitWidth(value, isSigned)
     const resolvedWidth = (width === undefined) ? minWidth : width
     if (value < 0) isSigned = true
     if (resolvedWidth < minWidth) throw Error(`width:${resolvedWidth} is insufficient for value: ${value}`)
-    const autoNamed = name === undefined
-    name ??= this.bigintToSigName(value, isSigned, resolvedWidth)
+    const shared = this.sharedConstant(name ?? this.bigintToSigName(value, isSigned, resolvedWidth), name === undefined)
+    if (this.signals[shared] === undefined) {
+      this.signals[shared] = { type: 'const logic', value, isSigned, width: resolvedWidth }
+      this.tagSignal(shared)
+    }
+    return new Sig(shared)
+  }
+
+  // The name a constant is declared by in the current scope. A constant is shared by name; one
+  // declared in a view this scope can't see moves out to this scope if this scope encloses its
+  // view, and is copied, as <name>_v<k>, beside it if it was named automatically
+  private sharedConstant (name: string, autoNamed: boolean): string {
     const scope = this.signalViews.get(name)
     if (this.signals[name] !== undefined && scope !== undefined && !(this.currentView?.isWithin(scope) ?? false)) {
-      // A constant is shared by name, and this one was declared in a view this scope can't see
       if (this.currentView === undefined || scope.isWithin(this.currentView)) {
         // This scope encloses that view: the constant moves out to here, and is used wherever it's compiled
         if (this.currentView === undefined) this.signalViews.delete(name)
         else this.signalViews.set(name, this.currentView)
       } else if (autoNamed) {
         // A view beside it: a copy of its own, which is used wherever it's compiled
-        const base = name
         for (let k = 2; ; k++) {
-          name = `${base}_v${k}`
-          const copy = this.signalViews.get(name)
-          if (this.signals[name] === undefined || (copy !== undefined && (this.currentView?.isWithin(copy) ?? false))) break
+          const copy = `${name}_v${k}`
+          const copyScope = this.signalViews.get(copy)
+          if (this.signals[copy] === undefined || (copyScope !== undefined && (this.currentView?.isWithin(copyScope) ?? false))) return copy
         }
       } else {
         this.checkVisible(`signal ${name}`, scope, 'addConstSignal()')
       }
     }
-    if (this.signals[name] === undefined) {
-      this.signals[name] = { type: 'const logic', value, isSigned, width: resolvedWidth }
-      this.tagSignal(name)
+    return name
+  }
+
+  // A constant of a type of an interface's package, for addConstSignal(): its value is checked
+  // here, and written when the module is
+  private addTypedConstant (name: string | undefined, value: bigint, isSigned: boolean, type: SVType, where = `addConstSignal(${name ?? type.qualifiedName()})`): Sig {
+    if (isSigned) throw Error(`${where}: a constant of type ${type.qualifiedName()} takes no isSigned`)
+    const text = typedValue(where, type, value)
+    const auto = type instanceof Enum ? `const_${type.packageName()}_${text.split('::')[1]}` : `const_${type.packageName()}_${type.name}_0`
+    const shared = this.sharedConstant(name ?? auto, name === undefined)
+    if (this.signals[shared] === undefined) {
+      this.signals[shared] = { type, value }
+      this.tagSignal(shared)
     }
-    return new Sig(name)
+    return new Sig(shared)
   }
 
   /**
@@ -2925,7 +3025,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      */
   addAssign (io: { in: Expr, out: string | Sig }): Sig {
     const outSig = this.findSignal(io.out, true, this.addAssign, true)
-    if (outSig.type && !(outSig.type instanceof SVType) && (!(outSig.type === 'wire' || outSig.type === 'logic'))) {
+    if (isConstant(outSig) || (outSig.type && !(outSig.type instanceof SVType) && (!(outSig.type === 'wire' || outSig.type === 'logic')))) {
       throw Error(`${io.out.toString()} signal must be either wire or logic in assign statement`)
     }
     this.body += `  assign ${io.out.toString()} = ${io.in.toString()};\n`
@@ -2941,7 +3041,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits.
      * A signal input narrower than `out` is extended to it, with the input's signedness; one wider
      * than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input
-     * gives `default`, or all X.
+     * gives `default`, or all X. An `out` of a type of an interface's package keeps it: each signal
+     * input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`.
      *
      * @remarks
      * The mux is an `always_comb` block holding a `unique case` on `sel`, one item per input.
@@ -2950,8 +3051,11 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `<signal> signal not found in addMux()` for a `sel` or `out` signal the module doesn't
      * have, or `<signal> array signal used as normal signal in addMux()` for an array
      * @throws `<sel> signal does not have enough bits as Mux select, ...` for a `sel` signal too narrow
-     * @throws `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`, `wire` or untyped
+     * @throws `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
+     * `wire`, untyped or a type of an interface's package
      * @throws `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
+     * @throws `addMux(<out>): input <in> is <a type or a plain signal>, not of <out>'s type <type>`
+     * for a signal input of a typed `out` that doesn't have its type
      * @example A three-input multiplexer with a default
      * {@includeCode ../../doc-examples/core/addMux.ts#example}
      *
@@ -2972,18 +3076,23 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       }
     }
     const outSig = this.findSignal(io.out, true, this.addMux, true)
-    switch (outSig.type) {
-      case undefined:
-      case 'wire':
-        outSig.type = 'logic'
-        break
-      case 'reg':
-      case 'logic':
-        break
-      default:
-        throw Error(`${io.out.toString()} is unsupported signal type ${declaredType(io.out.toString(), outSig.type)}`)
+    // A typed out keeps its type: its default is all X, cast to the type, since an enum takes no
+    // plain value (types-and-blasted-ports spec §4.4), and each signal input must have the type
+    const outType = outSig.type instanceof SVType && !isConstant(outSig) ? outSig.type : undefined
+    if (outType === undefined) {
+      switch (outSig.type) {
+        case undefined:
+        case 'wire':
+          outSig.type = 'logic'
+          break
+        case 'reg':
+        case 'logic':
+          break
+        default:
+          throw Error(`${io.out.toString()} is unsupported signal type ${typeText(io.out.toString(), outSig)}`)
+      }
     }
-    let defaultString = `{${outSig.width}{1'bx}}`
+    let defaultString = outType !== undefined ? `${outType.qualifiedName()}'('x)` : `{${outSig.width}{1'bx}}`
     if (io.default) {
       defaultString = io.default.toString()
     }
@@ -2994,7 +3103,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       let rhExpr = `${input.toString()}`
       // A signal input narrower than out is extended to it (WIDTH-3); a wider one is an error.
       // An Expr input's width isn't known, so it's used as given.
-      if ((typeof input === 'string') || (input.type === 'Sig')) {
+      if (outType !== undefined && ((typeof input === 'string') || (input.type === 'Sig'))) {
+        const inSig = this.findSignal(input, true, this.addMux, true)
+        if (!(inSig.type instanceof SVType) || inSig.type.qualifiedName() !== outType.qualifiedName()) {
+          const what = inSig.type instanceof SVType ? `of type ${inSig.type.qualifiedName()}` : `a plain ${sigWidth(inSig)}-bit signal`
+          throw Error(`addMux(${io.out.toString()}): input ${input.toString()} is ${what}, not of ${io.out.toString()}'s type ${outType.qualifiedName()}`)
+        }
+      } else if ((typeof input === 'string') || (input.type === 'Sig')) {
         const inSig = this.findSignal(input, false)
         const inWidth = sigWidth(inSig)
         if (inSig !== undefined && inWidth > outWidth) {
@@ -3588,9 +3703,17 @@ ${caseAssignments}
         throw Error(`${this.name}: null view: ${key} is not an output signal of an interface port`)
       }
     }
-    const literal = (sig: { width: number, isSigned: boolean }, value: bigint): string => value === 0n
-      ? "'0"
-      : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
+    // A typed output's tie is a member's name, or '0 (types-and-blasted-ports spec §4.4)
+    const typeOf = (name: string): SVType | undefined => {
+      const [port, member] = name.split('.')
+      const type = member === undefined ? this.IOs[port].type : this.interfaces[port].signals[member]?.type
+      return type instanceof SVType ? type : undefined
+    }
+    const literal = (sig: PortSignal, value: bigint): string => {
+      const type = typeOf(sig.name)
+      if (type !== undefined) return typedValue(`${this.name}: null view: ${sig.name}`, type, value)
+      return value === 0n ? "'0" : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
+    }
     const assigns = signals.filter(sig => sig.direction === 'output')
       .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.name] ?? 0n)};`)
     const inputs = signals.filter(sig => sig.direction !== 'output').map(sig => sig.name)
@@ -3688,7 +3811,13 @@ endmodule
             valueString = ` = ${value.toString()}`
           }
         }
-        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${declaredTypeAndRange(`${this.name}.${key}`, thisSignal)} ${key}${arrayString}${valueString}`
+        let constPrefix = ''
+        if (thisSignal.type instanceof SVType && typeof thisSignal.value === 'bigint') {
+          // a typed constant (addConstSignal): its value is a member's name, or '0 (spec §4.4)
+          constPrefix = 'const '
+          valueString = ` = ${typedValue(`addConstSignal(${key})`, thisSignal.type, thisSignal.value)}`
+        }
+        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${constPrefix}${declaredTypeAndRange(`${this.name}.${key}`, thisSignal)} ${key}${arrayString}${valueString}`
       }
       return undefined
     }
@@ -3713,13 +3842,16 @@ endmodule
                 const reg = regs[key]
                 // console.log(reg)
                 // '0 for zero; otherwise a literal sized to the register (WIDTH-1). An unsized
-                // literal is a 32-bit integer, so a wider value gets a WIDTH warning.
+                // literal is a 32-bit integer, so a wider value gets a WIDTH warning. A typed
+                // register's is a member's name, or '0 (spec §4.4)
                 const resetVal = reg.resetVal ?? 0n
                 const qSig = this.findSignal(key, false)
                 const sign = qSig?.isSigned === true ? 's' : ''
-                const resetLiteral = resetVal === 0n
-                  ? "'0"
-                  : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
+                const resetLiteral = qSig?.type instanceof SVType
+                  ? typedValue(`addRegister(${key})`, qSig.type, resetVal)
+                  : resetVal === 0n
+                    ? "'0"
+                    : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
                 resetAssignments.push(`           ${key} <= ${resetLiteral};`)
               })
               resetString =
