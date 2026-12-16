@@ -954,6 +954,11 @@ endinterface
   return `${paramComment}${packageText}${interfaceText}`
 }
 
+// One plain port of a module with noInterfacePorts (types-and-blasted-ports spec §7.2): member
+// `member` of interface port `port`, written `<port>_<member>`, with the member's signal and its
+// direction in the port's modport
+interface BlastedPort { name: string, port: string, member: string, direction: PortDirection, signal: Signal }
+
 /** What {@link Module.usePackage} returns: the full names of what a package holds */
 export interface PackageRef {
   /**
@@ -1430,16 +1435,119 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   }
 
   /**
+   * Writes every interface port of this module as plain ports (types-and-blasted-ports spec §7),
+   * for a flow that can't take an interface port at a module's boundary: a module synthesized on
+   * its own, a Verilator top, or a tool that reads only plain ports.
+   *
+   * Each interface port `<port>`, with role `r`, becomes one plain port `<port>_<member>` per
+   * member that `r`'s modport lists, with the member's type and its direction in that modport. A
+   * member of a type of an interface's package stays one port, of that type. Inside, TSSV declares
+   * a local instance of the interface named `<port>`, and writes one assign per member: into the
+   * instance for an input, out of it for an output. So the module's own text, its bindings, its
+   * reset waivers and its port contracts keep naming `<port>.<member>`. A clock or reset member
+   * keeps its `isClock` or `isReset`, so the builders and the reset checks treat
+   * `<port>.<member>` as one.
+   *
+   * A class calls it in its constructor, for every object of the class, or the code that builds
+   * an object calls it for that one object. It must come before anything reads the module's
+   * ports: {@link addSubmodule} adding the module to a parent, {@link ports}, or
+   * {@link writeSystemVerilogFiles}. It can't be turned off.
+   *
+   * A parent that leaves such a port unbound, with `autoBind` off, writes each input member tied
+   * to 0 and each output member open, `.<port>_<member>()`, in its instance.
+   * @throws `<module>: setNoInterfacePorts() after the module's ports were read ...` once
+   * something has read them
+   * @example
+   * ```typescript
+   * class RegFile extends Module {
+   *   constructor () {
+   *     super({ name: 'RegFile' }, { clk: { direction: 'input', isClock: 'posedge' } })
+   *     this.addInterface('regs', new Memory({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }, 'inward'))
+   *     this.addBody('assign regs.READY = regs.RE || regs.WE;')   // names regs.<member> as before
+   *     this.setNoInterfacePorts()   // ports regs_ADDR, ..., regs_READY; inside, memory_bidi_32_16_intf regs ()
+   *   }
+   * }
+   * ```
+   * @group Signals and ports
+   */
+  setNoInterfacePorts (): void {
+    if (this.portsFixed) {
+      throw Error(`${this.name}: setNoInterfacePorts() after the module's ports were read, by addSubmodule(), ` +
+        'ports() or writeSystemVerilogFiles(); call it first, in the constructor or right after it (types-and-blasted-ports spec §7.1)')
+    }
+    this.blasted = true
+  }
+
+  /**
+   * Whether {@link setNoInterfacePorts} is on, so that the module writes its interface ports as
+   * plain ports
+   * @group Signals and ports
+   */
+  get noInterfacePorts (): boolean {
+    return this.blasted
+  }
+
+  /**
+   * The plain ports of a module with noInterfacePorts, or [] without it: for each interface port
+   * in declaration order, one per member of its modport in the modport's order, named
+   * `<port>_<member>`, with the member's signal and its direction in the modport.
+   * @throws `<module>: noInterfacePorts writes <port>.<member> as port <name>, but <name> is
+   * already ...` for a name the module already uses, which would clash in its SV
+   */
+  private blastedPorts (): BlastedPort[] {
+    if (!this.blasted) return []
+    const taken = new Map<string, string>()
+    for (const name of Object.keys(this.submodules)) taken.set(name, 'a submodule instance')
+    for (const name of Object.keys(this.interfaces)) taken.set(name, 'an interface instance')
+    for (const name of Object.keys(this.signals)) taken.set(name, 'a signal')
+    for (const name of Object.keys(this.IOs)) taken.set(name, 'a port')
+    const out: BlastedPort[] = []
+    for (const [port, intf] of Object.entries(this.interfaces)) {
+      if (intf.role === undefined) continue // a local bundle, not a port
+      const modport = intf.modports?.[intf.role]
+      if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${intf.role}`)
+      for (const [member, direction] of Object.entries(modport)) {
+        const signal = intf.signals[member]
+        if (signal === undefined) throw Error(`${this.name}.${port}: modport ${intf.role} names ${member}, which isn't a signal of ${intf.interfaceName()}`)
+        if (direction === 'inout') {
+          throw Error(`${this.name}.${port}: noInterfacePorts can't write ${member}, an inout of modport ${intf.role}: an assign carries one direction`)
+        }
+        const name = `${port}_${member}`
+        const what = taken.get(name)
+        if (what !== undefined) {
+          throw Error(`${this.name}: noInterfacePorts writes ${port}.${member} as port ${name}, but ${name} is already ${what}; ` +
+            'rename one of them (types-and-blasted-ports spec §7.5)')
+        }
+        taken.set(name, `the port of ${port}.${member}`)
+        out.push({ name, port, member, direction, signal })
+      }
+    }
+    return out
+  }
+
+  /**
    * This module's ports as seen from outside: its plain ports, in declaration order, then each
    * interface port with the signals of its modport, in the modport's order. A local interface
    * bundle (one without a role) is not a port. Wrappers that bring every port out, such as a
    * port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), are built from it.
+   *
+   * With {@link setNoInterfacePorts}, each interface port is its plain ports, `<port>_<member>`,
+   * after the module's own, and `blasted` says which interface port each came from. Reading the
+   * ports fixes them, so `setNoInterfacePorts()` can't come after it.
    * @returns the ports, each with its direction, width and signedness, and the full name of the
    * type of a port or signal of a type of an interface's package
    * @throws `<module>.<port>: no modport <role>` if an interface port's role names no modport
+   * @throws as {@link setNoInterfacePorts}'s ports do, for a name that clashes
    * @group Signals and ports
    */
   ports (): ModulePorts {
+    this.portsFixed = true
+    return this.boundary()
+  }
+
+  // The ports, as ports() gives them, without fixing them: a port contract reads them when it is
+  // declared, which may come before setNoInterfacePorts()
+  private boundary (): ModulePorts {
     // A typed port or signal carries its type's full name; the type sets its width
     const typeOf = (sig: baseSignal | undefined): { type?: string } => sig?.type instanceof SVType ? { type: sig.type.qualifiedName() } : {}
     const plain = Object.entries(this.IOs).map(([name, io]) =>
@@ -1449,6 +1557,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (intf.role === undefined) continue // a local bundle, not a port
       const modport = intf.modports?.[intf.role]
       if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${intf.role}`)
+      if (this.blasted) continue // its plain ports follow
       interfaces.push({
         port,
         type: intf.svInterfaceName(),
@@ -1456,7 +1565,15 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           ({ name, direction, width: sigWidth(intf.signals[name]), isSigned: intf.signals[name]?.isSigned === true, ...typeOf(intf.signals[name]) }))
       })
     }
-    return { plain, interfaces }
+    if (!this.blasted) return { plain, interfaces }
+    const blasted: NonNullable<ModulePorts['blasted']> = []
+    for (const b of this.blastedPorts()) {
+      plain.push({ name: b.name, direction: b.direction, width: sigWidth(b.signal), isSigned: b.signal.isSigned === true, ...typeOf(b.signal) })
+      const entry = blasted.find(e => e.port === b.port)
+      if (entry !== undefined) entry.members.push(b.member)
+      else blasted.push({ port: b.port, members: [b.member] })
+    }
+    return { plain, interfaces, blasted }
   }
 
   /**
@@ -1519,7 +1636,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   addNoCombinationalPathContract (from: string, to: string): void {
     if (this.currentView !== undefined) throw Error(`${this.name}: a port contract can't be declared in a view: ports are the same in every view`)
     const contract = { from, to }
-    resolveContract(this.name, this.ports(), contract)
+    resolveContract(this.name, this.boundary(), contract)
     if (this.contracts.some(c => c.from === from && c.to === to)) {
       throw Error(`${this.name}: ${contractText(contract)} is already declared`)
     }
@@ -1640,6 +1757,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     // Every name below the child joins the name records of this module and of each module above it
     this.recordDefinitions([...submodule.definitions].map(([key, { item, path }]) => ({ key, item, path: [instanceName, ...path] })))
     submodule.parents.push({ module: this, instance: instanceName })
+    // The parent's instance reads the child's ports, so setNoInterfacePorts() must come first
+    submodule.portsFixed = true
     const thisModule = {
       module: submodule,
       bindings
@@ -3559,6 +3678,7 @@ ${caseAssignments}
     // with usePackage(), by module name
     const allowedPackages = new Map<string, Set<string>>()
     const visit = (m: Module, where: string, usedBy?: string): void => {
+      m.portsFixed = true
       if (!meet(`module ${m.name}`, m, where)) return
       if (m.nullView !== undefined) nullViews.push(m)
       const submoduleFiles: string[] = []
@@ -3584,13 +3704,17 @@ ${caseAssignments}
         }
       }
       // The files of the packages the module uses: its interfaces', then those of the types on its
-      // ports and signals, found through each type's link, then those it declares
+      // ports and signals, found through each type's link, then those it declares, then those of
+      // the typed inputs it ties off on a blasted child's unbound interface port
       const interfaceFiles: string[] = []
       const packages: Array<[Interface, string]> = [
         ...Object.entries(m.interfaces).map(([inst, intf]): [Interface, string] => [intf, `${where}.${inst}`]),
         ...Object.entries({ ...m.IOs, ...m.signals }).flatMap(([sig, def]): Array<[Interface, string]> =>
           def?.type instanceof SVType ? [[typeOwner(def.type, `${m.name}.${sig}`), `${where}.${sig}`]] : []),
-        ...m.usedPackages.map((intf): [Interface, string] => [intf, `${where}.usePackage(${intf.interfaceName()})`])
+        ...m.usedPackages.map((intf): [Interface, string] => [intf, `${where}.usePackage(${intf.interfaceName()})`]),
+        ...Object.entries(m.submodules).flatMap(([inst, { module, bindings }]) => module.blastedPorts()
+          .filter(b => bindings[b.port] === undefined && b.direction === 'input')
+          .flatMap((b): Array<[Interface, string]> => b.signal.type instanceof SVType ? [[typeOwner(b.signal.type, `${module.name}.${b.name}`), `${where}.${inst}.${b.name}`]] : []))
       ]
       for (const [intf, at] of packages) {
         const file = visitInterface(intf, at, m.name)
@@ -3689,20 +3813,31 @@ ${caseAssignments}
   private nullViewSystemVerilog (): string {
     const ties = { ...this.nullView?.ties }
     const { plain, interfaces } = this.ports()
+    // With noInterfacePorts, an interface port's members are plain ports, but a tie still names
+    // `<port>.<member>`
+    const blasted = new Map(this.blastedPorts().map(b => [b.name, b]))
     const header = plain.map(({ name }) => {
+      const b = blasted.get(name)
+      if (b !== undefined) return `${b.direction} ${declaredTypeAndRange(`${this.name}.${name}`, b.signal)} ${name}`
       const io = this.IOs[name]
       if (io.isArray) throw Error(`${name}: Array IOs not supported`)
       return `${io.direction} ${declaredTypeAndRange(`${this.name}.${name}`, io)} ${name}`
     })
     for (const { port, type } of interfaces) header.push(`${type}.${this.interfaces[port].role} ${port}`)
-    // Every port signal, by the name the stub uses for it: `<port>` or `<port>.<signal>`
+    // Every port signal, by the name the stub uses for it, `<port>`, `<port>.<signal>` or a
+    // member's plain port `<port>_<member>`, and by the name a tie gives it, `<port>` or
+    // `<port>.<signal>`
+    const tieOf = (name: string): string => {
+      const b = blasted.get(name)
+      return b === undefined ? name : `${b.port}.${b.member}`
+    }
     const signals = [
-      ...plain,
-      ...interfaces.flatMap(({ port, signals }) => signals.map(sig => ({ ...sig, name: `${port}.${sig.name}` })))
+      ...plain.map(sig => ({ ...sig, tie: tieOf(sig.name) })),
+      ...interfaces.flatMap(({ port, signals }) => signals.map(sig => ({ ...sig, name: `${port}.${sig.name}`, tie: `${port}.${sig.name}` })))
     ]
     for (const key of Object.keys(ties)) {
       if (!key.includes('.')) continue
-      if (signals.find(sig => sig.name === key)?.direction !== 'output') {
+      if (signals.find(sig => sig.tie === key)?.direction !== 'output') {
         throw Error(`${this.name}: null view: ${key} is not an output signal of an interface port`)
       }
     }
@@ -3712,13 +3847,13 @@ ${caseAssignments}
       const type = member === undefined ? this.IOs[port].type : this.interfaces[port].signals[member]?.type
       return type instanceof SVType ? type : undefined
     }
-    const literal = (sig: PortSignal, value: bigint): string => {
-      const type = typeOf(sig.name)
-      if (type !== undefined) return typedValue(`${this.name}: null view: ${sig.name}`, type, value)
+    const literal = (sig: PortSignal & { tie: string }, value: bigint): string => {
+      const type = typeOf(sig.tie)
+      if (type !== undefined) return typedValue(`${this.name}: null view: ${sig.tie}`, type, value)
       return value === 0n ? "'0" : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
     }
     const assigns = signals.filter(sig => sig.direction === 'output')
-      .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.name] ?? 0n)};`)
+      .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.tie] ?? 0n)};`)
     const inputs = signals.filter(sig => sig.direction !== 'output').map(sig => sig.name)
     const sink = inputs.length === 0
       ? []
@@ -3763,6 +3898,7 @@ endmodule
     // construct IO definition
     const IOArray: string[] = []
     const signalArray: string[] = []
+    const blasted = this.blastedPorts()
     Object.keys(this.IOs).forEach((key) => {
       if (this.IOs[key].isArray) throw Error(`${key}: Array IOs not supported`)
       IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${declaredTypeAndRange(`${this.name}.${key}`, this.IOs[key])} ${key}`)
@@ -3785,7 +3921,16 @@ endmodule
                         IOArray.push(`${thisModports[name]} ${thisSignal.type || 'logic'}${signString} ${rangeString} ${name}`)
                     })
                     */
-          IOArray.push(`${thisInterface.svInterfaceName()}.${thisInterface.role} ${key}`)
+          if (this.blasted) {
+            // noInterfacePorts (types-and-blasted-ports spec §7.2): a plain port per member, and
+            // inside, a local instance with the port's name, which the assigns below connect
+            for (const b of blasted.filter(b => b.port === key)) {
+              IOArray.push(`${b.direction} ${declaredTypeAndRange(`${this.name}.${b.name}`, b.signal)} ${b.name}`)
+            }
+            signalArray.push(`${thisInterface.svInterfaceName()} ${key}()`)
+          } else {
+            IOArray.push(`${thisInterface.svInterfaceName()}.${thisInterface.role} ${key}`)
+          }
         } else {
           throw Error(`${thisInterface.name} has role/modport inconsistency`)
         }
@@ -3830,6 +3975,11 @@ endmodule
     }
     let signalString: string = `   ${signalArray.join(';\n   ')}`
     if (signalArray.length > 0) signalString += ';'
+    // noInterfacePorts: each member into its local instance, for an input, or out of it
+    if (blasted.length > 0) {
+      signalString += '\n   // noInterfacePorts: each interface port\'s members, into or out of its local instance\n' +
+        blasted.map(b => b.direction === 'input' ? `   assign ${b.port}.${b.member} = ${b.name};` : `   assign ${b.name} = ${b.port}.${b.member};`).join('\n')
+    }
 
     // one always_ff per clock, reset and enable
     const registers = (blocks: typeof this.rootRegisterBlocks): string => {
@@ -3893,8 +4043,20 @@ ${functionalAssigments.join('\n')}
       const thisSubmodule = this.submodules[moduleInstance]
       let paramsBind = ''
       const bindingsArray: string[] = []
+      const child = thisSubmodule.module
       for (const binding in thisSubmodule.bindings) {
+        if (child.blasted && child.interfaces[binding]?.role !== undefined) {
+          throw Error(`${this.name}: ${moduleInstance} binds ${binding}, an interface port of ${child.name}, which has noInterfacePorts; ` +
+            'binding it member by member is not built yet (TSSV #266)')
+        }
         bindingsArray.push(`        .${binding}(${thisSubmodule.bindings[binding].toString()})`)
+      }
+      // An interface port of a child with noInterfacePorts that this module leaves unbound: each
+      // input member tied to 0, each output left open, both written (types-and-blasted-ports spec §7.5)
+      for (const b of child.blastedPorts()) {
+        if (thisSubmodule.bindings[b.port] !== undefined) continue
+        const tie = b.signal.type instanceof SVType ? typedValue(`${this.name}: ${moduleInstance}.${b.name}'s tie`, b.signal.type, 0n) : "'0"
+        bindingsArray.push(b.direction === 'input' ? `        .${b.name}(${tie})` : `        .${b.name}()`)
       }
       const vParamsArray: string[] = []
       for (const p in thisSubmodule.module.verilogParams) {
@@ -4035,6 +4197,7 @@ endmodule
     for (const name of Object.keys(this.interfaces)) taken.set(name, 'an interface instance')
     for (const name of Object.keys(this.signals)) taken.set(name, 'a signal')
     for (const name of Object.keys(this.IOs)) taken.set(name, 'a port')
+    for (const b of this.blastedPorts()) taken.set(b.name, 'a port')
     const request = (this.constructor as typeof Module).localparams
     return localparamBlock(localparams(this.params, request, taken, this.name).map(l => l.declaration))
   }
@@ -4069,6 +4232,11 @@ endmodule
   private readonly parents: Array<{ module: Module, instance: string }> = []
   // The interfaces whose packages this module's own text names, declared with usePackage()
   private readonly usedPackages: Interface[] = []
+  // Set by setNoInterfacePorts(): the module writes its interface ports as plain ports
+  private blasted = false
+  // Set once the module's ports were read, by addSubmodule(), ports() or writeSystemVerilogFiles(),
+  // after which setNoInterfacePorts() throws
+  private portsFixed = false
 
   // The registers of the module's top level; a view scope keeps its own
   private readonly rootRegisterBlocks: Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> = {}

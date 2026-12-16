@@ -48,6 +48,7 @@ interface port with the signals of its modport, in the modport's order.
 | ------ | ------ | ------ |
 | <a id="plain"></a> `plain` | [`PortSignal`](#portsignal)[] | the plain ports, in declaration order |
 | <a id="interfaces"></a> `interfaces` | `object`[] | the interface ports: each one's name, SV type and modport signals |
+| <a id="blasted"></a> `blasted?` | `object`[] | for a module with `noInterfacePorts`, each interface port it writes as plain ports (types-and-blasted-ports spec §7.2): its name and the members of its modport, in order. The plain port of member `m` of port `p` is `p_m`, which `plain` lists; `interfaces` doesn't list `p` |
 
 ***
 

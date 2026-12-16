@@ -48,6 +48,17 @@ export interface ModulePorts {
     /** the signals of the port's modport, in the modport's order, with the directions it gives them */
     signals: PortSignal[]
   }>
+  /**
+   * for a module with `noInterfacePorts`, each interface port it writes as plain ports
+   * (types-and-blasted-ports spec §7.2): its name and the members of its modport, in order. The
+   * plain port of member `m` of port `p` is `p_m`, which `plain` lists; `interfaces` doesn't list `p`
+   */
+  blasted?: Array<{
+    /** the interface port's name in the module */
+    port: string
+    /** the members of its modport, each a plain port `<port>_<member>` */
+    members: string[]
+  }>
 }
 
 /**
@@ -93,25 +104,37 @@ function resolveEndpoint (module: string, ports: ModulePorts, c: PortContract, t
   if (m === null) return fail(`'${text}' isn't a port or port.signal, with an optional bit [i]`)
   const [, port, signal, bitText] = m
   let sig: PortSignal | undefined
+  // The plain port that stands for `port.signal`, for an interface port written as plain ports
+  let plainPort: string | undefined
   if (signal === undefined) {
     sig = ports.plain.find(p => p.name === port)
     if (sig === undefined) return fail(`there is no port ${port}`)
   } else {
-    const intf = ports.interfaces.find(i => i.port === port)
-    if (intf === undefined) return fail(`there is no interface port ${port}`)
-    sig = intf.signals.find(s => s.name === signal)
-    if (sig === undefined) return fail(`interface port ${port} has no signal ${signal}`)
+    const blasted = ports.blasted?.find(b => b.port === port)
+    if (blasted !== undefined) {
+      // An interface port written as plain ports: the endpoint is the member's plain port
+      if (!blasted.members.includes(signal)) return fail(`interface port ${port} has no signal ${signal}`)
+      plainPort = `${port}_${signal}`
+      sig = ports.plain.find(p => p.name === plainPort)
+      if (sig === undefined) return fail(`there is no port ${plainPort} for ${port}.${signal}`)
+    } else {
+      const intf = ports.interfaces.find(i => i.port === port)
+      if (intf === undefined) return fail(`there is no interface port ${port}`)
+      sig = intf.signals.find(s => s.name === signal)
+      if (sig === undefined) return fail(`interface port ${port} has no signal ${signal}`)
+    }
   }
   const name = signal === undefined ? port : `${port}.${signal}`
   if (sig.direction !== want) fail(`${name} is an ${sig.direction}; a contract runs from an input to an output`)
+  const at = plainPort !== undefined ? { port: plainPort } : { port, signal }
   if (bitText === undefined) {
     if (sig.width > 1) fail(`${name} is ${sig.width} bits wide; name one bit, as ${name}[i]`)
-    return { port, signal, width: 1 }
+    return { ...at, width: 1 }
   }
   const bit = Number(bitText)
   if (sig.width === 1) fail(`${name} is 1 bit wide; name it without [${bit}]`)
   if (bit >= sig.width) fail(`${name} has bits ${sig.width - 1} to 0, so it has no bit ${bit}`)
-  return { port, signal, bit, width: sig.width }
+  return { ...at, bit, width: sig.width }
 }
 
 /**

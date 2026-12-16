@@ -435,6 +435,70 @@ this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`)  // PacketBu
 this.addBody(`assign k = ${p.ref('kind_e')}'(raw);`)                 // PacketBus_d8::kind_e'(raw)
 ```
 
+##### setNoInterfacePorts()
+
+```ts
+setNoInterfacePorts(): void;
+```
+
+Writes every interface port of this module as plain ports (types-and-blasted-ports spec §7),
+for a flow that can't take an interface port at a module's boundary: a module synthesized on
+its own, a Verilator top, or a tool that reads only plain ports.
+
+Each interface port `<port>`, with role `r`, becomes one plain port `<port>_<member>` per
+member that `r`'s modport lists, with the member's type and its direction in that modport. A
+member of a type of an interface's package stays one port, of that type. Inside, TSSV declares
+a local instance of the interface named `<port>`, and writes one assign per member: into the
+instance for an input, out of it for an output. So the module's own text, its bindings, its
+reset waivers and its port contracts keep naming `<port>.<member>`. A clock or reset member
+keeps its `isClock` or `isReset`, so the builders and the reset checks treat
+`<port>.<member>` as one.
+
+A class calls it in its constructor, for every object of the class, or the code that builds
+an object calls it for that one object. It must come before anything reads the module's
+ports: [addSubmodule](#addsubmodule) adding the module to a parent, [ports](#ports), or
+[writeSystemVerilogFiles](#writesystemverilogfiles). It can't be turned off.
+
+A parent that leaves such a port unbound, with `autoBind` off, writes each input member tied
+to 0 and each output member open, `.<port>_<member>()`, in its instance.
+
+###### Returns
+
+`void`
+
+###### Throws
+
+`<module>: setNoInterfacePorts() after the module's ports were read ...` once
+something has read them
+
+###### Example
+
+```typescript
+class RegFile extends Module {
+  constructor () {
+    super({ name: 'RegFile' }, { clk: { direction: 'input', isClock: 'posedge' } })
+    this.addInterface('regs', new Memory({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }, 'inward'))
+    this.addBody('assign regs.READY = regs.RE || regs.WE;')   // names regs.<member> as before
+    this.setNoInterfacePorts()   // ports regs_ADDR, ..., regs_READY; inside, memory_bidi_32_16_intf regs ()
+  }
+}
+```
+
+##### noInterfacePorts
+
+###### Get Signature
+
+```ts
+get noInterfacePorts(): boolean;
+```
+
+Whether [setNoInterfacePorts](#setnointerfaceports) is on, so that the module writes its interface ports as
+plain ports
+
+###### Returns
+
+`boolean`
+
 ##### ports()
 
 ```ts
@@ -445,6 +509,10 @@ This module's ports as seen from outside: its plain ports, in declaration order,
 interface port with the signals of its modport, in the modport's order. A local interface
 bundle (one without a role) is not a port. Wrappers that bring every port out, such as a
 port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), are built from it.
+
+With [setNoInterfacePorts](#setnointerfaceports), each interface port is its plain ports, `<port>_<member>`,
+after the module's own, and `blasted` says which interface port each came from. Reading the
+ports fixes them, so `setNoInterfacePorts()` can't come after it.
 
 ###### Returns
 
@@ -457,31 +525,9 @@ type of a port or signal of a type of an interface's package
 
 `<module>.<port>: no modport <role>` if an interface port's role names no modport
 
-##### signalWidth()
-
-```ts
-signalWidth(path): number;
-```
-
-The width of a signal or plain port of this module, or of one inside its hierarchy. For code
-that reads a signal by hierarchical reference, and so needs a net of its width.
-
-###### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `path` | `string` | the signal's name, after the instance names that lead to it: `chk.err_got` is signal `err_got` of submodule `chk` |
-
-###### Returns
-
-`number`
-
-the width in bits: a typed signal's is its type's
-
 ###### Throws
 
-`<module>: <path>: <parent> has no submodule <instance>` or `<module>: <path>: <parent>
-has no signal or port <name>` for a path that leads nowhere, and `<module>: <path> is an array`
+as [setNoInterfacePorts](#setnointerfaceports)'s ports do, for a name that clashes
 
 ##### addNoCombinationalPathContract()
 
