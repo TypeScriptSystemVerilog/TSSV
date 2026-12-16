@@ -18,7 +18,7 @@ module adderComponent_lint_top (
   output logic Init0_PSLVERR,
   input  logic Init0_PCLKEN
 );
-  APB_16_32 Init0_bus ();
+  APB_16_32_intf Init0_bus ();
   assign Init0_bus.PCLK = Init0_PCLK;
   assign Init0_bus.PRESETn = Init0_PRESETn;
   assign Init0_bus.PADDR = Init0_PADDR;

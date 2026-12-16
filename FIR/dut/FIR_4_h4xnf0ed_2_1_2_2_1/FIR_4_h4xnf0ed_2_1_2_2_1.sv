@@ -12,9 +12,9 @@
 module FIR_4_h4xnf0ed_2_1_2_2_1 (
     input logic clk,
     input logic rst_b,
-    AXI4Stream_32_4_0_4.inward s_axis,
-    AXI4Stream_32_4_0_4.outward m_axis,
-    memory_bidi_32_32.inward regs
+    AXI4Stream_32_4_0_4_intf.inward s_axis,
+    AXI4Stream_32_4_0_4_intf.outward m_axis,
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------

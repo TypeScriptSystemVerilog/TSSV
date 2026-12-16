@@ -13,7 +13,7 @@ module FIR_42_32qzp3qp_32_8_4_9_2_coeffRegs (
     output logic signed [31:0] COEFF_1,
     output logic signed [31:0] COEFF_2,
     output logic signed [31:0] COEFF_3,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------

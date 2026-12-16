@@ -11,7 +11,7 @@ module FIR_4_h4xnf0ed_2_1_2_2_1_coeffRegs (
     input logic rst_b,
     output logic signed [1:0] COEFF_0,
     output logic signed [1:0] COEFF_1,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------

@@ -14,7 +14,7 @@ module MidA (
     output logic [7:0] a_q,
     input logic [15:0] b_d,
     output logic [15:0] b_q,
-    memory_rd_only_32_32.inward mem
+    memory_rd_only_32_32_intf.inward mem
 );
 
   // ------------------------------------------------------------------

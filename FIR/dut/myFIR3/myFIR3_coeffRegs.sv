@@ -22,7 +22,7 @@ module myFIR3_coeffRegs (
     output logic signed [7:0] COEFF_10,
     output logic signed [7:0] COEFF_11,
     output logic signed [7:0] COEFF_12,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------

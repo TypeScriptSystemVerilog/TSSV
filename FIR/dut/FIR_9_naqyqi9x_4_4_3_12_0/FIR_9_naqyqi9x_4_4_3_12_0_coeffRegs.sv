@@ -12,7 +12,7 @@ module FIR_9_naqyqi9x_4_4_3_12_0_coeffRegs (
     output logic signed [3:0] COEFF_0,
     output logic signed [3:0] COEFF_1,
     output logic signed [3:0] COEFF_2,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------
