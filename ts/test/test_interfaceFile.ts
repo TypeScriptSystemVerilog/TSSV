@@ -8,7 +8,8 @@
  *         the empty package, and the SV interface inside a DECLFILENAME waiver with its reason
  * Test 2: an interface with no parameter but `name` has no parameter comment
  * Test 3: an interface with no signals has the package and no SV interface
- * Test 4: ports and local bundles name `<NAME>_intf`, and each module includes `<NAME>.sv`
+ * Test 4: ports and local bundles, one declared in a view among them, name `<NAME>_intf`, and
+ *         each module includes `<NAME>.sv`
  * Test 5: in a run that imports an SV file that sets a `timescale, the package sits inside a
  *         TIMESCALEMOD waiver with its reason, and in a run without one it doesn't
  * Test 6: Verilator lints both designs clean under -Wall, and the file of the interface with no
@@ -138,6 +139,10 @@ try {
     `${files.get('Src.sv') ?? ''}${files.get('Snk.sv') ?? ''}`)
   check('Test 4: a local bundle names pkt_intf', decl('Top.sv', /^\s*pkt_intf b \(\);/m), files.get('Top.sv'))
   check('Test 4: each module includes pkt.sv', ['Src.sv', 'Snk.sv', 'Top.sv'].every(f => decl(f, /`include "pkt\.sv"/)))
+  const viewed = new Module({ name: 'Viewed' })
+  viewed.inView(['TSSV_SIM'], () => { viewed.addInterface('vb', new PacketBus(BUS)) })
+  const viewedSV = emittedFiles(viewed).get('Viewed.sv') ?? ''
+  check('Test 4: a local bundle declared in a view names pkt_intf', /`ifdef TSSV_SIM\s+pkt_intf vb \(\);/.test(viewedSV), viewedSV)
 
   // ---- Test 5: the TIMESCALEMOD waiver -----------------------------------------------------------
   const out = join(scratch, 'timescaled')
