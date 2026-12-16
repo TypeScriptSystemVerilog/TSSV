@@ -15,7 +15,7 @@ Implements a parameterized **Finite Impulse Response (FIR) digital filter**. Inp
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | derived | Module name. Derived from the other parameters when omitted |
+| `name` | `string` | derived | Module name, as given; it also names the coefficient register block, `<name>_coeffRegs`. Derived from the other parameters when omitted. The class opts in to `name` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)) |
 | `numTaps` | `number` | — | Number of filter taps and coefficient registers; a positive integer (required) |
 | `coefficients` | `bigint[]` | `0n` per tap | Reset value of each coefficient register, tap 0 first. Taps past the end of the list reset to `0n` |
 | `coefficientsWidth` | `IntRange<2,32>` | `32` | Coefficient register width; coefficients are signed |

@@ -213,17 +213,16 @@ export class SFIFO extends Module {
     this.addRegister({ d: 'head_from_bypass_nxt', clk: 'clk', reset: 'rst_n', q: 'head_from_bypass_q' })
     this.addAssign({ in: new Expr('head_from_bypass_q ? bypass_q : sram_rdata'), out: 'pop_data' })
 
-    const sramName = `${this.name}_sram`
     if (simult) {
       this.addSubmodule('u_sram',
-        new SRAM({ name: sramName, ...sramParams, ports: '1r_1w' }),
+        new SRAM({ ...sramParams, ports: '1r_1w' }),
         { clk: 'clk', a_re: 'sram_re', a_addr: 'rd_addr_inc', a_data_out: 'sram_rdata', b_we: 'push_fire', b_addr: 'wr_addr_q', b_data_in: 'push_data' })
     } else {
       // push and pop are exclusive, so a push write and a prefetch read never share a cycle
       this.addSignal('sram_addr', { width: addrWidth })
       this.addAssign({ in: new Expr('push_fire ? wr_addr_q : rd_addr_inc'), out: 'sram_addr' })
       this.addSubmodule('u_sram',
-        new SRAM({ name: sramName, ...sramParams, ports: '1rw' }),
+        new SRAM({ ...sramParams, ports: '1rw' }),
         { clk: 'clk', a_re: 'sram_re', a_we: 'push_fire', a_addr: 'sram_addr', a_data_in: 'push_data', a_data_out: 'sram_rdata' })
     }
   }

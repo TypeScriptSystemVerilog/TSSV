@@ -17,11 +17,12 @@ Defined in `shift_Parameters extends TSSVParameters`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | `shift_<dataWidth>_<isSigned>_<shift_direct>_<shift_val>` | Module name. If omitted, TSSV derives it from the other parameters, defaults included. |
 | `dataWidth` | `IntRange<1, 256>` | — | Bit width of `data_in` |
 | `shift_val` | `IntRange<1, 256>` | — | The number of places to shift. A right shift needs it below `dataWidth`. |
 | `shift_direct?` | `'left' \| 'right'` | `'right'` | Shift direction |
 | `isSigned?` | `'signed' \| 'unsigned'` | `'unsigned'` | Whether `data_in` holds a two's-complement value. Only a right shift depends on it, but it is part of the derived name for either direction. |
+
+The module takes no `name`: TSSV derives its module name from the parameters, defaults included, `shift_<dataWidth>_<isSigned>_<shift_direct>_<shift_val>` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 The constructor rejects a `dataWidth` or `shift_val` that isn't an integer from 1 to 256, a `shift_direct` or `isSigned` outside its type, and a right shift with `shift_val` of `dataWidth` or more, which would leave `data_out` constant, or only the sign bit.
 

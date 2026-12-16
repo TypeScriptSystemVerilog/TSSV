@@ -66,6 +66,7 @@ void test('writeSystemVerilogFiles writes <name>.contracts.json, with an open wr
 
 void test('a module without contracts writes no manifest', () => {
   class Plain extends Module {
+    static takesName = true
     constructor () {
       super({ name: 'plain_no_contracts' }, { a: { direction: 'input' }, y: { direction: 'output' } })
       this.addBody('assign y = a;')

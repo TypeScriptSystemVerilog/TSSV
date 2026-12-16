@@ -202,11 +202,12 @@ check('a derived name is a legal SV identifier, without the file path',
 check('every ROM above has its own derived name, with a hash of its contents',
   new Set(tbConfigs.map(c => c.name)).size === tbConfigs.length &&
   tbConfigs.every(c => /^ROM_[0-9a-z]{8}_\d+_(big|little)_default$/.test(c.name)))
-check('an explicit name is used as given', new ROM({ name: 'my_rom', dataWidth: 8, ROMContents: [1, 2] }).name === 'my_rom')
+expectThrow('a name is refused: ROM takes none (#179)',
+  () => new ROM({ name: 'my_rom', dataWidth: 8, ROMContents: [1, 2] } as unknown as ROM_Parameters), 'ROM: got name "my_rom", but the class takes no name')
 const rebuilt = new ROM({ ...testMem1.params, name: undefined })
 check('a ROM rebuilt from its params gets the same name and SV',
   rebuilt.name === testMem1.name && moduleSV(rebuilt) === moduleSV(testMem1))
-const svHd = moduleSV(new ROM({ name: 'ROM_hd', dataWidth: 8, ROMContents: [1, 2, 3], macroConfig: 'hd' }))
+const svHd = moduleSV(new ROM({ dataWidth: 8, ROMContents: [1, 2, 3], macroConfig: 'hd' }))
 check('the parameter comment gives macroConfig, and the word count for the contents',
   svHd.includes('// macroConfig = hd') && /\/\/ ROMContents = 3 words, hash [0-9a-z]{8}, in rom_read/.test(svHd))
 const hash1 = testMem1.name.split('_')[1] ?? ''
@@ -215,15 +216,15 @@ check(`${testMem1.name}: the parameter comment gives the hash in the derived nam
 
 // ============================================ contents the constructor rejects (TSSV guide PARAM-5)
 console.log('rejected contents')
-expectThrow('no entries', () => new ROM({ name: 'r', dataWidth: 8, ROMContents: [] }), 'ROMContents has no entries')
-expectThrow('only blank lines', () => new ROM({ name: 'r', dataWidth: 8, ROMContents: initFile('blank', ['', ' _ ', '']) }), 'ROMContents has no entries')
-expectThrow('a missing file', () => new ROM({ name: 'r', dataWidth: 8, ROMContents: 'ts/test/no_such_rom_file.txt' }), "can't read ROMContents file 'ts/test/no_such_rom_file.txt'")
-expectThrow('an entry that is no literal', () => new ROM({ name: 'r', dataWidth: 8, ROMContents: initFile('bad_literal', ['0x12', '0xZZ']) }), "can't parse ROMContents line 2: '0xZZ'")
-expectThrow('a decimal above 9 bits', () => new ROM({ name: 'r', dataWidth: 9, ROMContents: [0, 512] }), 'ROMContents entry 1 (512) doesn\'t fit in 9 bits')
-expectThrow('a decimal below 9 bits', () => new ROM({ name: 'r', dataWidth: 9, ROMContents: [-257] }), 'ROMContents entry 0 (-257) doesn\'t fit in 9 bits')
-expectThrow('a hex entry wider than the word', () => new ROM({ name: 'r', dataWidth: 8, ROMContents: initFile('wide_hex', ["'h1FF"]) }), "ROMContents line 1 ('h1FF) doesn't fit in 8 bits")
-expectThrow('a packed entry wider than a byte', () => new ROM({ name: 'r', dataWidth: 32, ROMContents: initFile('wide_byte', ["8'b00000001", "'h1FF"]) }), "ROMContents line 2 ('h1FF) doesn't fit in 8 bits, as a byte")
-expectThrow('a fraction', () => new ROM({ name: 'r', dataWidth: 8, ROMContents: [1.5] }), 'ROMContents entry 0 must be an integer, got 1.5')
+expectThrow('no entries', () => new ROM({ dataWidth: 8, ROMContents: [] }), 'ROMContents has no entries')
+expectThrow('only blank lines', () => new ROM({ dataWidth: 8, ROMContents: initFile('blank', ['', ' _ ', '']) }), 'ROMContents has no entries')
+expectThrow('a missing file', () => new ROM({ dataWidth: 8, ROMContents: 'ts/test/no_such_rom_file.txt' }), "can't read ROMContents file 'ts/test/no_such_rom_file.txt'")
+expectThrow('an entry that is no literal', () => new ROM({ dataWidth: 8, ROMContents: initFile('bad_literal', ['0x12', '0xZZ']) }), "can't parse ROMContents line 2: '0xZZ'")
+expectThrow('a decimal above 9 bits', () => new ROM({ dataWidth: 9, ROMContents: [0, 512] }), 'ROMContents entry 1 (512) doesn\'t fit in 9 bits')
+expectThrow('a decimal below 9 bits', () => new ROM({ dataWidth: 9, ROMContents: [-257] }), 'ROMContents entry 0 (-257) doesn\'t fit in 9 bits')
+expectThrow('a hex entry wider than the word', () => new ROM({ dataWidth: 8, ROMContents: initFile('wide_hex', ["'h1FF"]) }), "ROMContents line 1 ('h1FF) doesn't fit in 8 bits")
+expectThrow('a packed entry wider than a byte', () => new ROM({ dataWidth: 32, ROMContents: initFile('wide_byte', ["8'b00000001", "'h1FF"]) }), "ROMContents line 2 ('h1FF) doesn't fit in 8 bits, as a byte")
+expectThrow('a fraction', () => new ROM({ dataWidth: 8, ROMContents: [1.5] }), 'ROMContents entry 0 must be an integer, got 1.5')
 
 // ============================================ testbench inputs
 mkdirSync(TB_DIR, { recursive: true })

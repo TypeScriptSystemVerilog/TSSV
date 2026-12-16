@@ -117,6 +117,7 @@ function source (ex) {
   const body = ex.code.split('\n').map((l) => (l === '' ? '' : `    ${l}`)).join('\n')
   return `${head}${BODY_IMPORTS}
 class Example extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'ex_l${ex.line}' }, {
 ${ios}

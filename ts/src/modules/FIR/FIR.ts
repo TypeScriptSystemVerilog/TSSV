@@ -16,9 +16,10 @@ const STREAM_WIDTH = 32
 const REGS_ADDR_WIDTH = 32
 
 /**
- * configuration parameters of the FIR module
+ * configuration parameters of the FIR module. A FIR takes a `name`: it names its coefficient
+ * register block after itself, `<name>_coeffRegs`
  */
-export interface FIR_Parameters extends TSSV.TSSVParameters {
+export interface FIR_Parameters extends TSSV.NamedParameters {
   /**
    * number of filter taps, and of coefficient registers; a positive integer
    */
@@ -141,6 +142,8 @@ export interface FIR_Ports extends TSSV.IOSignals {
 export class FIR extends TSSV.Module<FIR_ParamsNorm, FIR_Ports> {
   /** this module's spec, named in the file header of each file it generates */
   static spec = 'doc/modules/FIR/FIR-spec.md'
+  /** a FIR takes a `name` ({@link FIR_Parameters}) */
+  static takesName = true
 
   declare params: FIR_ParamsNorm
   declare IOs: FIR_Ports

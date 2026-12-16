@@ -16,7 +16,11 @@ function saveStringToTempFile (data: string): string {
   return tempFilePath
 }
 
-export interface AXI4XBarParams extends TSSV.TSSVParameters {
+/**
+ * The parameters of an {@link AXI4XBar}. A crossbar takes a `name`: it names the module the Rocket
+ * Chip generator writes inside it, `<name>_inner`
+ */
+export interface AXI4XBarParams extends TSSV.NamedParameters {
   masters: Array<{
     name: string
     id: [number, number]
@@ -48,6 +52,8 @@ export type AXI4XBarInterfaces = Record<string, AXI4_inward | AXI4_outward>
 export class AXI4XBar extends TSSV.Module {
   /** this module's spec, named in the file header of each file it generates */
   static spec = 'doc/modules/AXI4XBar/AXI4XBar-spec.md'
+  /** a crossbar takes a `name` ({@link AXI4XBarParams}) */
+  static takesName = true
 
   declare params: AXI4XBarParams
   declare IOs: AXI4XBarPorts

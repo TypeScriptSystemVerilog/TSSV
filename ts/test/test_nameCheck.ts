@@ -12,13 +12,13 @@
  * Test 4: a collision between distant branches, one made below a module that already has a
  *         parent, and one with the top itself
  * Test 5: interfaces: two classes, one class with two parameter sets under a derived name and
- *         under its own interfaceName(), a binding, one shared definition, and createMissing's bundle
+ *         under a name the class sets (#179), a binding, one shared definition, and createMissing's bundle
  * Test 6: imported SV modules: one file shares a definition whatever the overrides; two files
  *         that declare one module, or an import and a TSSV module, throw
  * Test 7: Module and Interface objects built directly share a name only if they write the same SV,
  *         which writeSystemVerilogFiles() checks
  */
-import { Interface, Module, type TSSVParameters } from 'tssv/lib/core/TSSV'
+import { Interface, Module, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { RegisterBlock } from 'tssv/lib/core/Registers'
 import { Memory } from 'tssv/lib/interfaces/Memory'
 import { emittedFiles } from 'tssv/test/models/emitted'
@@ -64,8 +64,9 @@ const modulesIn = (m: Module): string[] =>
 const rule = 'may share a name only if they are the same class with the same parameter values'
 
 // ---- Test 1: the reproducer's explicit names ---------------------------------------------------
-class Leaf8 extends Module { constructor () { super({ name: 'leaf' }); this.IOs = { a: { direction: 'input', width: 8 } } } }
-class Leaf4 extends Module { constructor () { super({ name: 'leaf' }); this.IOs = { a: { direction: 'input', width: 4 } } } }
+// Test classes that name themselves opt in to name (#179)
+class Leaf8 extends Module { static takesName = true; constructor () { super({ name: 'leaf' }); this.IOs = { a: { direction: 'input', width: 8 } } } }
+class Leaf4 extends Module { static takesName = true; constructor () { super({ name: 'leaf' }); this.IOs = { a: { direction: 'input', width: 4 } } } }
 const top2 = new Module({ name: 'top2' }, { a8: { direction: 'input', width: 8 }, a4: { direction: 'input', width: 4 } })
 top2.addSubmodule('u8', new Leaf8(), { a: 'a8' }, false)
 expectThrow('Test 1: two classes named leaf throw, naming both classes, parameter sets and paths',
@@ -76,7 +77,8 @@ check('Test 1: the call that threw added no instance', modulesIn(top2).join(' ')
 
 // ---- Test 2: one class, two parameter sets ----------------------------------------------------
 class Leaf extends Module {
-  constructor (params: TSSVParameters) {
+  static takesName = true
+  constructor (params: NamedParameters) {
     super(params)
     this.IOs = { a: { direction: 'input', width: 4 } }
   }
@@ -159,8 +161,8 @@ expectThrow('Test 4: a submodule with the top\'s name throws',
   ['two different modules are named leaf: Module {} at leaf, and Leaf8 {} at leaf.u0'])
 
 // two classes of one name say where each is from
-const LeafA = class Twin extends Module { constructor () { super({ name: 'twin' }) } }
-const LeafB = class Twin extends Module { constructor () { super({ name: 'twin' }); this.IOs = { a: { direction: 'input' } } } }
+const LeafA = class Twin extends Module { static takesName = true; constructor () { super({ name: 'twin' }) } }
+const LeafB = class Twin extends Module { static takesName = true; constructor () { super({ name: 'twin' }); this.IOs = { a: { direction: 'input' } } } }
 const twins = new Module({ name: 'twins' }, { a: { direction: 'input' } })
 twins.addSubmodule('u0', new LeafA(), {})
 expectThrow('Test 4: two classes of one name are told apart by their source files',
@@ -223,14 +225,14 @@ expectThrow('Test 5: two parameter sets with one derived interface name throw',
   () => pairs.addSubmodule('u1', portOf('p1', new Pair({ b: 1, a: 2 }, 'inward')), {}, false),
   ['two different interfaces are named pair_1_2: Pair {"a":1,"b":2} at pairs.u0.p, and Pair {"a":2,"b":1} at pairs.u1.p'])
 
-// A class that names itself, as #179's opt-in name will let one: PacketBus_d8 whatever `flags` is
+// A class that names itself with #179's opt-in name: PacketBus_d8 whatever `flags` is
 class PacketBus extends Interface {
+  static takesName = true
   constructor (params: { dataWidth: number, flags: boolean }, role?: string) {
-    super('PacketBus', params, role, { data: { width: params.dataWidth }, ...(params.flags ? { flags: { width: 2 } } : {}) })
+    super('PacketBus', { name: `PacketBus_d${params.dataWidth}`, ...params }, role,
+      { data: { width: params.dataWidth }, ...(params.flags ? { flags: { width: 2 } } : {}) })
     this.modports = { inward: Object.fromEntries(Object.keys(this.signals).map(k => [k, 'input' as const])) }
   }
-
-  interfaceName (): string { return `PacketBus_d${String(this.params.dataWidth)}` }
 }
 const packets = new Module({ name: 'packets' })
 packets.addSubmodule('u0', portOf('k0', new PacketBus({ dataWidth: 8, flags: false }, 'inward')), {}, false)
@@ -272,7 +274,7 @@ expectThrow('Test 6: one module name from two files throws, naming both files',
   ['two different modules are named adder: a module imported from ', 'ts/test/nameCheck/adder_a.sv at two_files.u0, and a module imported from ',
     'ts/test/nameCheck/adder_b.sv at two_files.u1'])
 
-class Adder extends Module { constructor () { super({ name: 'adder' }); this.IOs = { a: { direction: 'input', width: 8 } } } }
+class Adder extends Module { static takesName = true; constructor () { super({ name: 'adder' }); this.IOs = { a: { direction: 'input', width: 8 } } } }
 const mixed = importer('mixed')
 mixed.addSubmodule('u0', new Adder(), {}, false)
 expectThrow('Test 6: an import and a TSSV module with one name throw',

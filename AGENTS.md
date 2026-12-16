@@ -152,7 +152,7 @@ is the authoritative spec; this section is the operating procedure an agent foll
 
 ### Module (`ts/src/core/Base.ts`)
 Every TSSV component extends `Module`. A module is constructed with:
-- `params` — typed parameter bag; drives parameterization, and the module name is derived from its values unless `name` is set
+- `params` — typed parameter bag; drives parameterization, and the module name is derived from its values. Only a class that opts in (`static takesName = true`, parameters extending `NamedParameters`) takes a `name` instead (#179, `doc/framework/concepts.md` §2)
 - `IOs` — port map (`{ name: { direction, width } }`)
 - `signals` — internal wire declarations
 - `body` — optional raw SV string

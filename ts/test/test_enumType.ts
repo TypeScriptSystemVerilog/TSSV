@@ -41,6 +41,7 @@ const refusal = "a signal can't have type 'enum'; enum types come from an interf
 
 // ---- Test 1: a port -----------------------------------------------------------------------
 class EnumPort extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'enum_port' })
     this.IOs = {
@@ -59,6 +60,7 @@ expectThrow('Test 1: an enum-typed port throws', () => moduleSV(new EnumPort()),
 
 // ---- Test 2: an internal signal -----------------------------------------------------------
 class EnumSignal extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'enum_signal' })
     this.IOs = {
@@ -83,6 +85,7 @@ class EnumBus extends Interface {
   }
 }
 class BusUser extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'bus_user' })
     this.IOs = { y: { direction: 'output', width: 2 } }

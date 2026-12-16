@@ -15,7 +15,6 @@ Synchronous **First-In First-Out** queue backed by an `SRAM` submodule. Supports
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | auto | Instance name |
 | `dataWidth` | `bigint` (≥ 1) | — | Data word width |
 | `depth` | `bigint` | — | Maximum number of entries |
 | `simultPushPop` | `boolean` | `true` | `true`: push and pop may occur in the same cycle; storage is a dual-port (`1r_1w`) `SRAM` and the enables are `push_en`/`pop_en`. `false`: push and pop are mutually exclusive; storage is a single-port (`1rw`) `SRAM` and the enables are `en`/`push1_pop0` |
@@ -23,6 +22,8 @@ Synchronous **First-In First-Out** queue backed by an `SRAM` submodule. Supports
 | `inclAlmostEmpty` | `boolean` | `false` | Enables `almost_empty_depth` input and `almost_empty` output |
 | `macroConfig` | `string` | `'default'` | Passed to the storage `SRAM`'s `macroConfig`: a free-form technology macro selector. It doesn't change the behavioral model |
 | `minMacroBits` | `bigint` (≥ 32) | `1024` | Passed to the storage `SRAM`'s `minMacroBits`: the fewest bits (`depth * dataWidth`) it needs to be implemented as a macro in an ASIC flow (see the `SRAM` spec's Synthesis mapping). A `depth = 1` FIFO has no `SRAM`, but still rejects a value below 32 |
+
+The module takes no `name`: TSSV derives its module name from the parameters, sorted by parameter name: for example `SFIFO_8_4_true_true_default_1024_true` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 
 ---
@@ -214,7 +215,7 @@ _In both configurations — write-to-head latency: **1 clock cycle**; pop-to-nex
 - **Prefetch:** on a pop with more than one entry, `sram_re` reads `rd_addr_inc`, the entry behind the head. Those entries were written on earlier edges, so the read never hits the address being written. While `sram_re` is low, the SRAM holds its read data, which keeps the head steady across idle and push-only cycles.
 - **Bypass:** `bypass_q` captures `push_data` when the push becomes the head at once: a push into an empty FIFO, or (`simultPushPop = true`) a push alongside the pop of the only entry.
 - **Head select:** `head_from_bypass_q` records which source holds the head. `pop_data = head_from_bypass_q ? bypass_q : sram_rdata`.
-- **SRAM:** instance `u_sram` of module `<name>_sram`. `1r_1w` with `simultPushPop = true` (read port on `rd_addr_inc`, write port on `wr_addr_q`). `1rw` otherwise, addressed by `wr_addr_q` on a push and `rd_addr_inc` on a pop. It gets the FIFO's `macroConfig` and `minMacroBits`. With the default `minMacroBits` (1024), an ASIC flow builds a FIFO with fewer than 1024 bits of storage (`depth * dataWidth`) from flip-flops rather than a macro. The SRAM's assertions are on, and `sfifo_sim` passes with them: the prefetch read never conflicts with the push write.
+- **SRAM:** instance `u_sram` of an `SRAM`, under the name its parameters give it, such as `SRAM_8_4_default_1024_1r_1w_undefOnWrite_none`. `1r_1w` with `simultPushPop = true` (read port on `rd_addr_inc`, write port on `wr_addr_q`). `1rw` otherwise, addressed by `wr_addr_q` on a push and `rd_addr_inc` on a pop. It gets the FIFO's `macroConfig` and `minMacroBits`. With the default `minMacroBits` (1024), an ASIC flow builds a FIFO with fewer than 1024 bits of storage (`depth * dataWidth`) from flip-flops rather than a macro. The SRAM's assertions are on, and `sfifo_sim` passes with them: the prefetch read never conflicts with the push write.
 - **`depth = 1`:** the only entry is always the head, so there is no SRAM and no pointers; `pop_data` is `bypass_q`.
 
 ### Key signals

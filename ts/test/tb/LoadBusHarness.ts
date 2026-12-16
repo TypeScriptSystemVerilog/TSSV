@@ -132,7 +132,7 @@ export class LoadBusHarness extends Harness {
 
     // The end: every record sent, as rd sees it, and every record received
     const injDone = this.addRegister({ d: 'inj_done', clk: 'clk_wr', reset: 'rst_b_wr' })
-    this.addSubmodule('sync_inj_done', new CDCSynchronizer({ name: `CDCSynchronizer_${build.name}`, width: 1n }), {
+    this.addSubmodule('sync_inj_done', new CDCSynchronizer({ width: 1n }), {
       clk: 'clk_rd',
       rst_n: 'rst_b_rd',
       d: injDone.toString(),

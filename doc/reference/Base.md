@@ -141,7 +141,7 @@ new Interface(
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
 | `name` | `string` | `undefined` | the base name of the SV interface type |
-| `params` | [`TSSVParameters`](#tssvparameters) | `{}` | the parameters, whose values are appended to `name` to name the type |
+| `params` | [`NamedParameters`](#namedparameters) | `{}` | the parameters, whose values are appended to `name` to name the type. A class that takes a name ([Interface.takesName](#takesname)) may set the whole name with `params.name` |
 | `role` | `string` \| `undefined` | `undefined` | the modport the module sees; omit it for a local bundle |
 | `signals` | \{ \} | `{}` | the bundle's signals |
 
@@ -149,16 +149,22 @@ new Interface(
 
 [`Interface`](#interface)
 
+###### Throws
+
+`<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+that hasn't opted in to one
+
 #### Properties
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="name-1"></a> `name` | `public` | `string` | the interface's base name; [Interface.interfaceName](#interfacename-1) appends the parameter values |
-| <a id="params-1"></a> `params` | `public` | [`TSSVParameters`](#tssvparameters) | the parameters; their values name the SV interface type |
+| <a id="name-2"></a> `name` | `public` | `string` | the interface's base name; [Interface.interfaceName](#interfacename-1) appends the parameter values |
+| <a id="params-1"></a> `params` | `public` | [`NamedParameters`](#namedparameters) | the parameters; their values, or a `name` among them, name the SV interface type |
 | <a id="signals-1"></a> `signals` | `public` | [`Signals`](#signals) | the bundle's signals, by name |
 | <a id="role"></a> `role?` | `public` | `string` | the modport a module sees, which makes the instance a port of that module. An instance without a role is a local bundle: a signal of the module, not a port |
 | <a id="modports"></a> `modports?` | `public` | `Record`\<`string`, `Record`\<`string`, [`PortDirection`](#portdirection)\>\> | each modport's signals and their directions, by modport name |
 | <a id="spec"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo, for the Spec line in its generated file's file header. Set it as on a module class ([Module.spec](#spec-1)). |
+| <a id="takesname"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then the SV interface's name as given ([Interface.interfaceName](#interfacename-1)). Set it as on a module class ([Module.takesName](#takesname-1)), with parameters that extend [NamedParameters](#namedparameters). A subclass inherits it. `Interface` used directly takes a `name` too. |
 
 #### Methods
 
@@ -168,10 +174,11 @@ new Interface(
 interfaceName(): string;
 ```
 
-The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
-instances bind only if their names match, so two `Memory` instances with different
-`DATA_WIDTH`s are different types. Two interfaces in one design may share a name only if they
-are the same class with the same parameter values ([Module.addInterface](#addinterface)).
+The SV interface type's name: `params.name` if it is set, which only a class that takes a
+name allows ([Interface.takesName](#takesname)); otherwise `name`, then each other parameter value,
+joined with `_`. Two instances bind only if their names match, so two `Memory` instances with
+different `DATA_WIDTH`s are different types. Two interfaces in one design may share a name
+only if they are the same class with the same parameter values ([Module.addInterface](#addinterface)).
 
 ###### Returns
 
@@ -192,6 +199,9 @@ constructor, then describes its logic with the `add*()` builders below. Each bui
 its arguments and records the result; [Module.writeSystemVerilogFiles](#writesystemverilogfiles) emits the SV
 (`doc/framework/concepts.md` §1).
 
+`P` is the class's parameters type: one that extends [TSSVParameters](#tssvparameters), or
+[NamedParameters](#namedparameters) for a class that takes a name ([Module.takesName](#takesname-1)).
+
 #### Extended by
 
 - [`RegisterBlock`](Registers.md#registerblock)
@@ -200,7 +210,7 @@ its arguments and records the result; [Module.writeSystemVerilogFiles](#writesys
 
 | Type Parameter | Default type |
 | ------ | ------ |
-| `P` *extends* [`TSSVParameters`](#tssvparameters) | [`TSSVParameters`](#tssvparameters) |
+| `P` *extends* [`NamedParameters`](#namedparameters) | [`NamedParameters`](#namedparameters) |
 | `IO` *extends* [`IOSignals`](#iosignals) | [`IOSignals`](#iosignals) |
 
 #### Signals and ports
@@ -2864,7 +2874,7 @@ Good for embedding at the top of generated Verilog.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `params` | [`TSSVParameters`](#tssvparameters) | the parameters to list; default the module's |
+| `params` | [`NamedParameters`](#namedparameters) | the parameters to list; default the module's |
 | `opts?` | \{ `prefix?`: `string`; `skipName?`: `boolean`; \} | - |
 | `opts.prefix?` | `string` | the text before each `key = value`; default `// ` |
 | `opts.skipName?` | `boolean` | leave out `name`; default `true` |
@@ -3010,8 +3020,8 @@ are constants. The rules:
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `outDir` | `string` | the directory to write to, created if it doesn't exist |
-| `options` | \{ `omit?`: [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[]; `nullViewDir?`: `string`; \} | `omit`: modules written somewhere else, included but not written here; `nullViewDir`: the folder for the null views ([setNullView](#setnullview)) |
-| `options.omit?` | [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[] | - |
+| `options` | \{ `omit?`: [`Module`](#module)\<[`NamedParameters`](#namedparameters), [`IOSignals`](#iosignals)\>[]; `nullViewDir?`: `string`; \} | `omit`: modules written somewhere else, included but not written here; `nullViewDir`: the folder for the null views ([setNullView](#setnullview)) |
+| `options.omit?` | [`Module`](#module)\<[`NamedParameters`](#namedparameters), [`IOSignals`](#iosignals)\>[] | - |
 | `options.nullViewDir?` | `string` | - |
 
 ###### Returns
@@ -3079,7 +3089,7 @@ base constructor
 
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
-| `params` | `P` | `...` | parameter value bundle. Without a `name`, the module name is `<ClassName>_` followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2) |
+| `params` | `P` | `...` | parameter value bundle. Without a `name`, the module name is `<ClassName>_` followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2). Only a class that takes a name ([Module.takesName](#takesname-1)) may set it. A class passes its caller's `name` on, as `name: params.name`, whether it takes one or not, so that a name given past the type reaches the check |
 | `IOs` | `IO` | `...` | IO port bundle |
 | `signals` | \{ \} | `{}` | signal bundle: internal signals declared up front |
 | `body` | `string` | `''` | SystemVerilog body text, emitted verbatim in the module body |
@@ -3088,27 +3098,34 @@ base constructor
 
 [`Module`](#module)\<`P`, `IO`\>
 
+###### Throws
+
+`<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+that hasn't opted in to one
+
 #### Properties
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="name-2"></a> `name` | `readonly` | `string` | name contains the resulting SystemVerilog module name: `params.name` if it is set, otherwise one derived from the class name and the parameter values (`doc/framework/concepts.md` §2) |
+| <a id="name-3"></a> `name` | `readonly` | `string` | name contains the resulting SystemVerilog module name: `params.name` if it is set, which only a class that takes a name allows ([Module.takesName](#takesname-1)), otherwise one derived from the class name and the parameter values (`doc/framework/concepts.md` §2) |
 | <a id="params-2"></a> `params` | `protected` | `P` | the module's parameters, as passed to the constructor, with `name` set to the module name |
 | <a id="ios"></a> `IOs` | `protected` | `IO` | the module's plain ports, by name. A subclass may assign it in its constructor, after `super()` |
 | <a id="submodules"></a> `submodules` | `protected` | `Record`\<`string`, \{ `module`: [`Module`](#module); `bindings`: `Record`\<`string`, `string` \| [`Sig`](#sig) \| `bigint`\>; \}\> | the submodule instances [Module.addSubmodule](#addsubmodule) added, by instance name |
 | <a id="interfaces-1"></a> `interfaces` | `protected` | [`Interfaces`](#interfaces) | the interface instances [Module.addInterface](#addinterface) added, by instance name: its interface ports and local bundles |
 | <a id="spec-1"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo: the folder of the `package.json` nearest the class's source file. A module class sets it once, as `static spec = 'doc/modules/AFIFO/AFIFO-spec.md'`, and [Module.writeSystemVerilogFiles](#writesystemverilogfiles) names it on the Spec line in the file header of each file the class generates. The spec must exist. A class that only inherits a spec from the class it extends gets no Spec line. |
+| <a id="takesname-1"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then its module name as given. A class sets it once, as `static takesName = true`, and its parameters type extends [NamedParameters](#namedparameters) instead of [TSSVParameters](#tssvparameters), so that callers can pass a name. A subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the name derived from its parameters, and its constructor throws on a `name` (`doc/framework/concepts.md` §2). A class opts in when something outside TSSV refers to it by name, such as a testbench top, or when it builds a short name itself because the derived one is unwieldy. Either way the name must differ for each set of parameter values its instances in one design take: the check of [Module.addSubmodule](#addsubmodule) throws on one name with two parameter sets. |
 
 ## Interfaces
 
 ### TSSVParameters
 
-A module's parameters, the first argument of [Module](#module)'s constructor. Each module class
-extends it with its own keys.
+A module's or interface's parameters, the first argument of its class's constructor. Each class
+extends it with its own keys. A class whose parameters extend it takes no `name`: its module
+name, or its interface's name, is derived from its parameters (`doc/framework/concepts.md` §2).
+A class that takes a `name` extends [NamedParameters](#namedparameters) instead.
 
 #### Extended by
 
-- [`RegisterBlockParameters`](Registers.md#registerblockparameters)
 - [`Memory_Parameters`](Memory.md#memory_parameters)
 
 #### Indexable
@@ -3121,7 +3138,33 @@ extends it with its own keys.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="name"></a> `name?` | `string` | the SystemVerilog module name. Without it, the name is derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2); the constructor then sets it |
+| <a id="name"></a> `name?` | `undefined` | not taken: the name is derived from the parameters. Passing one fails to compile, and the constructor throws if the type is bypassed. A class opts in to `name` with `static takesName = true` and parameters that extend [NamedParameters](#namedparameters) |
+
+***
+
+### NamedParameters
+
+The parameters of a class that takes a `name`: one that sets `static takesName = true`
+([Module.takesName](#takesname-1), [Interface.takesName](#takesname)). A class opts in when something outside
+TSSV refers to it by name, or when the class builds a short name itself because the derived one
+is unwieldy. Either way the name must differ for each set of parameter values that the class's
+instances in one design take (`doc/framework/concepts.md` §2).
+
+#### Extended by
+
+- [`RegisterBlockParameters`](Registers.md#registerblockparameters)
+
+#### Indexable
+
+```ts
+[name: string]: ParameterValue | undefined
+```
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="name-1"></a> `name?` | `string` | the SystemVerilog module name, or the SV interface's name, as given. Without it, the name is derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2); a module's constructor then sets it |
 
 ***
 

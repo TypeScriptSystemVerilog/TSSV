@@ -15,7 +15,7 @@ Wraps an existing **IP-XACT XML component description** and a pre-existing Syste
 
 | Parameter | Type | Description |
 |---|---|---|
-| `name` | `string` | Module name. If omitted, TSSV derives it from `moduleName` and a hash of each file's contents, not of its path, so the same files at two paths give one name |
+| `name` | `string` | Module name, as given, since integrators instantiate the wrapper by name. If omitted, TSSV derives it from `moduleName` and a hash of each file's contents, not of its path, so the same files at two paths give one name. The class opts in to `name` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)) |
 | `svFilePath` | `string` | Path to the SystemVerilog file that defines the component's module. Environment variables in it are expanded, and it must then be absolute, as in `$TSSV_ROOT/...`: a relative path throws |
 | `xmlDataPath` | `string` | Path to the IP-XACT XML component description, expanded and checked as `svFilePath` is |
 | `moduleName` | `string` | The module in `svFilePath` that the component wraps. Required: it's never inferred, and one the file doesn't declare throws |
@@ -172,6 +172,7 @@ const adder = new IpXactComponent({
 
 // A design that instantiates it, and passes its own APB port through to the adder's
 class AdderTop extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'adder_top' })
     this.addInterface('apb', new APB({ ADDR_WIDTH: 16, DATA_WIDTH: 32 }, 'inward'))

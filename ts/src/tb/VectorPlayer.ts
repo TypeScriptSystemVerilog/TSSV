@@ -113,6 +113,8 @@ export function tableSize (what: string, rows: number | undefined, depth: number
  * without them it has no memory to load its row count with.
  */
 export class VectorPlayer extends TSSV.Module {
+  /** A player takes a `name`: its table isn't among the parameters a derived name holds. */
+  static takesName = true
   /**
    * Its pattern memory, for a harness to register (Harness.registerMemories()): `pattern`, with
    * the table's rows. A player without lanes has none.
@@ -173,7 +175,7 @@ export class VectorPlayer extends TSSV.Module {
 
     // The lanes, from the table's memory
     if (layout !== undefined) {
-      const memory = new PatternMemory({ name: `PatternMemory_${name}`, layout, depth, mode, file, fieldFlops: true })
+      const memory = new PatternMemory({ layout, depth, mode, file, fieldFlops: true })
       const bindings: Record<string, string> = { clk: 'clk', rd_addr: tableAddress(this, depth, size) }
       if (mode === 'reloaded') Object.assign(bindings, { load_en: 'load_en', load_addr: 'load_addr', load_data: 'load_data' })
       for (const lane of lanes) bindings[lane.port] = lane.port

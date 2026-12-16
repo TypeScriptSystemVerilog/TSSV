@@ -1,11 +1,13 @@
 // import library
-import { Module, type TSSVParameters, type IntRange } from 'tssv/lib/core/TSSV'
+import { Module, type NamedParameters, type IntRange } from 'tssv/lib/core/TSSV'
 
-export interface seq_Parameters extends TSSVParameters {
+export interface seq_Parameters extends NamedParameters {
   data_Width?: IntRange<1, 32>
 }
 
 export class addAlways extends Module {
+  // A test module, named by its caller
+  static takesName = true
   declare params: seq_Parameters
   constructor (params: seq_Parameters) {
     super({

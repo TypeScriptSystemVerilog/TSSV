@@ -1,4 +1,4 @@
-import { Module, type TSSVParameters, type IntRange } from 'tssv/lib/core/TSSV'
+import { Module, type TSSVParameters, type NamedParameters, type IntRange } from 'tssv/lib/core/TSSV'
 import * as fs from 'fs'
 
 /**
@@ -58,7 +58,7 @@ export class ROM extends Module {
     // the contents, as one unsigned value per word, then as the 'h entries the parameter holds
     const w = params.dataWidth
     const endianness = params.endianness ?? 'big'
-    const words = romWords(params.name === undefined ? 'ROM' : `ROM ${params.name}`, params.ROMContents, w, endianness)
+    const words = romWords('ROM', params.ROMContents, w, endianness)
     const hex = (word: bigint): string => word.toString(16).toUpperCase().padStart(Math.ceil(w / 4), '0')
     super({
       name: params.name,
@@ -99,7 +99,7 @@ export class ROM extends Module {
   // The contents are the case table, so the SV's parameter comment gives only their size and their
   // hash, the same one a derived module name holds
   protected override formatParametersForComment (
-    params: TSSVParameters = this.params,
+    params: NamedParameters = this.params,
     opts?: { prefix?: string, skipName?: boolean }
   ): string {
     const contents = params.ROMContents
