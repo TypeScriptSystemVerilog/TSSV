@@ -41,7 +41,11 @@ export interface ModuleTable {
    * members as it follows a typed signal's
    */
   interfaceTypes?: Record<string, object>
-  /** each submodule port that is a reset (`isReset`), and what the module binds to it */
+  /**
+   * each submodule port that is a reset (`isReset`), and what the module binds to it. A reset
+   * member of a submodule's interface port written as plain ports (noInterfacePorts) is one too:
+   * port `apb_PRESETn`, bound to `bus.PRESETn`
+   */
   resetBindings: Array<{ instance: string, port: string, binding: string }>
   /** the flops the module lets go without an async reset (RST-5) */
   resetWaivers: readonly ResetWaiver[]
@@ -102,11 +106,12 @@ function covering (table: ModuleTable, ref: string, names: string[]): string[] {
   return bits === (1n << BigInt(target.width)) - 1n ? members : []
 }
 
-// A signal, a bit, part or member of one, or either inverted: the root signal's name, or
-// undefined for any other expression. `!rst_n`, `~(rst_q[1])` and `bus.PRESETn` are wiring, not
-// logic (RST-4).
+// A signal, a bit, part or member of one, or either inverted: the root signal's name with its
+// first member, if it has one, or undefined for any other expression. `!rst_n`, `~(rst_q[1])` and
+// `bus.PRESETn` are wiring, not logic (RST-4); they give `rst_n`, `rst_q` and `bus.PRESETn`.
 function wiredFrom (expr: string): string | undefined {
-  return /^[(!~]*([A-Za-z_][\w$]*)(?:\[[^\]]*\]|\.[A-Za-z_][\w$]*)*\)*$/.exec(expr.replace(/\s/g, ''))?.[1]
+  const m = /^[(!~]*([A-Za-z_][\w$]*)(\.[A-Za-z_][\w$]*)?(?:\[[^\]]*\]|\.[A-Za-z_][\w$]*)*\)*$/.exec(expr.replace(/\s/g, ''))
+  return m === null ? undefined : `${m[1]}${m[2] ?? ''}`
 }
 
 /**
@@ -237,11 +242,20 @@ export function checkModule (table: ModuleTable, src: string): void {
   }
 
   // RST-4: a reset is an input, a submodule output, a register, or one of those wired through,
-  // perhaps inverted; never a combinational expression
+  // perhaps inverted; never a combinational expression. A member of an interface is a signal of
+  // its own here, `bus.PRESETn`, so logic that drives another member of `bus` doesn't count; a
+  // member of any other signal is part of it, `s.f` of `s`
+  const signalOf = (ref: string): string => {
+    const dot = ref.indexOf('.')
+    if (dot < 0) return ref
+    const root = ref.slice(0, dot)
+    return table.interfaces.includes(root) ? `${root}.${ref.slice(dot + 1).split('.')[0] ?? ''}` : root
+  }
+  const targetsOf = (w: { names: string[], refs: string[] }): string[] => [...w.names, ...w.refs.map(signalOf)]
   const combWrites = new Set(module.blocks.filter((b) => b.kind === 'comb' || b.kind === 'latch')
-    .flatMap((b) => b.writes.flatMap((w) => w.names).filter((name) => !b.locals.has(name))))
+    .flatMap((b) => b.writes.flatMap(targetsOf).filter((name) => !b.locals.has(name.split('.')[0] ?? name))))
   const assigned = new Map<string, string>()
-  for (const a of module.assigns) for (const name of a.names) assigned.set(name, a.rhs)
+  for (const a of module.assigns) for (const name of targetsOf(a)) assigned.set(name, a.rhs)
   // why `name` is a reset generated in logic, or undefined if it isn't
   const generated = (name: string, seen: Set<string>): string | undefined => {
     if (seen.has(name)) return undefined
@@ -250,14 +264,14 @@ export function checkModule (table: ModuleTable, src: string): void {
     const rhs = assigned.get(name)
     if (rhs === undefined) return undefined
     const source = wiredFrom(rhs)
-    return source === undefined ? `${name} is assigned ${rhs}` : generated(source, seen)
+    return source === undefined ? `${name} is assigned ${rhs}` : generated(signalOf(source), seen)
   }
   const isInput = (name: string): boolean => table.signals[name]?.direction === 'input'
   const toCheck = new Set(resets.map((r) => r.name).filter((name) => !isInput(name)))
   // addSubmodule binds a signal; a bigint becomes a constant signal
   for (const b of table.resetBindings) {
     const source = wiredFrom(b.binding)
-    if (source !== undefined) toCheck.add(source)
+    if (source !== undefined) toCheck.add(signalOf(source))
     else fail(undefined, `reset ${b.instance}.${b.port} is bound to ${b.binding}, an expression (RST-4: never generate a reset in logic)`)
   }
   for (const name of toCheck) {

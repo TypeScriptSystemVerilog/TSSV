@@ -4172,6 +4172,12 @@ endmodule
         for (const port in bindings) {
           if (module.IOs[port]?.isReset) resetBindings.push({ instance, port, binding: bindings[port].toString() })
         }
+        // A reset member of a bound interface port of a child with noInterfacePorts, such as an
+        // APB port's PRESETn: its plain port binds that member of this module's interface
+        for (const b of module.blastedPorts()) {
+          const bound = bindings[b.port]
+          if (b.signal.isReset !== undefined && bound !== undefined) resetBindings.push({ instance, port: b.name, binding: `${bound.toString()}.${b.member}` })
+        }
       }
       const src = defineList.map(d => `\`define ${d}\n`).join('') + moduleString
       try {

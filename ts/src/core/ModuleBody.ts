@@ -67,6 +67,8 @@ export interface AlwaysBlock {
 export interface Assign {
   /** the variables the target names */
   names: string[]
+  /** the registers the target names, as {@link Write.refs}: `bus.PRESETn` for `bus.PRESETn` */
+  refs: string[]
   /** the right-hand side as written */
   rhs: string
 }
@@ -234,11 +236,13 @@ export function readModuleBody (where: string, src: string): ModuleBody {
   const declarations = moduleDeclarations(tree ?? { tag: '' })
   const assigns = findAll(tree, 'kContinuousAssignmentStatement').flatMap((a) => findAll(a, 'kNetVariableAssignment')).map((a) => ({
     names: targetNames(child(a, 'kLPValue') ?? a),
+    refs: targets(child(a, 'kLPValue') ?? a, registerName),
     rhs: sourceText(bytes, child(a, 'kExpression'))
   }))
   // a net declared with a value, `wire r = a & b;`, is a continuous assignment too
   const netAssigns = declarations.flatMap((d) => findAll(d, 'kNetDeclarationAssignment')).map((a) => ({
     names: [identifier(a)].filter(defined),
+    refs: [identifier(a)].filter(defined),
     rhs: sourceText(bytes, child(a, 'kExpression'))
   }))
   const constant = (d: CSTNode): boolean => kids(child(d, 'kQualifierList')).some((q) => q.tag === 'const')
