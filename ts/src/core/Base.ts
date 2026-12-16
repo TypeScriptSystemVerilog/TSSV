@@ -4142,6 +4142,16 @@ endmodule
     // is checked with no view defined, then once per set in viewSets(), each time seeing only the
     // RTL, instances and waivers that set compiles. Two sets that compile the same RTL here are
     // checked once.
+    // The members of the module's interfaces that are resets (isReset), by `<interface>.<member>`,
+    // so that the checks see `negedge apb.PRESETn` as a reset; an interface port's take its modport's direction
+    const interfaceResets: ModuleTable['signals'] = {}
+    for (const [inst, intf] of Object.entries(this.interfaces)) {
+      for (const [member, sig] of Object.entries(intf.signals)) {
+        if (sig?.isReset === undefined) continue
+        const direction = intf.role === undefined ? undefined : intf.modports?.[intf.role]?.[member]
+        interfaceResets[`${inst}.${member}`] = { direction, isReset: sig.isReset }
+      }
+    }
     const checkWith = (set: ViewSet): void => {
       const defineList = set.defines
       const defines = new Set(defineList)
@@ -4157,7 +4167,7 @@ endmodule
       try {
         checkModule({
           name: this.name,
-          signals: { ...this.IOs, ...this.signals },
+          signals: { ...this.IOs, ...this.signals, ...interfaceResets },
           interfaces: Object.keys(this.interfaces),
           interfaceTypes: Object.fromEntries(Object.entries(this.interfaces).flatMap(([inst, intf]) =>
             Object.entries(intf.signals).flatMap(([sig, def]) => def?.type instanceof SVType ? [[`${inst}.${sig}`, def.type]] : []))),

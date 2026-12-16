@@ -31,7 +31,10 @@ export interface AlwaysReset {
 export interface EventTerm {
   /** the term's edge; none for a level term, such as `a` in `@(a or b)` */
   edge?: 'posedge' | 'negedge' | 'edge'
-  /** the signal, when the term is a plain name: `clk` for `posedge clk` */
+  /**
+   * the signal, when the term is a plain name or a member of an interface: `clk` for
+   * `posedge clk`, `apb.PCLK` for `posedge apb.PCLK`
+   */
   name?: string
   /** the term's expression as written */
   text: string
@@ -144,7 +147,8 @@ function resetBranches (src: Buffer, node: CSTNode, reset: AlwaysReset): CSTNode
   return branches.filter((b): b is CSTNode => b !== undefined)
 }
 
-const plainName = (text: string): string | undefined => /^[A-Za-z_][\w$]*$/.test(text) ? text : undefined
+// A plain name, or a member of an interface, `apb.PRESETn`, whose clock or reset an interface marks
+const plainName = (text: string): string | undefined => /^[A-Za-z_][\w$]*(\.[A-Za-z_][\w$]*)?$/.test(text) ? text : undefined
 
 // An event control's terms: `posedge clk` and `negedge rst_n` for `@(posedge clk or negedge rst_n)`.
 // `@*` and `@(*)` have none.
