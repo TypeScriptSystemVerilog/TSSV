@@ -61,7 +61,7 @@ folder, `ts/src/modules/<Module>/`, however many files it holds.
 | `doc/templates/tb-spec-template.md` | The template for a DUT's TB spec, `doc/modules/<DUT>/<DUT>-tb-spec.md`: block diagram, clocks, configurations, each interface's pattern format, testcases, checks, how outputs are matched, run modes, evidence |
 | `doc/tutorials/fir.md` | FIR walkthrough: every construct in the module and its testbench, then compile, generate and simulate |
 | `doc/rtl-style/README.md` | Index of the two style guides and their checks (`npm run check:rtl-style`) |
-| `doc/rtl-style/sv-style/sv-coding-style.md` | SV guide: rules for the SystemVerilog a module emits (`COMB`, `SEQ`, `RST`, `LATCH`, `WIDTH`, `SYN`, `LINT` rule IDs) |
+| `doc/rtl-style/sv-style/sv-coding-style.md` | SV guide: rules for the SystemVerilog a module emits (`COMB`, `SEQ`, `RST`, `LATCH`, `WIDTH`, `SYN`, `LINT`, `PKG` rule IDs) |
 | `doc/rtl-style/tssv-style/tssv-coding-style.md` | TSSV guide: rules for the TypeScript that generates it: parameters and widths, module structure, builder choice, naming, tests (`PARAM`, `MOD`, `BUILD`, `IDENT`, `TEST` rule IDs) |
 | `doc/ideas/body-formatting-spike-spec.md`, `doc/ideas/body-formatting-spike-implementation-plan.md` | Why and how `addBody()` and the Verible formatter were added (implemented) |
 | `doc/ideas/scoped-views-spike.md` | Scoped views (#109 proposal, implemented by #247): RTL that only some builds compile, under `` `ifdef ``. The API and the emission rule for each open point, each with an example and the SV it emits; the null view and how a build picks it up; the alternatives considered. `doc/framework/concepts.md` §9 describes the code |

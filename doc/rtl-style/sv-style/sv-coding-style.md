@@ -31,6 +31,8 @@ Before you open a PR that touches generated RTL:
 - [ ] Every literal has a width, `+ - *` are written plain, and a deliberate wrap has one outer cast (WIDTH-1 to WIDTH-3)
 - [ ] Carries and signs survive: full-width intermediates, mixed signedness converted, `>>>` only on signed values, compares of one width and signedness (WIDTH-4 to WIDTH-6, WIDTH-9, WIDTH-10)
 - [ ] `verilator --lint-only -Wall` on the pinned Verilator (5.052) is clean for the generated `.sv` (LINT-1)
+- [ ] Text names a package's constants, types and enum members in full, with no `import`, and an SV interface as `{NAME}_intf` (PKG-1, PKG-2)
+- [ ] A module with `noInterfacePorts` names `<port>.<member>` in its text, and every parent binds its interface ports (PKG-4)
 
 ## 1. Combinational logic (`addCombAlways`)
 
@@ -787,6 +789,215 @@ assign mode     = cfg_word[3:0];
   ([`doc/framework/testbench.md`](../../framework/testbench.md)). It waives `UNUSEDSIGNAL` on a
   checker's `err_*` first-error registers, which only SimTop reads, by hierarchical reference.
 
+## 9. Packages and interfaces
+
+Each TSSV interface writes one file, `{NAME}.sv`, where `{NAME}` is its expanded name, such as
+`memory_bidi_32_32`. The file holds the package `{NAME}`, with the interface's constants and
+types, and, if the interface declares signals, the SV interface `{NAME}_intf`
+([concepts.md §4](../../framework/concepts.md#4-interfaces)). A module may write its interface
+ports as plain ports, with `noInterfacePorts`. These rules cover the SV around them, most of all
+the text a module passes to the builders. The TSSV guide's MOD-7 to MOD-9 cover the TypeScript.
+
+**PKG-1 (MUST): Name a package's constant, type or enum member in full, `<package>::<name>`; never
+`import` a package.**
+TSSV names every type in full and writes no `import`: Yosys's own reader rejects an `import` in a
+module header and in a package, and a wildcard import brings every name of the package into the
+module, where one can clash with a signal. Text names a package the same way, through
+`usePackage()`'s `ref()` (TSSV guide MOD-8). The generated-SV check fails on an `import` of a
+package, which Verilator accepts.
+
+<!-- lint: do file
+-->
+```systemverilog
+package Cmd;
+  typedef enum logic [1:0] { NOP = 2'd0, READ = 2'd1, WRITE = 2'd2 } op_e;
+endpackage
+
+module decode (
+  input  Cmd::op_e op,
+  output logic     is_write
+);
+  assign is_write = (op == Cmd::WRITE);
+endmodule
+```
+
+<!-- lint: dont file
+-->
+```systemverilog
+package Cmd;
+  typedef enum logic [1:0] { NOP = 2'd0, READ = 2'd1, WRITE = 2'd2 } op_e;
+endpackage
+
+// Don't: Verilator accepts an import in the header; Yosys's own reader doesn't
+module decode
+  import Cmd::*;
+(
+  input  op_e  op,
+  output logic is_write
+);
+  assign is_write = (op == WRITE);
+endmodule
+```
+
+**PKG-2 (MUST): Name an SV interface `{NAME}_intf`, and its package and file `{NAME}`.**
+TSSV writes them so, and Verilator stops on a package and an interface of one name (`MODDUP`).
+Code that writes an SV interface's name, such as a testbench generator or a hand-written
+testbench, takes it from `svInterfaceName()` or writes the `_intf` name; `interfaceName()` names
+only the package and the file. The generated-SV check fails on an SV interface whose name doesn't
+end in `_intf`.
+
+<!-- lint: do file
+-->
+```systemverilog
+package Cmd;
+  typedef enum logic [1:0] { NOP = 2'd0, READ = 2'd1, WRITE = 2'd2 } op_e;
+endpackage
+
+interface Cmd_intf;
+  Cmd::op_e op;
+  modport sink (input op);
+endinterface
+
+module decode (
+  Cmd_intf.sink c,
+  output logic  is_write
+);
+  assign is_write = (c.op == Cmd::WRITE);
+endmodule
+
+module top (
+  input  Cmd::op_e op,
+  output logic     is_write
+);
+  Cmd_intf bus ();
+  assign bus.op = op;
+  decode u_decode (.c(bus), .is_write(is_write));
+endmodule
+```
+
+<!-- lint: dont file MODDUP
+-->
+```systemverilog
+package Cmd;
+  typedef enum logic [1:0] { NOP = 2'd0, READ = 2'd1, WRITE = 2'd2 } op_e;
+endpackage
+
+// Don't: the package and the interface share a name
+interface Cmd;
+  Cmd::op_e op;
+  modport sink (input op);
+endinterface
+```
+
+**PKG-3 (MUST): Keep the constants TSSV writes in their `UNUSEDPARAM` waiver, and add no
+waiver of your own around a package or an interface.**
+TSSV writes three waivers around an interface's file and a module's constants, each with its
+justification (LINT-3):
+
+- `UNUSEDPARAM` around the localparams of a package or a module, which TSSV writes from the
+  parameters. Text may name only some of them, and Verilator's `-Wall` flags each one nothing
+  uses.
+- `DECLFILENAME` around the SV interface, since the file is named after the package.
+- `TIMESCALEMOD` around a package, in a run that imports an SV file that sets a `` `timescale ``:
+  a package read before that file has none.
+
+A localparam that a module's own text declares, such as a state encoding (TSSV guide PARAM-4),
+sits outside the waiver: if nothing uses it, Verilator flags it, as it should.
+
+<!-- lint: do file
+-->
+```systemverilog
+package Cfg;
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned depth = 16;
+  localparam int unsigned dataWidth = 8;
+  /* verilator lint_on UNUSEDPARAM */
+endpackage
+
+module last_entry (
+  input  logic [3:0] count,
+  output logic       last
+);
+  assign last = (count == 4'(Cfg::depth - 1));
+endmodule
+```
+
+<!-- lint: dont file UNUSEDPARAM
+-->
+```systemverilog
+package Cfg;
+  localparam int unsigned depth = 16;
+  localparam int unsigned dataWidth = 8;  // Don't: no waiver, and no user names it
+endpackage
+
+module last_entry (
+  input  logic [3:0] count,
+  output logic       last
+);
+  assign last = (count == 4'(Cfg::depth - 1));
+endmodule
+```
+
+**PKG-4 (MUST): In a module with `noInterfacePorts`, name `<port>.<member>`, never the plain
+port; in its parent, bind every member.**
+TSSV writes such a module's interface port `<port>` as one plain port `<port>_<member>` per member,
+and inside, a local instance named `<port>` with one assign per member
+([concepts.md §4](../../framework/concepts.md#interface-ports-as-plain-ports-nointerfaceports)).
+The module's own text names `<port>.<member>`, as it does without the setting. Text that drives
+`<port>_<member>` drives it a second time, which Verilator doesn't flag, so review checks it. A
+parent that leaves such a port unbound writes each output member open, `.<port>_<member>()`,
+which Verilator's `-Wall` reports as `PINCONNECTEMPTY` (LINT-1). Bind the port, as MOD-6 of the
+TSSV guide asks; TSSV then connects it member by member.
+
+<!-- lint: do file
+-->
+```systemverilog
+interface rd_intf;
+  logic [7:0] ADDR;
+  logic [7:0] DATA;
+  modport inward (input ADDR, output DATA);
+endinterface
+
+module server (
+  input  logic [7:0] mem_ADDR,
+  output logic [7:0] mem_DATA
+);
+  rd_intf mem ();  // written by TSSV, with the assigns
+  assign mem.ADDR = mem_ADDR;
+  assign mem_DATA = mem.DATA;
+
+  assign mem.DATA = ~mem.ADDR;  // the module's own text
+endmodule
+
+module top (
+  input  logic [7:0] addr,
+  output logic [7:0] data
+);
+  rd_intf bus ();
+  assign bus.ADDR = addr;
+  assign data = bus.DATA;
+  server u_server (.mem_ADDR(bus.ADDR), .mem_DATA(bus.DATA));
+endmodule
+```
+
+<!-- lint: dont file PINCONNECTEMPTY
+-->
+```systemverilog
+module server (
+  input  logic [7:0] mem_ADDR,
+  output logic [7:0] mem_DATA
+);
+  assign mem_DATA = ~mem_ADDR;
+endmodule
+
+module top (
+  input logic [7:0] addr
+);
+  // Don't: mem left unbound, so its output member is open
+  server u_server (.mem_ADDR(addr), .mem_DATA());
+endmodule
+```
+
 ## Maintaining this document
 
 This guide lives in `doc/rtl-style/sv-style/` with the examples and checks that verify it; see
@@ -807,5 +1018,9 @@ its code fence. The comment doesn't show when the doc is rendered:
 - Each line after the first declares one port (`input logic [1:0] req`) or one module-scope
   declaration (`logic tmp;`). The script wraps the example in a module with those
   declarations, so every signal the example uses must be declared there.
+- `file` after the kind (`<!-- lint: do file`, `<!-- lint: dont file MODDUP`) marks an example
+  that is a whole file, such as a package beside a module, which no module can wrap. It takes no
+  declarations, and is linted as it is, with `DECLFILENAME` off, since it holds several
+  declarations in one file.
 - Write each example as complete code, with no `...`, one example per code fence.
 

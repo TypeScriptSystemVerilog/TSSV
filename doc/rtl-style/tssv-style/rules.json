@@ -4,6 +4,7 @@
   "PARAM-3": { "checks": ["example", "builder"] },
   "PARAM-4": { "checks": ["example", "repo"] },
   "PARAM-5": { "checks": ["example"] },
+  "PARAM-6": { "checks": ["example"] },
   "MOD-1": { "checks": ["repo"] },
   "MOD-2": {
     "checks": ["example", "review"],
@@ -16,6 +17,12 @@
     "reason": "Whether a group of signals is a bus is a design judgment."
   },
   "MOD-6": { "checks": ["example"] },
+  "MOD-7": { "checks": ["example"] },
+  "MOD-8": { "checks": ["example"] },
+  "MOD-9": {
+    "checks": ["example", "review"],
+    "reason": "Whether a flow needs plain ports at a module's boundary is a design judgment."
+  },
   "BUILD-1": {
     "checks": ["review"],
     "reason": "Whether a builder fits the logic is a design judgment."

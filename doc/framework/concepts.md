@@ -357,7 +357,9 @@ interface, and a module can use the package with no instance of the interface:
 The design, with the tool results it was checked against, is the
 [types-and-blasted-ports spec](../ideas/types-and-blasted-ports/types-and-blasted-ports-spec.md).
 A design with types may need Yosys's slang front end
-([below](#which-yosys-front-end-a-design-needs)).
+([below](#which-yosys-front-end-a-design-needs)). The style rules are PARAM-6 and MOD-7 to MOD-9
+of the [TSSV guide](../rtl-style/tssv-style/tssv-coding-style.md), and PKG-1 to PKG-4 of the
+[SV guide](../rtl-style/sv-style/sv-coding-style.md#9-packages-and-interfaces).
 
 The interface classes live in `tssv/lib/interfaces/`: `Memory`, `TileLink`, and the AMBA 2 to 5
 families (AHB, APB, AXI, ACE, ATB and their variants) under `AMBA/`. How to write a new interface
