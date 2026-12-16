@@ -131,15 +131,60 @@ parsed back into them, and a few different parameter sets give the same name:
 - a number and a string with the same text give the same segment: `8` and `'8'`, `-1` and `'m1'`.
 
 These are rare: a module parameter holds one type, so the last needs a parameter typed as both
-a number and a string.
+a number and a string. Two such modules in one design throw ("One name, one definition", below).
 
 Either way, `this.name` is then written back into `this.params.name`, so after `super()` it is
 always set. Every parameter except `name` is also listed in a comment block at the top of the
 emitted module.
 
-**Emission keeps the first definition for each module name and drops the rest** (§7). Two
-instances with the same name are assumed to be the same module. That makes the name a promise.
-A derived name keeps it as long as the parameters hold everything that shapes the module. So:
+### One name, one definition
+
+**Two modules in one design may share a name only if they are the same class with the same
+parameter values** (#122). Emission writes one definition per name (§7), so a name is a promise
+that every module carrying it is the same module. TSSV checks the promise during elaboration:
+
+- **When.** Each module keeps a record of the module and interface names in its subtree, itself
+  included, with the first object found under each. `addSubmodule()` checks the child's names
+  against the parent's record, and against the record of every module above the parent, then
+  adds them. `addInterface()` does the same for the interface. So the call that joins two
+  different definitions of one name throws, however far apart they sit, and so does a call made
+  below a module that already has a parent.
+- **What is compared.** The class, the constructor itself and not only its name, and the
+  parameter values other than `name`, as canonical JSON: the encoding that a derived name hashes
+  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't.
+- **The error** names both classes, both parameter sets and where each sits, as a path of
+  instance names from the module where the two meet. When two classes share a class name, it
+  also gives each one's source file:
+
+  ```text
+  two different modules are named leaf: Leaf8 {} at top2.u8, and Leaf4 {} at top2.u4. Two modules in one design may share a name only if they are the same class with the same parameter values (doc/framework/concepts.md §2)
+  ```
+
+- **Interfaces** follow the same rule, by the SV interface name from `interfaceName()` (§4), so
+  two interface classes that both call their interface `bus_8` can't meet in one design. A local
+  bundle that `createMissing` makes (§5) is a plain `Interface` copy of the child's port, so it
+  counts as the class of the port it copies.
+- **Imported SV modules** (§8) are one definition when one file declares them, by its real path,
+  whatever their `#(...)` overrides: two instances of one SV module with different widths share
+  its file. An imported module can't share its name with another file's module, or with a TSSV
+  module.
+- **A `Module` or `Interface` built directly,** not through a class of its own, has parameters
+  that say nothing about its ports or body: a `Module`'s are only `{ name }`. Such an object is
+  also often filled in after its constructor returns, so elaboration can't compare what it
+  holds. So `writeSystemVerilogFiles()` checks it where it would drop it: two such objects with
+  one name must write the same SV, or emission throws.
+
+What the check can't see:
+
+- **Something that shapes the module but isn't a parameter.** Two modules of one class with the
+  same parameter values are the same module to the check, and share one definition, whatever
+  else differs. That is why everything that shapes a module goes into its parameters (below).
+- **Separate designs.** The check covers the modules and interfaces that one top reaches. Two
+  `writeSystemVerilogFiles()` calls into one folder aren't compared with each other: a file the
+  second call writes replaces the first's (§7).
+
+The derived name keeps the promise as long as the parameters hold everything that shapes the
+module. So:
 
 - **Put everything that shapes the module into the parameters passed to `super()`**, including
   a constructor argument outside `params`. `RegisterBlock` passes its register map and the bus
@@ -234,6 +279,11 @@ three things. Each failure throws:
 The second row means a `Memory` with `DATA_WIDTH: 64` can't be bound to a child port declared
 with `DATA_WIDTH: 32`. The third means a parent passing its own `inward` port down to a child
 can only bind it to an `inward` child port.
+
+Before these checks, `addSubmodule` checks that one name is one definition (§2): two interfaces
+with one SV name are the same class with the same parameter values. So two classes that give
+their SV interfaces the same name can't be bound to each other, or meet anywhere in one design,
+even though their names match.
 
 An interface's SV definition is written out the first time a module that has it as a **port**
 is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
@@ -447,12 +497,24 @@ waives `UNUSEDSIGNAL` on one signal.
 ### One definition per name
 
 Definitions are deduplicated **by name**: the first instance with a given module name, or
-interface type name, writes the file, and later ones are only instantiated and included. That is
-why the name rules in §2 matter: nothing compares the contents of two same-named modules, so two
-different modules with the same name are still written as one (#122). The same holds across
-calls into one directory: emit a DUT and then a testbench that instantiates it, and the second
-call writes the DUT's files again with the same text. Files already in `outDir` that a call
-doesn't write are left in place.
+interface type name, writes the file, and later ones are only instantiated and included. That
+is safe because a name is one definition: elaboration has checked that every module with the
+name is the same class with the same parameter values, and every interface too (§2, "One name,
+one definition"). Where emission drops a later object, it checks it against the first again:
+
+- a `Module` or `Interface` built directly, not through a class, must write the same SV as the
+  first, since its parameters don't describe it;
+- any other must still be the same class with the same parameter values, in case they changed
+  after elaboration's check.
+
+Either failure throws `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
+`interfaces`), naming where each sits.
+
+The check covers one call: the design that one top reaches. Separate calls into one directory
+aren't compared with each other. Emit a DUT and then a testbench that instantiates it, and the
+second call writes the DUT's files again with the same text. But two designs that each have a
+different module of one name, written by two calls into one directory, leave the second's file
+in place of the first's. Files already in `outDir` that a call doesn't write are left in place.
 
 Names become file names and macro names, so emission throws, naming the modules involved, when a
 generated name isn't a legal SystemVerilog identifier, or when two files' names differ only in
@@ -663,7 +725,9 @@ this.addSystemVerilogSubmodule('u_leaf', ['$TSSV_ROOT/rtl/pkg.sv', '$TSSV_ROOT/r
    port. Its direction comes from the module's header. Its width and sign are copied from the
    parent signal bound to it.
 5. Each entry in `params` is marked with `setVerilogParameter` and appears as `#(.P(value))` on
-   the instance.
+   the instance. The overrides aren't part of the module's definition: two imports of one module
+   share it if one file declares the module, and any other module of that name in the design
+   throws (§2, "One name, one definition").
 6. The files are emitted untouched. `writeSystemVerilogFiles()` (§7) writes each file once,
    under its own name, inside one include guard and nothing else:
 

@@ -170,7 +170,8 @@ interfaceName(): string;
 
 The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
 instances bind only if their names match, so two `Memory` instances with different
-`DATA_WIDTH`s are different types.
+`DATA_WIDTH`s are different types. Two interfaces in one design may share a name only if they
+are the same class with the same parameter values ([Module.addInterface](#addinterface)).
 
 ###### Returns
 
@@ -235,6 +236,15 @@ in the module as `<interfaceName()> <instanceName> ()`, for connecting two submo
 ###### Throws
 
 `<instanceName> interface already exists` if the module already has an interface of that name
+
+###### Throws
+
+`two different interfaces are named <name>: ...` if the module, or a module above or
+below it, already has an interface of that SV name that is another class or has other
+parameter values. One name is one definition, so two interfaces in one design may share a
+name only if they are the same class with the same parameter values
+(`doc/framework/concepts.md` §2). The message names both classes, both parameter sets and
+where each sits, as a path of instance names from the module where they meet
 
 ###### Example
 
@@ -1591,10 +1601,25 @@ checked here:
 With `autoBind`, an unbound output that matches nothing in the parent is left unconnected.
 Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has the details.
 
+One name is one definition (`doc/framework/concepts.md` §2). Two modules in one design may
+share a name only if they are the same class with the same parameter values, and so may two
+interfaces. The submodule's names, its own and those of the modules and interfaces below it,
+are checked against this module's and those of every module above it, so the call that
+joins two different definitions of one name throws. Two imported modules are one definition
+if one file declares them, whatever their overrides.
+
 ###### Throws
 
 `submodule with instance name <instanceName> already exists`, which says names are
 unique across a module's views when a view holds either instance
+
+###### Throws
+
+`two different modules are named <name>: ...` or `two different interfaces are
+named <name>: ...` for a name that the submodule, or a module or interface below it, shares
+with another definition in this module or above it. The message names both classes, both
+parameter sets (or the files that declare two imported modules) and where each sits, as a
+path of instance names from the module where they meet
 
 ###### Throws
 
@@ -1707,6 +1732,11 @@ a path, written `$NAME` or `${NAME}`, are expanded, and the path must then be ab
 `options.moduleName` names the module to instantiate, which one of the files must declare.
 It is required, and never inferred from the files or their names.
 
+Two imports of one module are one definition if one file, by its real path, declares the
+module, whatever their parameter overrides. The module may share its name with no other
+module in the design: another file's module of that name, or a TSSV module, throws
+([Module.addSubmodule](#addsubmodule)).
+
 The files themselves are emitted untouched. `writeSystemVerilogFiles()` writes each one once,
 to a file of its own name, inside the include guard
 `` `ifndef SVIMPORT__<file name without extension>__ ``, so SV that reaches a file more than
@@ -1762,7 +1792,8 @@ for an `interface` or `ref` port
 
 ###### Throws
 
-whatever [Module.addSubmodule](#addsubmodule) throws for the instance and its bindings
+whatever [Module.addSubmodule](#addsubmodule) throws for the instance and its bindings, such as
+`two different modules are named <name>: ...` when another module in the design has the name
 
 ###### Example
 
@@ -2930,7 +2961,10 @@ reads them all.
 
 Generated names must be legal SystemVerilog identifiers, because they name files and macros.
 No two files' names may differ only in case, because they are one file on macOS and Windows.
-Two different modules with the same name are still written as one (#122). Files already in
+Each name is written once. Elaboration ([addSubmodule](#addsubmodule), [addInterface](#addinterface)) checks
+that two modules, or two interfaces, with one name are one definition: the same class with the
+same parameter values. Two `Module` or `Interface` objects built directly, not through a class,
+have no parameters that describe them, so here they must also write the same SV. Files already in
 `outDir` that this call doesn't write are left in place. Every file is generated before
 any is written, so a call that throws writes nothing.
 
@@ -3008,6 +3042,12 @@ class whose [Module.spec](#spec-1) doesn't exist
 that isn't a legal identifier, `writeSystemVerilogFiles: ... and ... would be written to ...`
 for two names that differ only in case, and `writeSystemVerilogFiles: <file> and <file> would
 both be guarded by <guard>, ...` for two imported files that would share a guard
+
+###### Throws
+
+`writeSystemVerilogFiles: two different modules are named <name>: ...` (or
+`interfaces`) for two `Module` or `Interface` objects built directly that share a name but
+write different SV, or for two objects whose parameters changed after elaboration's check
 
 ###### Throws
 

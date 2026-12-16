@@ -1,6 +1,6 @@
 /** @module Base */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { type SVModuleHeader, parseSVModules, selectSVModule } from './SVModuleHeader.js'
 import { expandSVFileList, guardSVImport, importGuard } from './SVFileList.js'
@@ -401,7 +401,8 @@ export class Interface {
   /**
    * The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
    * instances bind only if their names match, so two `Memory` instances with different
-   * `DATA_WIDTH`s are different types.
+   * `DATA_WIDTH`s are different types. Two interfaces in one design may share a name only if they
+   * are the same class with the same parameter values ({@link Module.addInterface}).
    * @returns the SV interface type's name, e.g. `memory_bidi_32_32`
    */
   interfaceName (): string {
@@ -483,6 +484,10 @@ function canonicalJSON (value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
+// The interface port that addSubmodule()'s createMissing copied each local bundle from. The bundle
+// is a plain Interface (#259), so the name check (#122) takes it as the class of the port it copies.
+const bundleSources = new WeakMap<Interface, Interface>()
+
 /**
 * The Module class is the base class for all TSSV modules.
 *
@@ -555,6 +560,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       this.name = this.constructor.name + '_' + keys.map((key) => this.nameSegment(params[key])).join('_')
     }
     this.params.name = this.name
+    this.definitions.set(`module ${this.name}`, { item: this, path: [] })
     this.origin = originOf(new.target, Module)
     this.IOs = IOs
     this.signals = signals
@@ -815,6 +821,12 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @param _interface the type of interface to add
      * @returns the resulting interface for connecting to modules and add* primitives
      * @throws `<instanceName> interface already exists` if the module already has an interface of that name
+     * @throws `two different interfaces are named <name>: ...` if the module, or a module above or
+     * below it, already has an interface of that SV name that is another class or has other
+     * parameter values. One name is one definition, so two interfaces in one design may share a
+     * name only if they are the same class with the same parameter values
+     * (`doc/framework/concepts.md` §2). The message names both classes, both parameter sets and
+     * where each sits, as a path of instance names from the module where they meet
      * @example An inward Memory port
      * {@includeCode ../../doc-examples/core/addInterface.ts#example}
      *
@@ -827,10 +839,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     instanceName: string,
     _interface: Interface): Interface {
     if (this.interfaces[instanceName]) throw this.duplicateName(`${instanceName} interface already exists`, this.interfaceViews.get(instanceName))
-    if (this.currentView !== undefined) {
-      if (_interface.role) throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
-      this.interfaceViews.set(instanceName, this.currentView)
+    if (this.currentView !== undefined && _interface.role) {
+      throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
     }
+    this.recordDefinitions([{ key: `interface ${_interface.interfaceName()}`, item: _interface, path: [instanceName] }])
+    if (this.currentView !== undefined) this.interfaceViews.set(instanceName, this.currentView)
     this.interfaces[instanceName] = _interface
     return _interface
   }
@@ -978,6 +991,13 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      *
      * With `autoBind`, an unbound output that matches nothing in the parent is left unconnected.
      * Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has the details.
+     *
+     * One name is one definition (`doc/framework/concepts.md` §2). Two modules in one design may
+     * share a name only if they are the same class with the same parameter values, and so may two
+     * interfaces. The submodule's names, its own and those of the modules and interfaces below it,
+     * are checked against this module's and those of every module above it, so the call that
+     * joins two different definitions of one name throws. Two imported modules are one definition
+     * if one file declares them, whatever their overrides.
      * @param instanceName sets the instance name
      * @param submodule the module to instantiate
      * @param bindings define the connections of the submodule: a port name to a parent signal,
@@ -995,6 +1015,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @returns returns the resulting submodule instance
      * @throws `submodule with instance name <instanceName> already exists`, which says names are
      * unique across a module's views when a view holds either instance
+     * @throws `two different modules are named <name>: ...` or `two different interfaces are
+     * named <name>: ...` for a name that the submodule, or a module or interface below it, shares
+     * with another definition in this module or above it. The message names both classes, both
+     * parameter sets (or the files that declare two imported modules) and where each sits, as a
+     * path of instance names from the module where they meet
      * @throws `unbound input on <submodule>: <port>` or `unbound interface on <submodule>: <port>`
      * when `autoBind` finds no match and `createMissing` is false
      * @throws `<port> not found on module <submodule>` for a binding to a port the submodule doesn't have
@@ -1026,6 +1051,9 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (this.submodules[instanceName] !== undefined) {
       throw this.duplicateName(`submodule with instance name ${instanceName} already exists`, this.submoduleViews.get(instanceName))
     }
+    // Every name below the child joins the name records of this module and of each module above it
+    this.recordDefinitions([...submodule.definitions].map(([key, { item, path }]) => ({ key, item, path: [instanceName, ...path] })))
+    submodule.parents.push({ module: this, instance: instanceName })
     const thisModule = {
       module: submodule,
       bindings
@@ -1061,12 +1089,9 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
             if (this.interfaces[_interface]) {
               thisModule.bindings[_interface] = _interface
             } else if (createMissing) {
-              this.addInterface(_interface,
-                new Interface(thisInterface.name,
-                  thisInterface.params,
-                  undefined,
-                  thisInterface.signals)
-              )
+              const bundle = new Interface(thisInterface.name, thisInterface.params, undefined, thisInterface.signals)
+              bundleSources.set(bundle, bundleSources.get(thisInterface) ?? thisInterface)
+              this.addInterface(_interface, bundle)
               thisModule.bindings[_interface] = _interface
             } else {
               throw Error(`unbound interface on ${submodule.name}: ${_interface}`)
@@ -1168,6 +1193,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * `options.moduleName` names the module to instantiate, which one of the files must declare.
    * It is required, and never inferred from the files or their names.
    *
+   * Two imports of one module are one definition if one file, by its real path, declares the
+   * module, whatever their parameter overrides. The module may share its name with no other
+   * module in the design: another file's module of that name, or a TSSV module, throws
+   * ({@link Module.addSubmodule}).
+   *
    * The files themselves are emitted untouched. `writeSystemVerilogFiles()` writes each one once,
    * to a file of its own name, inside the include guard
    * `` `ifndef SVIMPORT__<file name without extension>__ ``, so SV that reaches a file more than
@@ -1192,7 +1222,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * for an `interface` or `ref` port
    * @throws `unsupported type of parameter <param> in setVerilogParameter()` for an entry of
    * `params` that isn't a string, number or bigint ({@link Module.setVerilogParameter})
-   * @throws whatever {@link Module.addSubmodule} throws for the instance and its bindings
+   * @throws whatever {@link Module.addSubmodule} throws for the instance and its bindings, such as
+   * `two different modules are named <name>: ...` when another module in the design has the name
    * @example An existing SV adder, with its width set
    * {@includeCode ../../doc-examples/core/addSystemVerilogSubmodule.ts#example}
    *
@@ -1243,6 +1274,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       if (p !== 'name') { vModule.setVerilogParameter(p) }
     }
     vModule.importedFiles = sources
+    vModule.importedFrom = realpathSync(fileOf.get(header) ?? '')
     return this.addSubmodule(instanceName, vModule, bindings, autoBind)
   }
 
@@ -1272,6 +1304,79 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     // with a digit and the name is still a legal SV identifier
     if (typeof value === 'string' && /^[A-Za-z0-9_$]{1,16}$/.test(value)) return value
     return this.nameHash(value)
+  }
+
+  // Adds `found`, names met below this module with their paths from it, to the name record of
+  // this module and of every module above it. First checks each name against every one of those
+  // records, so a call that throws records nothing
+  private recordDefinitions (found: Array<{ key: string, item: Module | Interface, path: readonly string[] }>): void {
+    // This module and each module above it, once each, with the path from it down to this module
+    const holders: Array<{ holder: Module, prefix: string[] }> = []
+    const climb = (m: Module, prefix: string[]): void => {
+      if (holders.some(h => h.holder === m)) return
+      holders.push({ holder: m, prefix })
+      for (const { module, instance } of m.parents) climb(module, [instance, ...prefix])
+    }
+    climb(this, [])
+    for (const { holder, prefix } of holders) {
+      for (const { key, item, path } of found) {
+        const earlier = holder.definitions.get(key)
+        if (earlier === undefined || earlier.item === item) continue
+        const where = (p: readonly string[]): string => [holder.name, ...p].join('.')
+        const clash = Module.definitionClash(earlier.item, where(earlier.path), item, where([...prefix, ...path]), false)
+        if (clash !== undefined) throw Error(clash)
+      }
+    }
+    for (const { holder, prefix } of holders) {
+      for (const { key, item, path } of found) {
+        if (!holder.definitions.has(key)) holder.definitions.set(key, { item, path: [...prefix, ...path] })
+      }
+    }
+  }
+
+  // What the name check compares (#122): a module's or interface's class and its parameter
+  // values, as canonical JSON, or for an imported module the file that declares it. A local
+  // bundle that createMissing copied is the port it copies. `text` says it in a message.
+  private static definitionOf (item: Module | Interface): { cls: unknown, key: string, text: string, origin: Origin } {
+    const source = item instanceof Interface ? bundleSources.get(item) ?? item : item
+    if (source instanceof Module && source.importedFrom !== undefined) {
+      return { cls: Module, key: `imported from ${source.importedFrom}`, text: `a module imported from ${source.importedFrom}`, origin: source.origin }
+    }
+    // A module's `name` parameter is the name that both share, so it is left out
+    const params = canonicalJSON(source instanceof Module
+      ? Object.fromEntries(Object.entries(source.params).filter(([key]) => key !== 'name'))
+      : source.params)
+    return { cls: source.constructor, key: params, text: `${source.constructor.name} ${params}`, origin: source.origin }
+  }
+
+  // The error for two objects, met at `aWhere` and `bWhere`, that share a name but aren't one
+  // definition, or undefined if they are. At emission (`emitted`), two plain Module or Interface
+  // objects, whose class and parameters don't describe them, are one only if their SV is the same
+  private static definitionClash (a: Module | Interface, aWhere: string, b: Module | Interface, bWhere: string, emitted: boolean): string | undefined {
+    const kind = a instanceof Module ? 'module' : 'interface'
+    const name = a instanceof Module ? a.name : a.interfaceName()
+    const da = Module.definitionOf(a)
+    const db = Module.definitionOf(b)
+    if (da.cls === db.cls && da.key === db.key) {
+      if (!emitted) return undefined
+      if (a instanceof Module && b instanceof Module) {
+        if (da.cls !== Module || a.importedFrom !== undefined || a.moduleSystemVerilog(false) === b.moduleSystemVerilog(false)) return undefined
+      } else if (a instanceof Interface && b instanceof Interface) {
+        const sa = bundleSources.get(a) ?? a
+        const sb = bundleSources.get(b) ?? b
+        if (da.cls !== Interface || interfaceSystemVerilog(sa) === interfaceSystemVerilog(sb)) return undefined
+      }
+      const plain = kind === 'module' ? 'Module' : 'Interface'
+      return `two different ${kind}s are named ${name}: the ${plain} objects at ${aWhere} and ${bWhere} write different SV. ` +
+        `Two ${plain} objects built directly, not through a class, may share a name only if they write the same SV ` +
+        '(doc/framework/concepts.md §2)'
+    }
+    // Two classes of one name: say where each is from
+    const sameClassName = da.cls !== db.cls && da.origin.className === db.origin.className
+    const from = (d: { origin: Origin }): string => sameClassName && d.origin.file !== undefined ? ` (${d.origin.file})` : ''
+    return `two different ${kind}s are named ${name}: ${da.text}${from(da)} at ${aWhere}, and ${db.text}${from(db)} at ${bWhere}. ` +
+      `Two ${kind}s in one design may share a name only if they are the same class with the same parameter values ` +
+      '(doc/framework/concepts.md §2)'
   }
 
   /** @internal */
@@ -2649,7 +2754,10 @@ ${caseAssignments}
    *
    * Generated names must be legal SystemVerilog identifiers, because they name files and macros.
    * No two files' names may differ only in case, because they are one file on macOS and Windows.
-   * Two different modules with the same name are still written as one (#122). Files already in
+   * Each name is written once. Elaboration ({@link addSubmodule}, {@link addInterface}) checks
+   * that two modules, or two interfaces, with one name are one definition: the same class with the
+   * same parameter values. Two `Module` or `Interface` objects built directly, not through a class,
+   * have no parameters that describe them, so here they must also write the same SV. Files already in
    * `outDir` that this call doesn't write are left in place. Every file is generated before
    * any is written, so a call that throws writes nothing.
    *
@@ -2704,6 +2812,9 @@ ${caseAssignments}
    * that isn't a legal identifier, `writeSystemVerilogFiles: ... and ... would be written to ...`
    * for two names that differ only in case, and `writeSystemVerilogFiles: <file> and <file> would
    * both be guarded by <guard>, ...` for two imported files that would share a guard
+   * @throws `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
+   * `interfaces`) for two `Module` or `Interface` objects built directly that share a name but
+   * write different SV, or for two objects whose parameters changed after elaboration's check
    * @throws `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
    * inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
    * modport, and an error naming the declaration for a bad attribute (an illegal name, a string
@@ -2724,7 +2835,22 @@ ${caseAssignments}
     // file, named by its path and written under its own name inside its SVIMPORT guard
     interface Unit { kind: 'module' | 'interface' | 'imported file', name: string, file: string, usedBy?: string, contents: () => string }
     const units: Unit[] = []
-    const seen = new Set<string>()
+    // The first module and interface met with each name, and where, by `module <name>` or
+    // `interface <name>`. Elaboration checked that one name is one definition (#122). A later
+    // object with the name is checked again here, where it is dropped: a plain Module or Interface
+    // by its SV, which may have changed after elaboration's check, and any other by its parameters
+    const met = new Map<string, { item: Module | Interface, where: string }>()
+    // Whether `item` is the first met with its name; throws if it and the first aren't one definition
+    const meet = (key: string, item: Module | Interface, where: string): boolean => {
+      const earlier = met.get(key)
+      if (earlier === undefined) {
+        met.set(key, { item, where })
+        return true
+      }
+      const clash = earlier.item === item ? undefined : Module.definitionClash(earlier.item, earlier.where, item, where, true)
+      if (clash !== undefined) throw Error(`writeSystemVerilogFiles: ${clash}`)
+      return false
+    }
     // Each imported file's unit and text, by its guard: a file that several imports read is
     // written once, and two different files that would share a guard throw
     const imported = new Map<string, { unit: Unit, text: string }>()
@@ -2759,9 +2885,8 @@ ${caseAssignments}
     markLinted(this)
     // The modules with a null view, each of which also gets <nullViewDir>/<name>.sv
     const nullViews: Module[] = []
-    const visit = (m: Module, usedBy?: string): void => {
-      if (seen.has(`module ${m.name}`)) return
-      seen.add(`module ${m.name}`)
+    const visit = (m: Module, where: string, usedBy?: string): void => {
+      if (!meet(`module ${m.name}`, m, where)) return
       if (m.nullView !== undefined) nullViews.push(m)
       const submoduleFiles: string[] = []
       // A file reached only through views is included under the conditions of each view that
@@ -2774,7 +2899,7 @@ ${caseAssignments}
           omitted.add(module)
           if (module.importedFiles !== undefined) files = module.importedFiles.map(({ path }) => basename(path))
         } else if (module.importedFiles === undefined) {
-          visit(module, m.name)
+          visit(module, `${where}.${inst}`, m.name)
         } else {
           files = importFiles(module, m.name)
         }
@@ -2786,10 +2911,9 @@ ${caseAssignments}
         }
       }
       const interfaceNames: string[] = []
-      for (const intf of Object.values(m.interfaces)) {
+      for (const [inst, intf] of Object.entries(m.interfaces)) {
         const name = intf.interfaceName()
-        if (!seen.has(`interface ${name}`)) {
-          seen.add(`interface ${name}`)
+        if (meet(`interface ${name}`, intf, `${where}.${inst}`)) {
           units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy: m.name, contents: () => guardSVFile(name, [], this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)) })
         }
         if (!interfaceNames.includes(name)) interfaceNames.push(name)
@@ -2810,7 +2934,7 @@ ${caseAssignments}
     const manifests: Module[] = []
     // The linted modules with views, each of which gets a <name>.views.json
     const viewManifests: ViewsManifest[] = []
-    visit(this)
+    visit(this, this.name)
     const unreached = [...omit].filter(m => !omitted.has(m)).map(m => m.name)
     if (unreached.length > 0) {
       throw Error(`writeSystemVerilogFiles: ${this.name} can't omit ${unreached.join(', ')}: it doesn't instantiate ` +
@@ -3206,6 +3330,18 @@ endmodule
    * @internal
    */
   protected importedFiles?: ReadonlyArray<{ path: string, text: string }>
+  // Set by addSystemVerilogSubmodule() on the module it imports: the real path of the file that
+  // declares the module, which is what the name check compares (#122)
+  private importedFrom?: string
+
+  // The name record of the check that one name is one definition (#122), keyed `module <name>`
+  // or `interface <name>`: for each module and interface name in this module's subtree, this
+  // module included, the first object met with that name and its path from this module
+  private readonly definitions = new Map<string, { item: Module | Interface, path: readonly string[] }>()
+  // Each module that instantiates this one, with the instance's name, so that a name recorded
+  // below this module after it was instantiated reaches their records too
+  private readonly parents: Array<{ module: Module, instance: string }> = []
+
   // The registers of the module's top level; a view scope keeps its own
   private readonly rootRegisterBlocks: Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> = {}
   /** the registers of the scope add* calls go in: registers in different views never share a block @internal */
