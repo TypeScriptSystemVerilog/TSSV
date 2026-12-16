@@ -119,8 +119,10 @@ const params: Delay_Parameters = { dataWidth: 0 }
 The module's name is built from the values passed to `super()`, and emission keeps only the
 first definition of each name ([concepts.md §2](../../framework/concepts.md#2-parameters-and-the-module-name)).
 So a value that changes the SV but isn't in that call gives two different modules the same
-name, and the second one silently becomes a copy of the first. Nothing catches that yet
-([#122](https://github.com/TypeScriptSystemVerilog/TSSV/issues/122)).
+name, and the second one silently becomes a copy of the first. The name check of
+[#122](https://github.com/TypeScriptSystemVerilog/TSSV/issues/122) doesn't catch that: it
+compares the class and the parameter values, and those are the same
+([concepts.md §2](../../framework/concepts.md#one-name-one-definition)).
 Keep every such value in the parameters object, never in another constructor argument or a
 global. Apply defaults in the `super()` call (`params.stages ?? 1`, as in PARAM-1), so that
 leaving a parameter out and passing its default produce the same module and name. A module that
