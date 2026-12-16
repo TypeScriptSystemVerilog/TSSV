@@ -10,6 +10,10 @@ COMMON_WAIVERS = ../doc/rtl-style/sv-style/common_waivers.vlt
 # file includes the files it needs under USE_INCLUDES. Every lint and build below defines it and
 # puts the top file's directory on the include path, so naming the top file brings in the rest.
 SV_INCLUDES = +define+USE_INCLUDES
+# A harness's simulation-only checks are in the builds that define TSSV_SIM
+# (doc/framework/testbench.md, "Simulation-only checks"). The builds of SimTop testbenches,
+# tb_examples_sim and tb_regression_sim, define it; check-harness checks the harness without it.
+SIM_VIEW = +define+TSSV_SIM
 
 # Every model's C++ compiles at SIM_OPT, which goes to make as OPT_FAST and OPT_GLOBAL (Verilator's
 # verilated.mk). The simulations take about a second in all, and -O0 compiles several times faster
@@ -271,7 +275,7 @@ tb_examples_sim: tsc
 	cd ..; node scripts/check-harness.mjs $(foreach tb,$(TB_EXAMPLES),sv-examples/tb/$(tb)/$(tb).sv)
 	mkdir -p obj_dir
 	set -e; for tb in $(TB_EXAMPLES); do \
-	  verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir obj_dir/$$tb -o V$$tb $(SV_INCLUDES) -I$(TB_EXAMPLES_DIR)/$$tb $(TB_EXAMPLES_DIR)/$$tb/$$tb.sv \
+	  verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir obj_dir/$$tb -o V$$tb $(SV_INCLUDES) $(SIM_VIEW) -I$(TB_EXAMPLES_DIR)/$$tb $(TB_EXAMPLES_DIR)/$$tb/$$tb.sv \
 	    > obj_dir/$$tb.build.log 2>&1 || { cat obj_dir/$$tb.build.log; exit 1; }; \
 	  (cd $(TB_EXAMPLES_DIR)/$$tb && $(CURDIR)/obj_dir/$$tb/V$$tb); \
 	done
@@ -296,7 +300,7 @@ tb_regression_sim: tsc
 	  while read -r mode cfg tc top build run; do \
 	    case "$$built" in *" $$top "*) ;; *) \
 	      (cd .. && node scripts/check-harness.mjs $${d#../}/$$build/$$top.sv) < /dev/null; \
-	      verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir $$o/$$top -o V$$top $(SV_INCLUDES) -I$$d/$$build \
+	      verilator --binary --timing -j 0 $(SIM_MAKEFLAGS) -Mdir $$o/$$top -o V$$top $(SV_INCLUDES) $(SIM_VIEW) -I$$d/$$build \
 	        $$([ -d $$d/dut/$$cfg ] && echo -I$$d/dut/$$cfg) $$d/$$build/$$top.sv \
 	        > $$o/$$top.build.log 2>&1 < /dev/null || { cat $$o/$$top.build.log; exit 1; }; \
 	      built="$$built$$top ";; \
