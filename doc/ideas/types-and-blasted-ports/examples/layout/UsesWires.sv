@@ -1,6 +1,5 @@
 `ifdef USE_INCLUDES
 `include "Wires.sv"
-`include "Nothing.sv"
 `endif
 module UsesWires (input logic [7:0] d, input logic v, output logic [7:0] q);
   Wires_intf bus ();                                  // the SV interface, from a file with no package

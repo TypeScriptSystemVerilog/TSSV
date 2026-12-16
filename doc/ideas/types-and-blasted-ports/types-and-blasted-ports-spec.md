@@ -133,8 +133,10 @@ constants. The file holds, in order:
   keeps `_intf` when there is no package, so it doesn't change when a later parameter or type
   adds one.
 
-An interface with no package and no signals writes a file that holds only its guard and its
-parameter comment, so every include of it still resolves.
+An interface that declares no signals has no SV interface, so `addInterface()` throws on it, as a
+port or as a local bundle: there is no `{NAME}_intf` to declare. A module uses its constants and
+types through `usePackage()` (§5.2). An interface with no signals, no constants and no types can't
+be used at all.
 
 Each waiver carries its justification, as the SV guide's LINT-3 asks. Without a package, the
 `DECLFILENAME` waiver's justification says that the file has the interface's name without `_intf`.
@@ -189,8 +191,8 @@ endinterface
   waiver. A file with no package keeps its name and the waiver.
 - **No package when it would be empty.** An empty package carries nothing, and a reviewer reads it
   as a mistake, so an interface with no constants and no types writes none. Its file then holds
-  its parameter comment and its SV interface, or, with no signals, only its guard and parameter
-  comment. Both pass every tool beside a module that includes them and instances the SV interface.
+  its parameter comment and its SV interface, and passes every tool beside a module that
+  instances the SV interface.
 
 With this layout, the file of `PacketBus_d8` passes every tool. So does a module that uses its
 types without an instance, and a module that instances `PacketBus_d8_intf`. In every check, the

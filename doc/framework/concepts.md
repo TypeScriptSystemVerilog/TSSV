@@ -385,6 +385,9 @@ on its **role**:
 - **Without a role** (`new Memory({})`), it is a local bundle declared inside the module
   (`memory_bidi_32_32_intf w ();`). Use it to connect two child instances to each other.
 
+An interface that declares no signals has no SV interface, so `addInterface()` throws on it, with
+a role or without. A module uses its constants and types through `usePackage()` (below).
+
 Logic inside the module refers to a member as `inst.SIGNAL`, both in `Expr` text and as a
 binding (`{ addr: 'regs.ADDR' }`).
 
@@ -412,9 +415,8 @@ An interface's file, `<interfaceName()>.sv`, holds under its include guard a com
 interface's parameter values, in the format of a module's, then the package `<interfaceName()>`
 with the interface's constants and types (below), then, if the interface declares signals, its SV
 interface `<svInterfaceName()>`. The package is written only when it holds something: an interface
-with no constants and no types writes none, and its SV interface keeps the `_intf` name. With no
-signals either, the file holds only its guard and parameter comment, so every include of it still
-resolves. Verilator wants each declaration named as its file, so the SV interface sits inside a
+with no constants and no types writes none, and its SV interface keeps the `_intf` name. Verilator
+wants each declaration named as its file, so the SV interface sits inside a
 `DECLFILENAME` waiver. In a run that imports an SV file that sets a `` `timescale ``, the package
 sits inside a `TIMESCALEMOD` waiver too.
 

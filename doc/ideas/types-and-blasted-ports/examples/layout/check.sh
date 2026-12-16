@@ -19,7 +19,7 @@ line "  Verilator lint -Wall, Top (includes the one file)" "$(vl +define+USE_INC
 line "  Verilator lint -Wall, Sink (uses only the types)" "$(vl +define+USE_INCLUDES -I. --top-module Sink Sink.sv)"
 line "  read_slang" "$(ys . Top 'read_slang -D USE_INCLUDES -I . --top Top Top.sv')"
 line "  Yosys's own reader" "$(ys . Top 'read_verilog -sv -DUSE_INCLUDES -I. Top.sv; hierarchy -top Top')"
-line "No package: Wires_intf alone, a guard-only file: Verible" "$(vb Wires.sv Nothing.sv UsesWires.sv)"
+line "No package: Wires_intf alone: Verible" "$(vb Wires.sv UsesWires.sv)"
 line "  Verilator lint -Wall, UsesWires (instances Wires_intf)" "$(vl +define+USE_INCLUDES -I. --top-module UsesWires UsesWires.sv)"
 line "  read_slang" "$(ys . UsesWires 'read_slang -D USE_INCLUDES -I . --top UsesWires UsesWires.sv')"
 line "  Yosys's own reader" "$(ys . UsesWires 'read_verilog -sv -DUSE_INCLUDES -I. UsesWires.sv; hierarchy -top UsesWires')"
