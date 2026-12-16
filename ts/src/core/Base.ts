@@ -45,16 +45,6 @@ export interface TSSVParameters {
   [name: string]: ParameterValue | undefined
 }
 
-/** A SystemVerilog enum type for a signal of type `'enum'`: its type name, width and values */
-export interface SVEnum {
-  /** the enum's type name */
-  typeName: string
-  /** the width of the enum's base type, in bits */
-  width: number
-  /** each enumerator's name and value */
-  values: Record<string, bigint>
-}
-
 /**
  * SystemVerilog attributes for a signal or port declaration, keyed by attribute name.
  * A string value is emitted quoted, a number or bigint bare, and `true` as the name alone.
@@ -72,7 +62,7 @@ export type SVAttributes = Record<string, string | number | bigint | true>
  */
 export interface baseSignal {
   /** the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by {@link Module.addConstSignal} */
-  type?: 'wire' | 'reg' | 'const logic' | 'logic' | 'enum'
+  type?: 'wire' | 'reg' | 'const logic' | 'logic'
   /** the width in bits; default 1. A width over 1 is declared `[width-1:0]` */
   width?: number
   /**
@@ -91,8 +81,6 @@ export interface baseSignal {
   isArray?: bigint
   /** a description of the signal for readers and tools; the core doesn't emit it */
   description?: string
-  /** the enum type of a signal of type `'enum'`; the core doesn't emit it */
-  enum?: SVEnum
   /**
    * attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on
    * interface signals.
@@ -127,6 +115,22 @@ function attributePrefix (declName: string, attributes: SVAttributes | undefined
     }
   }
   return (specs.length > 0) ? `(* ${specs.join(', ')} *) ` : ''
+}
+
+/**
+ * A declaration's SystemVerilog type, as written: its `type`, or `logic` if it has none.
+ * @param declName the declared signal or port, as `<module or interface>.<name>`, for error messages
+ * @param type the declaration's `type`
+ * @returns the type to write
+ * @throws `<declName>: a signal can't have type 'enum'; ...` if `type` is `'enum'`, which TypeScript
+ * refuses but a cast or a JavaScript caller can still pass
+ */
+function declaredType (declName: string, type: baseSignal['type']): string {
+  if ((type as string | undefined) === 'enum') {
+    throw Error(`${declName}: a signal can't have type 'enum'; enum types come from an interface's types ` +
+      '(TSSV epic #257)')
+  }
+  return type || 'logic'
 }
 
 /**
@@ -424,7 +428,7 @@ function interfaceSystemVerilog (intf: Interface): string {
       if ((thisSignal.width || 0) > 1) {
         rangeString = `[${Number(thisSignal.width) - 1}:0]`
       }
-      signalArray.push(`${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}`)
+      signalArray.push(`${declaredType(`${intf.name}.${key}`, thisSignal.type)}${signString} ${rangeString} ${key}`)
     }
   })
   const signalString: string = `   ${signalArray.join(';\n   ')}`
@@ -794,8 +798,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
 
   /** @internal */
   protected bindingRules = {
-    input: ['input', 'wire', 'reg', 'const logic', 'logic', 'enum'],
-    output: ['output', 'wire', 'logic', 'enum'],
+    input: ['input', 'wire', 'reg', 'const logic', 'logic'],
+    output: ['output', 'wire', 'logic'],
     inout: ['inout', 'wire']
   }
 
@@ -940,8 +944,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      *   a port one bit wider than the signal.
      * - Widths must match, unless `autoWidthExtension` extends a narrower signal on an input.
      * - The signal's `type` must suit the port's direction: an input takes an input, `wire`,
-     *   `reg`, `const logic`, `logic` or `enum`; an output an output, `wire`, `logic` or `enum`;
-     *   an inout an inout or `wire`.
+     *   `reg`, `const logic` or `logic`; an output an output, `wire` or `logic`; an inout an
+     *   inout or `wire`.
      * - An interface port binds to a parent interface of the same SV type
      *   ({@link Interface.interfaceName}). If the parent's instance has a role (it is a port),
      *   the roles must match; a role-less local bundle binds to any role.
@@ -2838,7 +2842,7 @@ ${caseAssignments}
       const io = this.IOs[name]
       if (io.isArray) throw Error(`${name}: Array IOs not supported`)
       const range = (io.width ?? 0) > 1 ? `[${Number(io.width) - 1}:0]` : ''
-      return `${io.direction} ${io.type ?? 'logic'}${io.isSigned ? ' signed' : ''} ${range} ${name}`
+      return `${io.direction} ${declaredType(`${this.name}.${name}`, io.type)}${io.isSigned ? ' signed' : ''} ${range} ${name}`
     })
     for (const { port, type } of interfaces) header.push(`${type}.${this.interfaces[port].role} ${port}`)
     // Every port signal, by the name the stub uses for it: `<port>` or `<port>.<signal>`
@@ -2908,7 +2912,7 @@ endmodule
       if ((this.IOs[key].width || 0) > 1) {
         rangeString = `[${Number(this.IOs[key].width) - 1}:0]`
       }
-      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${this.IOs[key].type || 'logic'}${signString} ${rangeString} ${key}`)
+      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${declaredType(`${this.name}.${key}`, this.IOs[key].type)}${signString} ${rangeString} ${key}`)
     })
     Object.keys(this.interfaces).forEach((key) => {
       const thisInterface = this.interfaces[key]
@@ -2962,7 +2966,7 @@ endmodule
             valueString = ` = ${value.toString()}`
           }
         }
-        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}${arrayString}${valueString}`
+        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${declaredType(`${this.name}.${key}`, thisSignal.type)}${signString} ${rangeString} ${key}${arrayString}${valueString}`
       }
       return undefined
     }
