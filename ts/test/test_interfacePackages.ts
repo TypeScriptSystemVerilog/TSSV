@@ -449,7 +449,7 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   const undeclared = new Module({ name: 'Undeclared' }, { y: { direction: 'output' } })
   undeclared.addBody('  assign y = Consts_d8::bypass;')
   throws('Test 6: a module that names a package the run writes, without declaring it, throws', () => emittedFiles(withChild(undeclared)),
-    /module Undeclared names package Consts_d8, but neither has an instance of its interface nor declares it with usePackage\(\)/)
+    /module Undeclared names package Consts_d8, but neither has an instance of its interface, uses one of its types on a port or signal, nor declares it with usePackage\(\)/)
   const commented = new Module({ name: 'Commented' }, { y: { direction: 'output' } })
   commented.addBody('  // Consts_d8::bypass is not named here\n  /* nor Consts_d8::depth */\n  assign y = 1\'b0;')
   check('Test 6: a package named only in a comment passes', thrown(() => emittedFiles(withChild(commented))) === '')
