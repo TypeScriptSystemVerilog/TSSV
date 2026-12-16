@@ -569,7 +569,7 @@ function localparams (params: TSSVParameters, ask: { add?: string[], omit?: stri
 /** Spike #255: the localparams inside the waiver that a module or package may use none of */
 function localparamBlock (lines: string[], indent: string): string {
   if (lines.length === 0) return ''
-  return [`${indent}/* verilator lint_off UNUSEDPARAM */`, ...lines.map(l => indent + l), `${indent}/* verilator lint_on UNUSEDPARAM */`].join('\n') + '\n'
+  return [`${indent}/* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)`, ...lines.map(l => indent + l), `${indent}/* verilator lint_on UNUSEDPARAM */`].join('\n') + '\n'
 }
 
 /**
@@ -578,7 +578,7 @@ function localparamBlock (lines: string[], indent: string): string {
  * interface `<interfaceName()>_intf`. Unformatted. Internal to emission:
  * `Module.writeSystemVerilogFiles()` writes it to the interface's own file.
  */
-function interfaceSystemVerilog (intf: Interface, paramComment: string): string {
+function interfaceSystemVerilog (intf: Interface, paramComment: string, waiveTimescale = false): string {
   const pkg = intf.interfaceName()
   const typeNames = new Set<string>()
   for (const t of Object.values(intf.types)) {
@@ -589,11 +589,12 @@ function interfaceSystemVerilog (intf: Interface, paramComment: string): string 
   const own = typeClosure(Object.values(intf.types)).filter(t => t.owner === intf)
   const padding = own.flatMap(t => t instanceof PackedUnion ? t.padding.map(p => `  // ${t.name}: ${p}`) : [])
   const packageText = [
+    ...(waiveTimescale ? ['/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale, which this package may be compiled before (LINT-3)'] : []),
     `package ${pkg};`,
     localparamBlock(constants.lines, '  ').trimEnd(),
     ...padding,
     ...own.map(t => '  ' + t.definition())
-  ].filter(l => l !== '').join('\n') + '\nendpackage\n'
+  ].filter(l => l !== '').join('\n') + '\nendpackage\n' + (waiveTimescale ? '/* verilator lint_on TIMESCALEMOD */\n' : '')
 
   let interfaceText = ''
   if (intf.hasSVInterface()) {
@@ -626,7 +627,7 @@ ${modportArray.join(',\n')}
 `
     }
     interfaceText = `
-/* verilator lint_off DECLFILENAME */
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
 interface ${intf.svInterfaceName()};
 
    ${signalArray.join(';\n   ')};
@@ -2737,7 +2738,10 @@ ${caseAssignments}
       visitingInterfaces.pop()
       interfaceUnits.set(name, intf)
       const paramComment = Module.prototype.formatParametersAsVerilogComment.call(commenter, intf.params)
-      units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf, paramComment)), generatedHeader(name, intf.origin)) })
+      // Spike #255: a package compiled before an imported file that sets a timescale trips
+      // Verilator's TIMESCALEMOD; an interface didn't. Waived only in a run that has such a file.
+      const importsSetTimescale = (): boolean => [...imported.values()].some(i => /^\s*`timescale\b/m.test(i.text))
+      units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf, paramComment, importsSetTimescale())), generatedHeader(name, intf.origin)) })
       return `${name}.sv`
     }
     // Spike #255: one object per module name, for the checks below

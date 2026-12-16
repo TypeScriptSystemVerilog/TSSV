@@ -33,7 +33,7 @@ module tb_APB_to_Memory;
   int transfers = 0;
   int requests = 0;
 
-  APB4_32_32 apb ();
+  APB4_32_32_intf apb ();
   assign apb.PCLK    = clk;
   assign apb.PRESETn = rst_b;
 

@@ -11,13 +11,13 @@
 // type = bidi
 // ------------------------------------------------------------------
 package memory_bidi_32_32;
-  /* verilator lint_off UNUSEDPARAM */
+  /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
   localparam int unsigned ADDR_WIDTH = 32;
   localparam int unsigned DATA_WIDTH = 32;
   /* verilator lint_on UNUSEDPARAM */
 endpackage
 
-/* verilator lint_off DECLFILENAME */
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
 interface memory_bidi_32_32_intf;
 
   logic [31:0] ADDR;
