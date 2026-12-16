@@ -18,8 +18,10 @@ worktree on rtl/<N> (README.md, "Setup").
 
   1. Reads the main commit that rtl/main was generated from, from the
      Generated-from: trailer of its head, or of the last commit that has one. A
-     generator PR stacked on another issue's branch is compared with that issue's
-     rtl/<P> instead, when it exists. Refuses if this branch lacks that commit.
+     generator PR stacked on other PRs is compared instead with the rtl/<P> of
+     the nearest PR below it whose issue has one (rtl_base, scripts/rtl-lib.sh).
+     Refuses if a PR it skips hasn't passed "Generated RTL reviewed", since that
+     shows it changes no DUT RTL; and refuses if this branch lacks that commit.
   2. Regenerates sv-examples/ from scratch with scripts/gen-sv --clean (every
      test script), and refuses if a test script fails. Then runs
      scripts/check-rtl.mjs on the files it would commit, and refuses if a check
@@ -28,9 +30,10 @@ worktree on rtl/<N> (README.md, "Setup").
      pushes. The commit is signed off with your git identity, which is its author. Only the files under dut/ folders come from the regeneration; the
      rest, .github/ included, is rtl/main's. No commit when the files are the
      same as rtl/<N>'s head, so an approval there still holds.
-  4. Opens the RTL PR from rtl/<N> into rtl/main, or updates its description,
-     with the distinct changes from scripts/rtl-changes.mjs. When it opens one,
-     it requests the generator PR's reviewers and links it on the generator PR.
+  4. Opens the RTL PR from rtl/<N> into rtl/main (or the rtl/<P> of step 1),
+     or updates its description, with the distinct changes from
+     scripts/rtl-changes.mjs. When it opens one, it requests the generator PR's
+     reviewers and links it on the generator PR.
      After a new commit, it asks again for a review from those who asked for
      changes, and from those whose approval no longer covers the RTL PR's own
      change (scripts/rtl-own-change): taking in rtl/main keeps an approval.
@@ -60,7 +63,8 @@ done
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this inside the TSSV repo"
 cd "$ROOT"
 SV=$ROOT/sv-examples
-RTL_DUT=':(glob)**/dut/**'   # the generated DUT files, as in scripts/rtl-lib.sh
+# shellcheck source=scripts/rtl-lib.sh
+source "$ROOT/scripts/rtl-lib.sh"
 command -v gh >/dev/null || die "gh not found"
 short() { git -C "${2:-$ROOT}" rev-parse --short "$1"; }
 
@@ -97,12 +101,21 @@ gref="#$G"
 [ "$G" != 0 ] || gref="the generator PR"
 gen_base=$(jq -r .baseRefName <<<"$gen_json")
 
-# The rtl branch to compare with: the stacked parent's rtl/<P> when there is one
-rtlbase=rtl/main
-if [ "$gen_base" != main ]; then
-  p=$(sed -n 's#^[^/]*/\([0-9]\+\)-.*#\1#p' <<<"$gen_base")
-  if [ -n "$p" ] && git rev-parse -q --verify "origin/rtl/$p" >/dev/null; then rtlbase=rtl/$p; fi
-fi
+# The rtl branch to compare with: the rtl/<P> of the nearest PR below this one in its stack whose
+# issue has one, or rtl/main. A PR skipped on the way must change no DUT RTL. Its "Generated RTL
+# reviewed" check shows that: with no RTL PR, it passes only when the PR's regeneration matches the
+# rtl branch below it.
+walk=$(rtl_base "$ROOT" "$REPO" "$gen_base")
+{ read -r rtlbase; mapfile -t skipped; } <<<"$walk"
+between=""
+for s in "${skipped[@]}"; do
+  read -r sp sb <<<"$s"
+  [ "$sp" != - ] || refuse "$sb, below $gref in its stack, has no open PR to show that it changes no DUT RTL. Open its PR, or stack $gref on main."
+  state=$(rtl_check "$REPO" "$sp" "Generated RTL reviewed")
+  [ "$state" = SUCCESS ] || refuse "#$sp ($sb), below $gref in its stack, has no rtl branch, and its \"Generated RTL reviewed\" check hasn't passed ($state), so it may change DUT RTL. Run scripts/rtl-pr on #$sp first: if #$sp changes DUT RTL, that gives it an rtl branch to compare with; if not, run this again once its check passes."
+  note "#$sp ($sb) has no rtl branch and changes no DUT RTL, so this compares with the rtl branch below it"
+  between="$between${between:+, }#$sp"
+done
 git rev-parse -q --verify "origin/$rtlbase" >/dev/null || die "origin has no $rtlbase"
 
 # --- step 1: where rtl/main stands ------------------------------------------------------
@@ -194,7 +207,7 @@ describe() {
     echo "**The DUT RTL that $gref generates,** for review here. \`scripts/rtl-pr\` made this PR. It closes no issue: its generator PR$([ "$G" = 0 ] || echo ", $gref,") does."
     echo
     echo "- **Generated from** \`$branch\` at $(short HEAD) by \`scripts/gen-sv --clean\`. Every test script passed."
-    echo "- **Compared with** \`$rtlbase\` at $(short "$base_c"), which was generated from $(short "$M")."
+    echo "- **Compared with** \`$rtlbase\` at $(short "$base_c"), which was generated from $(short "$M").$([ -z "$between" ] || echo " The PRs between it and $gref in the stack, $between, change no DUT RTL.")"
     echo "- **To review:** read the distinct changes below, open files for detail, and approve once the RTL is right. Don't merge: $landing"
     if [ "$nfiles" -gt 300 ]; then
       echo "- **GitHub's Files tab shows only 300 of the $nfiles changed files,** so line comments reach only those. Comment on the PR about the rest."
