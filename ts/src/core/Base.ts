@@ -7,6 +7,7 @@ import { expandSVFileList, guardSVImport, importGuard } from './SVFileList.js'
 import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } from './ModuleCheck.js'
 import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
+import { SV_KEYWORDS } from './Types.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
 import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, type ViewsManifest, UNCHECKED_MARKER, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
 
@@ -553,6 +554,135 @@ function formatParametersAsVerilogComment (lines: string): string {
 }
 
 /**
+ * What a class asks of its localparams beyond the default, as {@link Module.localparams} sets it
+ * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
+ * bigint or a boolean is written, and no other.
+ */
+export interface LocalparamRequest {
+  /**
+   * parameters written that aren't by default: a string, an array of numbers or bigints, or a
+   * number that isn't whole, which is written as `real`
+   */
+  add?: readonly string[]
+  /** parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) */
+  omit?: readonly string[]
+}
+
+/** A localparam: the parameter's name, and its declaration, `localparam <type> <name> = <value>;` */
+interface Localparam { name: string, declaration: string }
+
+/**
+ * The SV type of an integer constant that holds every value in `values`, and the literal of one
+ * value in it. A constant has no width of its own, only a value, so it takes the smallest of 32
+ * bits, 64 bits or a multiple of 64 that holds the values (types-and-blasted-ports spec §4.3):
+ * `int unsigned`, or `int` if a value is negative; `longint unsigned` or `longint` past 32 bits;
+ * `logic [N-1:0]` or `logic signed [N-1:0]` past 64. Text that uses it narrower casts it.
+ */
+function integerConstantType (values: readonly bigint[]): { type: string, literal: (v: bigint) => string } {
+  const signed = values.some(v => v < 0n)
+  // the bits each value needs as two's complement if any is negative, else as unsigned
+  const bits = Math.max(...values.map(v => (v < 0n ? -v - 1n : v).toString(2).length + (signed ? 1 : 0)))
+  if (bits <= 32) return { type: signed ? 'int' : 'int unsigned', literal: v => v.toString() }
+  if (bits <= 64 && !signed) return { type: 'longint unsigned', literal: v => `64'h${v.toString(16)}` }
+  if (bits <= 64) return { type: 'longint', literal: v => v < 0n ? `-64'sd${-v}` : `64'sd${v}` }
+  const w = Math.ceil(bits / 64) * 64
+  return signed
+    ? { type: `logic signed [${w - 1}:0]`, literal: v => v < 0n ? `-${w}'sd${-v}` : `${w}'sd${v}` }
+    : { type: `logic [${w - 1}:0]`, literal: v => `${w}'h${v.toString(16)}` }
+}
+
+/**
+ * The localparam declaration of parameter `name` with `value`, or undefined if the value isn't
+ * written (types-and-blasted-ports spec §4.3):
+ * - always, a whole number or a bigint, in the type {@link integerConstantType} gives it, and a
+ *   boolean, as `bit`;
+ * - if `added`, also a string, as `string`; an array of whole numbers and bigints, as an unpacked
+ *   array of the type that holds every element; and any other finite number, as `real`.
+ *
+ * An object is never written.
+ * @throws `<where>: parameter <name> ...` for an added value that can't be written: an object,
+ * a string holding a quote, backslash or newline, a number that isn't finite, or an array that is
+ * empty or holds anything but whole numbers and bigints
+ */
+function localparamDeclaration (name: string, value: ParameterValue, added: boolean, where: string): string | undefined {
+  if (typeof value === 'boolean') return `localparam bit ${name} = 1'b${value ? 1 : 0};`
+  if (typeof value === 'bigint' || (typeof value === 'number' && Number.isInteger(value))) {
+    const v = BigInt(value)
+    const { type, literal } = integerConstantType([v])
+    return `localparam ${type} ${name} = ${literal(v)};`
+  }
+  if (!added) return undefined
+  const refuse = (what: string): Error => Error(`${where}: parameter ${name} can't be written as a localparam: ${what}`)
+  if (typeof value === 'string') {
+    if (/["\\\r\n]/.test(value)) throw refuse(`its value ${JSON.stringify(value)} holds a quote, backslash or newline`)
+    return `localparam string ${name} = "${value}";`
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw refuse(`its value ${value} isn't finite`)
+    return `localparam real ${name} = ${value};`
+  }
+  if (Array.isArray(value)) {
+    const items = value as unknown[]
+    if (items.length === 0) throw refuse('an array with no elements')
+    if (!items.every(e => typeof e === 'bigint' || (typeof e === 'number' && Number.isInteger(e)))) {
+      throw refuse('an array that holds anything but whole numbers and bigints')
+    }
+    const elements = items.map(e => BigInt(e as number | bigint))
+    const { type, literal } = integerConstantType(elements)
+    return `localparam ${type} ${name}[${elements.length}] = '{${elements.map(literal).join(', ')}};`
+  }
+  throw refuse('an object is never written')
+}
+
+/**
+ * The localparams of a parameter bag, sorted by name: a module's (types-and-blasted-ports spec
+ * §6), and a package's constants (§4.3), which follow the same rules. Each parameter that
+ * {@link localparamDeclaration} writes is one, given `request`'s `add`, except those in its
+ * `omit`; `name` and undefined values never are.
+ * @param params the parameters
+ * @param request the class's `static localparams`, if it sets one
+ * @param taken the names already declared where the localparams go, each with what it names, such
+ * as `'a port'`
+ * @param where the module or package, for error messages
+ * @throws `<where>: parameter <name> ...` for a parameter written whose name isn't a legal
+ * SystemVerilog identifier, is an SV keyword, or is in `taken`; or one that `add` names that
+ * can't be written ({@link localparamDeclaration})
+ */
+function localparams (params: NamedParameters, request: LocalparamRequest | undefined, taken: ReadonlyMap<string, string>, where: string): Localparam[] {
+  const written: Localparam[] = []
+  for (const name of Object.keys(params).sort()) {
+    const value = params[name]
+    if (name === 'name' || value === undefined || request?.omit?.includes(name) === true) continue
+    const declaration = localparamDeclaration(name, value, request?.add?.includes(name) === true, where)
+    if (declaration === undefined) continue
+    const clash = !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(name)
+      ? 'is not a legal SystemVerilog identifier'
+      : SV_KEYWORDS.has(name) ? 'is an SV keyword' : taken.has(name) ? `is also the name of ${taken.get(name)}` : undefined
+    if (clash !== undefined) {
+      throw Error(`${where}: parameter ${name} ${clash}, so it can't be written as a localparam. Rename it, ` +
+        `or leave it out with static localparams = { omit: ['${name}'] } (types-and-blasted-ports spec §6)`)
+    }
+    written.push({ name, declaration })
+  }
+  return written
+}
+
+/**
+ * `declarations`, one per line, inside a `UNUSEDPARAM` waiver with its justification (LINT-3), or
+ * '' if there are none. Verilator's `-Wall` flags a localparam that nothing uses, and the
+ * localparams are there for text that may name only some of them: the module's own, a
+ * testbench's, or a package's users'.
+ */
+function localparamBlock (declarations: readonly string[]): string {
+  if (declarations.length === 0) return ''
+  return [
+    '   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)',
+    ...declarations.map(d => `   ${d}`),
+    '   /* verilator lint_on UNUSEDPARAM */'
+  ].join('\n') + '\n'
+}
+
+/**
  * The text of `intf`'s file inside its guard, unformatted (types-and-blasted-ports spec §4.1):
  * - the parameter comment, in the format of a module's Parameters block, or none if `intf` has
  *   no parameters other than `name`;
@@ -718,6 +848,18 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * {@link Module.addSubmodule} throws on one name with two parameter sets.
    */
   static takesName?: boolean
+
+  /**
+   * The parameters the class writes as localparams beyond the default, and those it leaves out
+   * (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top
+   * of its body, below the parameter comment, for its own body text and for hand-written SV such
+   * as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an
+   * SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean
+   * is written, and no other; `name` never is. A class sets it once, as
+   * `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A
+   * module imported with {@link Module.addSystemVerilogSubmodule} writes none.
+   */
+  static localparams?: LocalparamRequest
 
   /** @internal where this module came from, for its generated file's file header */
   readonly origin: Origin
@@ -2934,6 +3076,9 @@ ${caseAssignments}
    * inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
    * modport, and an error naming the declaration for a bad attribute (an illegal name, a string
    * holding a quote, backslash or newline, an unsupported value, or any attribute on an interface signal)
+   * @throws `<module>: parameter <name> ...` for a parameter written as a localparam whose name is a
+   * port's, a signal's, an interface or submodule instance's, or an SV keyword, or one that
+   * {@link Module.localparams} adds that can't be written
    * @throws the formatter's diagnostic, if it fails and `failOnFormatError` is true (the default)
    * @group Output and utilities
    */
@@ -3384,7 +3529,7 @@ ${bindingsArray.join(',\n')}
    (
 ${IOString}
    );
-${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
+${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.moduleLocalparams())}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
 ${opt(this.rootBody)}${opt(generatedBody)}${opt(viewText)}
 endmodule
 `
@@ -3431,6 +3576,23 @@ endmodule
     }
 
     return moduleString
+  }
+
+  /**
+   * This module's parameters as localparams, inside their waiver, or '' if it writes none
+   * (types-and-blasted-ports spec §6, {@link Module.localparams}). A parameter may not take the
+   * name of a port, a signal, or an interface or submodule instance; a clash with a name that only
+   * body text declares shows up in lint.
+   */
+  private moduleLocalparams (): string {
+    if (this.importedFiles !== undefined) return ''
+    const taken = new Map<string, string>()
+    for (const name of Object.keys(this.submodules)) taken.set(name, 'a submodule instance')
+    for (const name of Object.keys(this.interfaces)) taken.set(name, 'an interface instance')
+    for (const name of Object.keys(this.signals)) taken.set(name, 'a signal')
+    for (const name of Object.keys(this.IOs)) taken.set(name, 'a port')
+    const request = (this.constructor as typeof Module).localparams
+    return localparamBlock(localparams(this.params, request, taken, this.name).map(l => l.declaration))
   }
 
   // The body text of the module's top level; a view scope keeps its own
