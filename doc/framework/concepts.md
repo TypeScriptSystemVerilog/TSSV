@@ -207,7 +207,9 @@ that every module carrying it is the same module. TSSV checks the promise during
   below a module that already has a parent.
 - **What is compared.** The class, the constructor itself and not only its name, and the
   parameter values other than `name`, as canonical JSON: the encoding that a derived name hashes
-  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't.
+  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't. Two objects of
+  one module must also agree on `noInterfacePorts` (§4), which isn't part of the name; two that
+  don't throw `two modules named <name> differ in noInterfacePorts`, with where each sits.
 - **The error** names both classes, both parameter sets and where each sits, as a path of
   instance names from the module where the two meet. When two classes share a class name, it
   also gives each one's source file:
@@ -498,12 +500,21 @@ this.setNoInterfacePorts()
 - **A clock or reset inside an interface** keeps its `isClock` or `isReset`, and the AMBA classes
   mark theirs: each `*CLK` is `posedge`, and each `*RESETn` is `lowasync`. So
   `addRegister({ ..., clk: 'apb.PCLK', reset: 'apb.PRESETn' })` works, and the reset checks
-  (§7) treat `apb.PRESETn` as a reset, with or without the setting.
+  (§7) treat `apb.PRESETn` as a reset, with or without the setting. RST-4 takes a member of an
+  interface as a signal of its own: a member generated in logic fails, and logic that drives
+  another member of the interface doesn't count against it.
+- **A parent binds such a port as it binds any interface port,** `{ regs: 'bus' }`, and its
+  instance writes the binding one connection per member, to the members of its interface `bus`,
+  a local instance or its own interface port: `.regs_ADDR(bus.ADDR)`, `.regs_READY(bus.READY)`.
+  The parent's own text, and its bindings to modules without the setting, don't change. A reset
+  member, such as an APB port's `PRESETn`, is a reset binding to the reset checks.
 - **A parent that leaves such a port unbound,** with `autoBind` off, ties each input member to 0
   (a typed one to its type's 0 value) and leaves each output member open, both written in the
   instance: `.regs_ADDR('0)`, `.regs_READY()`. Verilator's `-Wall` reports each open output as
-  `PINCONNECTEMPTY`, as it reports an output left out of an instance as `PINMISSING`. A parent
-  that binds such a port throws for now: binding it member by member is TSSV #266.
+  `PINCONNECTEMPTY`, as it reports an output left out of an instance as `PINMISSING`.
+- **One module name has one setting.** TSSV writes a module once per name, and the setting is
+  not part of the name, so two objects of one module that differ in it throw, at the
+  `addSubmodule()` that joins them (§2's name check).
 - **A null view** of such a module writes the same plain ports, and a tie names
   `<port>.<member>` (§9).
 
