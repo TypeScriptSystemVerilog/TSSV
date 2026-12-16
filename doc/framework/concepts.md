@@ -180,7 +180,7 @@ The metadata lives in those tables, as the `IOSignal` (ports) and `Signal` (inte
 | `isSigned` | Declared `signed` | Binding checks, arithmetic sign handling |
 | `isClock` | `'posedge'` or `'negedge'`; the edge flops on this clock use | `addRegister`, `addSequentialAlways` (both reject an unflagged clock) |
 | `isReset` | `'lowasync'`, `'highasync'`, `'lowsync'` or `'highsync'`; polarity, and whether the reset joins the sensitivity list | `addRegister`, `addSequentialAlways` (both reject an unflagged reset) |
-| `type` | `'logic'` (the default), `'wire'`, `'reg'`, `'const logic'` or `'enum'` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic` |
+| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic` |
 | `isArray` | Unpacked array depth (a bigint); internal signals only | Declarations. A port can't be an array, and most methods refuse an array signal |
 | `value` | The constant of a `'const logic'` signal | `addConstSignal` |
 | `attributes` | SystemVerilog attributes, emitted in front of the declaration as `(* ram_style = "distributed" *)`. A string value is quoted, a number or bigint is bare, and `true` emits the name alone. Not supported on interface signals | Declarations of ports and internal signals |
