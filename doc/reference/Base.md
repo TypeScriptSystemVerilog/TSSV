@@ -529,6 +529,32 @@ type of a port or signal of a type of an interface's package
 
 as [setNoInterfacePorts](#setnointerfaceports)'s ports do, for a name that clashes
 
+##### signalWidth()
+
+```ts
+signalWidth(path): number;
+```
+
+The width of a signal or plain port of this module, or of one inside its hierarchy. For code
+that reads a signal by hierarchical reference, and so needs a net of its width.
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `path` | `string` | the signal's name, after the instance names that lead to it: `chk.err_got` is signal `err_got` of submodule `chk` |
+
+###### Returns
+
+`number`
+
+the width in bits: a typed signal's is its type's
+
+###### Throws
+
+`<module>: <path>: <parent> has no submodule <instance>` or `<module>: <path>: <parent>
+has no signal or port <name>` for a path that leads nowhere, and `<module>: <path> is an array`
+
 ##### addNoCombinationalPathContract()
 
 ```ts
