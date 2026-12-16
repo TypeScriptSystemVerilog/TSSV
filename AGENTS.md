@@ -66,7 +66,7 @@ folder, `ts/src/modules/<Module>/`, however many files it holds.
 | `doc/ideas/body-formatting-spike-spec.md`, `doc/ideas/body-formatting-spike-implementation-plan.md` | Why and how `addBody()` and the Verible formatter were added (implemented) |
 | `doc/ideas/scoped-views-spike.md` | Scoped views (#109 proposal, implemented by #247): RTL that only some builds compile, under `` `ifdef ``. The API and the emission rule for each open point, each with an example and the SV it emits; the null view and how a build picks it up; the alternatives considered. `doc/framework/concepts.md` §9 describes the code |
 | `doc/ideas/types-and-blasted-ports/types-and-blasted-ports-spec.md` | Packages for interfaces, typed ports and blasted interface ports (#255, proposal): an interface's file holds a package with its constants and its enums, packed structs and unions, and its SV interface as `{NAME}_intf`; modules use the types on ports and in their text (`usePackage()`), write their parameters as localparams, and can write their interface ports as plain ports (`noInterfacePorts`); names on #179 and #122; the tool results, the spike's findings, and the epic's tasks. Its examples, each with a `check.sh`, are in `examples/` beside it |
-| `doc/process/issue-workflow.md` | Issue-driven workflow: Issue Types, templates, branch/commit/PR conventions, AC gating, the merge method, stacked PRs |
+| `doc/process/issue-workflow.md` | Issue-driven workflow: Issue Types, templates, branch/commit/PR conventions, AC gating, the merge method, stacked PRs and where a change asked for in a stacked PR's review goes |
 | `README.md` | Machine setup (agent-first; pinned Node/Verible/Verilator), quick-start demo, roadmap |
 | `CONTRIBUTING.md` | The license (Apache-2.0) and the DCO sign-off every commit needs, including the rule for commits an agent writes |
 | `CLAUDE.md` | Notes specific to Claude Code as a tool; defers to this file for everything else |
@@ -132,7 +132,9 @@ is the authoritative spec; this section is the operating procedure an agent foll
    `npm run check:docs`, `verilator --lint-only ...`), confirm the actual output, then check
    boxes in the PR description accordingly.
 7. **Hand off for merge — do not merge unilaterally.** Merging is the human's call. Report
-   the PR as ready and wait. Merge with **Create a merge commit**, not squash or rebase: it
+   the PR as ready and wait. If a review asks for a change to a PR that has others stacked
+   above it, the change goes in that PR or on top of the stack, whichever disrupts the stack
+   less (`doc/process/issue-workflow.md` §8, "A change asked for in review"). Merge with **Create a merge commit**, not squash or rebase: it
    keeps each commit as it was reviewed, and a PR stacked on this one keeps showing only its
    own commits (`doc/process/issue-workflow.md` §8, "Stacked PRs"). Once merged, confirm the
    issue auto-closed via `Closes #`.

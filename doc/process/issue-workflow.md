@@ -527,6 +527,65 @@ git rebase --onto origin/main "$old_tip"
 git push --force-with-lease origin HEAD
 ```
 
+### A change asked for in review: in the PR, or on top of the stack
+
+A reviewer can ask for a change to a PR that has other PRs stacked above it. The change can go
+in one of two places:
+
+- **In the PR itself**, as new commits on its branch (next subsection).
+- **On top of the stack**, in a new issue whose PR is stacked on the PR at the top. The PR
+  under review stays as it is.
+
+Take the place that disrupts the stack less. A change in the PR itself changes the base that
+every PR above it was built, tested and reviewed on:
+
+- A PR above that touches the same code, or depends on what changed, must take in the new
+  commits and pass its checks again. That is a push to it. The `main-2` ruleset dismisses an
+  approval on every push, so an approved PR needs approving again.
+- A conflict has to be resolved in that PR and reviewed again. It can come up when the PR
+  takes in the commits, or later, when GitHub rebases the PR after the PR below it merges.
+- If the change alters generated SystemVerilog, each PR above that takes it in needs
+  `scripts/rtl-pr` again (§5, "Showing the generated SV").
+
+The deeper the stack, the more PRs a change can reach. This matters most in an unattended
+epic run, where an agent opens a deep stack and people review it one PR at a time, often
+across the US–Shanghai gap. A change on top of the stack reaches none of them. It has two
+costs: `main` keeps the old behaviour until the new PR merges, and there is one more issue to
+follow.
+
+Make the change in the PR itself when any of these holds:
+
+- the Acceptance Criteria of the PR's issue need it, or the reviewer won't approve the PR
+  without it;
+- merging the PR without it would break the build or a test on `main`;
+- the PRs above build on the part that changes, so they need rework anyway.
+
+Otherwise, weigh the two places. The top of the stack usually disrupts less when PRs above are
+approved, when the change would conflict with them or change generated SystemVerilog that they
+show, or when the change improves or extends the PR rather than fixing what its issue asked
+for.
+
+A third place needs no new issue: a PR higher in the stack that isn't approved yet, whose issue
+already covers the change. The change then reaches only the PRs above that one.
+
+A PR with no PR stacked above it takes the change itself.
+
+**Who decides.** The agent that addresses the review proposes a place in its reply to the
+thread and gives the reason. The reviewer may overrule it. An agent that reviews a stacked PR
+says, with each change it asks for, where the change should go.
+
+**To put a change on top of the stack:**
+
+1. File the issue (`AGENTS.md` lifecycle step 1), and link the review thread in its
+   description. In an unattended epic run, the agent doesn't file it alone: tssv-noc's
+   `doc/process/autonomous-epics.md` §6 says how the run adds it.
+2. Reply in the review thread with the new issue's number. Resolve the thread once the
+   reviewer agrees.
+3. When work on the issue starts, stack its branch on the branch of the PR at the top of the
+   stack ("Create the branch", above), and add its PR to the stack with `gh stack link`
+   ("Link the PRs into a GitHub stack", above). If the whole stack has merged by then, start
+   from `main`.
+
 ### When a lower branch changes during review
 
 Add commits to it. Don't rebase or force-push a branch that has others stacked on it.
