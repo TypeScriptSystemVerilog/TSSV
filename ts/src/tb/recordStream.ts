@@ -5,6 +5,7 @@ import { recordLayout, type Radix, type RecordField, type RecordLayout } from '.
 import { LFSRModel } from '../modules/LFSR/model.js'
 import { type Polynomial } from '../modules/LFSR/polynomial.js'
 import { type LFSR_Parameters } from '../modules/LFSR/LFSR.js'
+import { Bits } from 'tssv/lib/core/TSSV'
 
 /**
  * LFSR payloads: instead of storing some fields, a record stores a seed, and an LFSR fills those
@@ -31,7 +32,7 @@ export interface RecordLfsr {
 export function payloadLfsr (lfsr: RecordLfsr, bits: number): LFSR_Parameters {
   let advance = 1n
   while (advance < BigInt(bits)) advance <<= 1n
-  return { width: BigInt(lfsr.width ?? 64), polynomial: lfsr.polynomial, seed: lfsr.seed, advance, outWidth: BigInt(bits), loadable: true }
+  return { width: BigInt(lfsr.width ?? 64), polynomial: lfsr.polynomial, seed: Bits.from(lfsr.seed), advance, outWidth: BigInt(bits), loadable: true }
 }
 
 /** The field a record stores in place of its LFSR payload fields. */
