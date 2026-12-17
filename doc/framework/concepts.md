@@ -255,7 +255,28 @@ module. So:
 ### SystemVerilog parameters
 
 TSSV modules don't declare SV `parameter`s. A module's own parameters are resolved during
-elaboration, so the emitted module has none.
+elaboration, so the emitted module has none: TSSV makes a module once per set of values, and
+its SV isn't meant to be configured. It writes its parameters as `localparam`s instead, at the
+top of its body, below the parameter comment, so that its own body text can name one, as
+`depth`, and a testbench can read one through the hierarchy, as `u_fifo.depth`:
+
+- Each parameter whose value is a whole number, a bigint or a boolean is written, with its
+  TypeScript name. A constant has no width of its own, so it takes the smallest of 32 bits, 64
+  bits or a multiple of 64 that holds its value: `int unsigned`, or `int` if it is negative;
+  `longint unsigned` or `longint`; `logic [N-1:0]`; and `bit` for a boolean. Text that uses one
+  narrower casts it, as in `5'(depth)`.
+- A string, an array of numbers, or a number that isn't whole, is written only if the class asks,
+  and an object never is. `name` is never written. A class names the parameters to add or leave
+  out once, as `static localparams = { add: ['mode'], omit: ['type'] }`
+  ([`Module.localparams`](../reference/Base.md#localparams)).
+- The localparams sit inside a `lint_off UNUSEDPARAM` waiver, since the module may name only
+  some of them (LINT-3).
+- Writing the module throws on a parameter whose name is a port's, a signal's, an interface or
+  submodule instance's, or an SV keyword. Rename the parameter, or leave it out with `omit`. A
+  clash with a name that only body text declares shows up in lint.
+
+A module imported with `addSystemVerilogSubmodule()` (§8) is copied unchanged, with its own SV
+`parameter`s.
 [`setVerilogParameter()`](../reference/Base.md#setverilogparameter) marks a parameter to be
 passed as an override (`#(.P(value))`) wherever the module is *instantiated*. That only makes
 sense for an imported SV module, which does declare it (§8). The parameter must be an own key
@@ -529,6 +550,7 @@ Inside the guard and the include block, the module itself:
 
 - the header: ports from `IOs`, then interface ports (`type.role name`);
 - a comment block listing the parameters;
+- the parameters as `localparam`s (§2);
 - signal declarations, including local interface bundles;
 - `body`, in call order: `addAssign`, `add*Always`, `addMux`, the arithmetic helpers,
   `addBody`/`addBodyLine`;

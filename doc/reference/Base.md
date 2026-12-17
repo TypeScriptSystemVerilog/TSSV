@@ -3087,6 +3087,12 @@ holding a quote, backslash or newline, an unsupported value, or any attribute on
 
 ###### Throws
 
+`<module>: parameter <name> ...` for a parameter written as a localparam whose name is a
+port's, a signal's, an interface or submodule instance's, or an SV keyword, or one that
+[Module.localparams](#localparams) adds that can't be written
+
+###### Throws
+
 the formatter's diagnostic, if it fails and `failOnFormatError` is true (the default)
 
 #### Constructors
@@ -3133,6 +3139,7 @@ that hasn't opted in to one
 | <a id="interfaces-1"></a> `interfaces` | `protected` | [`Interfaces`](#interfaces) | the interface instances [Module.addInterface](#addinterface) added, by instance name: its interface ports and local bundles |
 | <a id="spec-1"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo: the folder of the `package.json` nearest the class's source file. A module class sets it once, as `static spec = 'doc/modules/AFIFO/AFIFO-spec.md'`, and [Module.writeSystemVerilogFiles](#writesystemverilogfiles) names it on the Spec line in the file header of each file the class generates. The spec must exist. A class that only inherits a spec from the class it extends gets no Spec line. |
 | <a id="takesname-1"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then its module name as given. A class sets it once, as `static takesName = true`, and its parameters type extends [NamedParameters](#namedparameters) instead of [TSSVParameters](#tssvparameters), so that callers can pass a name. A subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the name derived from its parameters, and its constructor throws on a `name` (`doc/framework/concepts.md` §2). A class opts in when something outside TSSV refers to it by name, such as a testbench top, or when it builds a short name itself because the derived one is unwieldy. Either way the name must differ for each set of parameter values its instances in one design take: the check of [Module.addSubmodule](#addsubmodule) throws on one name with two parameter sets. |
+| <a id="localparams"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as localparams beyond the default, and those it leaves out (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top of its body, below the parameter comment, for its own body text and for hand-written SV such as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A module imported with [Module.addSystemVerilogSubmodule](#addsystemverilogsubmodule) writes none. |
 
 ## Interfaces
 
@@ -3200,7 +3207,7 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="type"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) |
+| <a id="type"></a> `type?` | `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) |
 | <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
@@ -3223,7 +3230,7 @@ defines an IO signal (a.k.a port of the the TSSV module)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-1"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="type-1"></a> `type?` | `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
 | <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
@@ -3259,7 +3266,7 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-4"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="type-4"></a> `type?` | `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
 | <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
@@ -3330,6 +3337,21 @@ How [Module.writeSystemVerilogFiles](#writesystemverilogfiles) formats the SV it
 | <a id="veribleflags"></a> `veribleFlags?` | `string`[] | extra command-line flags for the formatter |
 | <a id="failonformaterror"></a> `failOnFormatError?` | `boolean` | on a formatter failure (Verible missing, a timeout, a crash, or a syntax error), throw rather than warn and return the text unformatted. It covers only the formatter: a syntax error in a module fails the check `writeSystemVerilogFiles()` runs on that module first, whatever this says. |
 | <a id="formattimeoutms"></a> `formatTimeoutMs?` | `number` | how long the formatter may run on one file, in milliseconds; default 60000 |
+
+***
+
+### LocalparamRequest
+
+What a class asks of its localparams beyond the default, as [Module.localparams](#localparams) sets it
+(types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
+bigint or a boolean is written, and no other.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="add"></a> `add?` | readonly `string`[] | parameters written that aren't by default: a string, an array of numbers or bigints, or a number that isn't whole, which is written as `real` |
+| <a id="omit"></a> `omit?` | readonly `string`[] | parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) |
 
 ***
 
