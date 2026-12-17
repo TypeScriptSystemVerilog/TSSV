@@ -32,7 +32,7 @@ interface AXI4Stream_32_4_0_4_intf;
   logic [3:0] TSTRB;
   logic [3:0] TKEEP;
   logic TLAST;
-  logic [7:0] TID;
+  logic [3:0] TID;
   logic [3:0] TDEST;
   logic TWAKEUP;
 
