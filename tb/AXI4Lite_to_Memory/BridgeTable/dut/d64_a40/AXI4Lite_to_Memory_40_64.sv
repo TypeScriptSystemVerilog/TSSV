@@ -36,6 +36,10 @@ module AXI4Lite_to_Memory_40_64 (
   // ADDR_WIDTH = 40
   // DATA_WIDTH = 64
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned ADDR_WIDTH = 40;
+  localparam int unsigned DATA_WIDTH = 64;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Port contracts, checked by TSSV's scripts/check-port-contracts.mjs

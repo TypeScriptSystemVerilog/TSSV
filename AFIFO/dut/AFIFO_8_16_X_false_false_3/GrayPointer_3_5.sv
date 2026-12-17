@@ -23,6 +23,10 @@ module GrayPointer_3_5 (
   // syncStages = 3n
   // width = 5n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned syncStages = 3;
+  localparam int unsigned width = 5;
+  /* verilator lint_on UNUSEDPARAM */
   logic [4:0] bin_ptr_nxt;
   logic [4:0] gray_q;
   logic [4:0] gray_far;

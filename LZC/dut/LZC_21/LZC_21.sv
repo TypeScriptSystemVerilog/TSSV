@@ -15,6 +15,9 @@ module LZC_21 (
   // ------------------------------------------------------------------
   // dataWidth = 21
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 21;
+  /* verilator lint_on UNUSEDPARAM */
   logic [31:0] val32;
   logic [4:0] cnt;
   logic [15:0] val16;

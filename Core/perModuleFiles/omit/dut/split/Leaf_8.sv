@@ -14,6 +14,9 @@ module Leaf_8 (
   // ------------------------------------------------------------------
   // width = 8
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned width = 8;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

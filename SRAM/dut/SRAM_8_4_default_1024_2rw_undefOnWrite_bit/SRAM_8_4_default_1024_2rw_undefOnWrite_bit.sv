@@ -31,6 +31,11 @@ module SRAM_8_4_default_1024_2rw_undefOnWrite_bit (
   // readBehavior = undefOnWrite
   // writeEnableMask = bit
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 8;
+  localparam int unsigned depth = 4;
+  localparam int unsigned minMacroBits = 1024;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

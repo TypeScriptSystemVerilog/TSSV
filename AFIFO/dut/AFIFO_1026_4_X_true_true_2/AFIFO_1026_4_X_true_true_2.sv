@@ -36,6 +36,13 @@ module AFIFO_1026_4_X_true_true_2 (
   // inclAlmostFull = true
   // syncStages = 2n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 1026;
+  localparam int unsigned depth = 4;
+  localparam bit inclAlmostEmpty = 1'b1;
+  localparam bit inclAlmostFull = 1'b1;
+  localparam int unsigned syncStages = 2;
+  /* verilator lint_on UNUSEDPARAM */
   logic push_fire;
   logic pop_fire;
   logic [2:0] wr_ptr_q;

@@ -25,6 +25,9 @@ module FIR_10_3mcw6l3z_6_6_5_6_3_coeffRegs (
   // endianess = little
   // regDefs = 5 registers, hash 56sbwel2
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned busAddressWidth = 32;
+  /* verilator lint_on UNUSEDPARAM */
   logic COEFF_0_matchExpr;
   logic COEFF_0_rd_hit;
   logic COEFF_0_wr_hit;

@@ -23,6 +23,13 @@ module LFSR_16_true_16_fgfuahzn_44257_16 (
   // seed = 44257n
   // width = 16n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned advance = 16;
+  localparam bit loadable = 1'b1;
+  localparam int unsigned outWidth = 16;
+  localparam int unsigned seed = 44257;
+  localparam int unsigned width = 16;
+  /* verilator lint_on UNUSEDPARAM */
   logic [15:0] state_q;
   logic [15:0] cur;
   logic [15:0] state_nxt;

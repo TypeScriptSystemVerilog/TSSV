@@ -21,6 +21,10 @@ module TwoClockRegFile_1026_32_X (
   // dataWidth = 1026n
   // depth = 32n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 1026;
+  localparam int unsigned depth = 32;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
   // Reset waivers (SV guide RST-5), checked by writeSystemVerilogFiles()

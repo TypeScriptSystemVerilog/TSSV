@@ -21,6 +21,13 @@ module LFSR_1_false_2_lv1bxcz7_1_2 (
   // seed = 1n
   // width = 2n
   // ------------------------------------------------------------------
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned advance = 1;
+  localparam bit loadable = 1'b0;
+  localparam int unsigned outWidth = 2;
+  localparam int unsigned seed = 1;
+  localparam int unsigned width = 2;
+  /* verilator lint_on UNUSEDPARAM */
   logic [1:0] state_q;
   logic [1:0] state_nxt;
 
