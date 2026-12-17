@@ -107,7 +107,10 @@ class PacketBus extends Interface {
     ])
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
-    this.types = { kind_e: kind, head_t: head, beat_t: beat, word_t: word }
+    this.addType(kind)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
     this.signals = { word: { type: word }, is_head: { width: 1 }, valid: { width: 1 } }
     this.modports = {
       source: { word: 'output', is_head: 'output', valid: 'output' },
@@ -201,7 +204,12 @@ class Inner extends Interface {
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
     const frame = new PackedStruct('frame_t', [{ name: 'valid', width: 1 }, { name: 'word', type: word }])
-    this.types = { kind_e: kind, coord_t: coord, head_t: head, beat_t: beat, word_t: word, frame_t: frame }
+    this.addType(kind)
+    this.addType(coord)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
+    this.addType(frame)
   }
 }
 
@@ -213,7 +221,8 @@ class Outer extends Interface {
     super('Outer', { name: `Outer_d${dataWidth}`, dataWidth })
     const tagged = new PackedStruct('tagged_t', [{ name: 'frame', type: inner.types.frame_t }, { name: 'tag', width: 2 }])
     const word2 = new PackedUnion('word2_t', [{ name: 'head', type: inner.types.head_t }, { name: 'beat', type: inner.types.beat_t }])
-    this.types = { tagged_t: tagged, word2_t: word2 }
+    this.addType(tagged)
+    this.addType(word2)
   }
 }
 
@@ -462,8 +471,8 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
     m.addSignal('s', { type: bus.types.word_t, isSigned: true })
     return emittedFiles(m)
   }, /BadSignal\.s: it has type PacketBus_d8::word_t, which sets its width and sign/)
-  throws('Test 6: a type of no interface throws', () => emittedFiles(withPort({ direction: 'input', type: new Enum('free_e', 1, { A: 0, B: 1 }) })),
-    /BadPort\.p: type free_e belongs to no interface: add it to an interface's types/)
+  throws('Test 6: a type of no interface or module throws', () => emittedFiles(withPort({ direction: 'input', type: new Enum('free_e', 1, { A: 0, B: 1 }) })),
+    /BadPort: port p has type free_e, which belongs to no interface or module: add it with an interface's addType\(\)/)
 }
 
 // ---- Test 8: the types example's simulation --------------------------------------------------

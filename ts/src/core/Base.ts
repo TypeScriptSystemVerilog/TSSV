@@ -7,7 +7,7 @@ import { expandSVFileList, guardSVImport, importGuard } from './SVFileList.js'
 import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } from './ModuleCheck.js'
 import { type ContractManifest, type ModulePorts, type PortContract, type PortSignal, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
-import { SV_KEYWORDS, SVType, Enum, typeClosure } from './Types.js'
+import { SV_KEYWORDS, SVType, Enum, typeClosure, ownerName, type TypeScope } from './Types.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
 import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, type ViewsManifest, UNCHECKED_MARKER, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
 
@@ -159,9 +159,10 @@ export interface baseSignal {
   /**
    * the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set
    * by {@link Module.addConstSignal}. A type of an interface's package, such as
-   * `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the
-   * width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's
-   * file (types-and-blasted-ports spec §5.1)
+   * `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and the
+   * module's file includes the package's file (types-and-blasted-ports spec §5.1). A module's own
+   * type ({@link Module.addType}), which only its signals take, is declared by its bare name. A
+   * type sets the width: a typed signal takes no `width` or `isSigned`
    */
   type?: 'wire' | 'reg' | 'const logic' | 'logic' | SVType
   /** the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's */
@@ -228,7 +229,7 @@ function attributePrefix (declName: string, attributes: SVAttributes | undefined
  */
 function declaredType (declName: string, type: baseSignal['type']): string {
   if ((type as string | undefined) === 'enum') {
-    throw Error(`${declName}: a signal can't have type 'enum'; enum types come from an interface's types ` +
+    throw Error(`${declName}: a signal can't have type 'enum'; an enum type is added with an interface's or a module's addType() ` +
       '(TSSV epic #257)')
   }
   if (type instanceof SVType) return type.qualifiedName()
@@ -237,8 +238,8 @@ function declaredType (declName: string, type: baseSignal['type']): string {
 
 /**
  * A declaration's type, sign and range, as written before its name: `logic signed [7:0]`, or, for
- * a signal typed with a type of an interface's package, the type's full name, such as
- * `PacketBus_d8::word_t`, which sets the width
+ * a typed signal, the type's name, which sets the width: in full for an interface's type, such as
+ * `PacketBus_d8::word_t`, and bare for a module's own
  * @param declName the declared signal or port, as `<module or interface>.<name>`, for error messages
  * @param sig the declaration
  * @returns the text
@@ -254,8 +255,7 @@ function declaredTypeAndRange (declName: string, sig: baseSignal): string {
 }
 
 /**
- * A signal's width in bits: its type's, if it has a type of an interface's package, else its
- * `width`, default 1
+ * A signal's width in bits: its type's, if it has a type, else its `width`, default 1
  * @param sig the signal; undefined counts as 1 bit
  * @returns the width
  */
@@ -266,10 +266,10 @@ function sigWidth (sig: baseSignal | undefined): number {
 }
 
 /**
- * A value as written into a signal of a type of an interface's package (types-and-blasted-ports
- * spec §4.4): for an enum, the full name of the member whose value it is, such as
- * `PacketBus_d8::READ`, since Verilator and slang reject `'0` or `2'd1` there; for a struct or
- * union, only 0, written `'0`. A register's reset, a constant and a null view's tie are written
+ * A value as written into a signal of a type (types-and-blasted-ports spec §4.4): for an enum,
+ * the name of the member whose value it is, in full for an interface's type, such as
+ * `PacketBus_d8::READ`, and bare for a module's own, since Verilator and slang reject `'0` or
+ * `2'd1` there; for a struct or union, only 0, written `'0`. A register's reset, a constant and a null view's tie are written
  * with it.
  * @param where what the value is for, such as `addRegister(kind_q)`, for error messages
  * @param type the signal's type
@@ -286,7 +286,7 @@ function typedValue (where: string, type: SVType, value: bigint): string {
       const members = Object.entries(type.members).map(([name, v]) => `${name} = ${v}`).join(', ')
       throw Error(`${where}: ${value} is no member of ${type.qualifiedName()}; its members are ${members}`)
     }
-    return `${type.packageName()}::${member[0]}`
+    return type.qualify(member[0])
   }
   if (value !== 0n) throw Error(`${where}: a signal of type ${type.qualifiedName()} takes only 0, not ${value}`)
   return "'0"
@@ -622,45 +622,46 @@ export class Interface {
   }
 
   /**
-   * The types of the interface's package, by name (types-and-blasted-ports spec §4.4). The
-   * constructor assigns them, as `this.types = { kind_e: kind, word_t: word }`, and the
-   * assignment links each type to this interface: TSSV then writes it in this interface's package,
-   * names it `<package>::<type>` everywhere else, and includes this interface's file wherever it
-   * is used. The package declares them after its constants, each after the types it uses. A type
-   * may use a type of another interface's package; that package's file comes first, and this
-   * one's includes it.
+   * The types of the interface's package, by name, in the order {@link Interface.addType} added
+   * them (types-and-blasted-ports spec §4.4). A module types a port or signal with one, as
+   * `{ type: bus.types.word_t }`.
    *
    * The types are kept outside the object, so a copy of it made with `Object.assign()` has none.
-   * @throws `<interface>: ...` for a key that isn't its type's name, a type that belongs to another
-   * interface, a type that uses one that belongs to no interface and isn't among them, or two
-   * types or enum members of one name
    */
   get types (): Readonly<Record<string, SVType>> {
     return interfaceTypes.get(this) ?? {}
   }
 
-  /** links each type to this interface, as the getter describes */
-  set types (types: Readonly<Record<string, SVType>>) {
-    const where = this.interfaceName()
-    const own = new Set<SVType>()
-    for (const [key, t] of Object.entries(types)) {
-      if (!(t instanceof SVType)) throw Error(`${where}: types.${key} is not an Enum, a PackedStruct or a PackedUnion`)
-      if (key !== t.name) throw Error(`${where}: types.${key} holds type ${t.name}: each key is its type's name`)
-      if (t.owner !== undefined && t.owner !== this) {
-        throw Error(`${where}: type ${t.name} already belongs to ${t.owner.interfaceName()}`)
-      }
-      own.add(t)
-    }
-    for (const t of own) {
-      for (const used of typeClosure([t])) {
-        if (!own.has(used) && used.owner === undefined) {
-          throw Error(`${where}: type ${t.name} uses ${used.name}, which belongs to no interface: add it to types`)
-        }
-      }
-    }
-    packageTypeNames(where, [...own])
-    for (const t of own) t.owner = this
-    interfaceTypes.set(this, { ...types })
+  /**
+   * Adds a type to the interface's package: an enum, a packed struct or a packed union
+   * (types-and-blasted-ports spec §4.4). The constructor adds each, after `super()` and after the
+   * types of this interface that it uses, as `const kind = this.addType(new Enum(...))`. The type
+   * is then linked to this interface: TSSV writes it in this interface's package, after the
+   * constants and in the order added, names it `<package>::<type>` everywhere else, and includes
+   * this interface's file wherever it is used. A type may use a type of another interface's
+   * package, which needs no adding here; that package's file comes first, and this one's includes
+   * it. A subclass adds its own types after its base class's constructor has added the inherited
+   * ones, and its types may use them.
+   *
+   * A `PackedUnion` pads a narrower struct member when it is built, so build such a union before
+   * you add the struct.
+   * @param type the type
+   * @returns the type, for the types and signals that use it
+   * @throws `<interface>: addType(<type>): ...` for a value that isn't an `Enum`, a `PackedStruct`
+   * or a `PackedUnion`, a type already added here or that belongs to another interface or a module,
+   * a type that uses one that belongs to no interface yet or that belongs to a module, or a name
+   * that the package already declares, as a type or an enum member
+   * @example A package with two types, the second using the first
+   * {@includeCode ../../doc-examples/core/usePackage.ts#interface}
+   */
+  addType<T extends SVType>(type: T): T {
+    interfaceTypes.set(this, linkType(this, this.types, type, `${this.interfaceName()}: addType(${String(type?.name)})`))
+    return type
+  }
+
+  /** @internal where the interface declares its types: its package */
+  typeScope (): TypeScope {
+    return { package: this.interfaceName() }
   }
 
   /**
@@ -687,19 +688,56 @@ export class Interface {
    * ({@link Interface.localparams})
    */
   packageNames (): Set<string> {
-    const types = packageTypeNames(this.interfaceName(), Object.values(this.types))
+    const types = typeNames(this.interfaceName(), Object.values(this.types))
     return new Set([...packageConstants(this).map(c => c.name), ...types.keys()])
   }
 }
 
 /**
- * The interface whose package declares `type`, which a signal or port `where` has
- * @throws `<where>: type <name> belongs to no interface: ...` if no interface's `types` holds it
+ * The interface whose package declares `type`, which a port or signal has, or which a type uses
+ * @param type the type
+ * @param subject what has it, as the error's start: `<module>: port <name> has`
+ * @throws `<subject> type <name>, which belongs to no interface or module: ...` if no `addType()`
+ * added it
+ * @throws `<subject> type <name>, which belongs to module <module>: ...` for a module's type,
+ * which only that module's own signals, constants and text can use (MOD-7)
  */
-function typeOwner (type: SVType, where: string): Interface {
+function typeOwner (type: SVType, subject: string): Interface {
   const owner = type.owner
-  if (!(owner instanceof Interface)) throw Error(`${where}: type ${type.name} belongs to no interface: add it to an interface's types`)
-  return owner
+  if (owner instanceof Interface) return owner
+  if (owner instanceof Module) {
+    throw Error(`${subject} type ${type.name}, which belongs to module ${owner.name}: only that module's own signals, ` +
+      'constants and text can use it, not a port, an interface or another module (MOD-7). Declare the type with an ' +
+      'interface\'s addType() instead')
+  }
+  throw Error(`${subject} type ${type.name}, which belongs to no interface or module: add it with an interface's addType()`)
+}
+
+/**
+ * Checks `type` for `addType()` on `owner`, links it, and returns the owner's types with it
+ * added, in the order added
+ * @param owner the interface or module
+ * @param own the owner's types so far
+ * @param type the type to add
+ * @param where `<owner>: addType(<type>)`, for error messages
+ * @throws `<where>: ...` for a value that isn't a type, a type already added here or that belongs
+ * to another owner, a type that uses one that belongs to no owner yet, or to a module other than
+ * `owner`, or a name that `owner` already declares, as a type or an enum member
+ */
+function linkType (owner: Interface | Module, own: Readonly<Record<string, SVType>>, type: SVType, where: string): Readonly<Record<string, SVType>> {
+  if (!(type instanceof SVType)) throw Error(`${where}: ${String(type)} is not an Enum, a PackedStruct or a PackedUnion`)
+  if (type.owner === owner) throw Error(`${where}: type ${type.name} is already added`)
+  if (type.owner !== undefined) throw Error(`${where}: type ${type.name} already belongs to ${ownerName(type.owner)}`)
+  for (const used of typeClosure([type])) {
+    if (used === type || used.owner === owner) continue
+    if (used.owner === undefined) {
+      throw Error(`${where}: type ${type.name} uses ${used.name}, which belongs to no interface or module yet: add ${used.name} first`)
+    }
+    if (used.owner instanceof Module) typeOwner(used, `${where}: type ${type.name} uses`)
+  }
+  typeNames(where, [...Object.values(own), type], owner instanceof Module ? 'the module' : 'the package')
+  type.owner = owner
+  return Object.freeze({ ...own, [type.name]: type })
 }
 
 // Each interface object's types. They are kept outside the class, because a private field makes
@@ -707,15 +745,18 @@ function typeOwner (type: SVType, where: string): Interface {
 const interfaceTypes = new WeakMap<Interface, Readonly<Record<string, SVType>>>()
 
 /**
- * The names that `types` declare in package `where`, each with what it names: each type's name,
- * and each enum member's
+ * The names that `types` declare in a package or a module, each with what it names: each type's
+ * name, and each enum member's
+ * @param where the package or module, for error messages
+ * @param types the types
+ * @param declarer `the package` or `the module`, for error messages
  * @throws `<where>: ...` for two of one name
  */
-function packageTypeNames (where: string, types: readonly SVType[]): Map<string, string> {
+function typeNames (where: string, types: readonly SVType[], declarer = 'the package'): Map<string, string> {
   const names = new Map<string, string>()
   const declare = (name: string, what: string): void => {
     const other = names.get(name)
-    if (other !== undefined) throw Error(`${where}: ${what} and ${other} share the name ${name}, which the package declares once`)
+    if (other !== undefined) throw Error(`${where}: ${what} and ${other} share the name ${name}, which ${declarer} declares once`)
     names.set(name, what)
   }
   for (const t of types) {
@@ -732,7 +773,7 @@ function packageTypeNames (where: string, types: readonly SVType[]): Map<string,
  */
 function packageConstants (intf: Interface): Localparam[] {
   const where = intf.interfaceName()
-  const taken = packageTypeNames(where, Object.values(intf.types))
+  const taken = typeNames(where, Object.values(intf.types))
   return localparams(intf.params, (intf.constructor as typeof Interface).localparams, taken, where, '§4.3')
 }
 
@@ -1559,6 +1600,58 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         return `${pkg}::${name}`
       }
     }
+  }
+
+  /**
+   * The module's own types, by name, in the order {@link Module.addType} added them. Only the
+   * module's own signals, constants and text use them.
+   * @group Signals and ports
+   */
+  get types (): Readonly<Record<string, SVType>> {
+    return this.ownTypes
+  }
+
+  /**
+   * Adds a type that only this module's own logic uses, such as a state machine's state enum: an
+   * enum, a packed struct or a packed union (TSSV guide MOD-7). It is written as a `typedef` in
+   * the module, after the localparams and before the signals, in the order added, and named bare:
+   * `state_e`, and an enum's members as `IDLE`. The constructor adds each after the types of this
+   * module that it uses. It may use an interface's types, which need no adding here, and the
+   * module's file then includes that interface's file. The module's signals and constants take
+   * the type as their `type`, and its text names it bare. Everything TSSV does with an interface's
+   * type works on it: registers and their resets by member name, a mux's cast X default, typed
+   * constants ({@link addConstSignal}), the reset checks, and `pack()` and `unpack()` in tests.
+   *
+   * A port, an interface's signal or another module can't use it, since no other module can name
+   * it: declare a type that they use with an interface's {@link Interface.addType} instead. Name a
+   * constant for the module's text with {@link addConstSignal}, and never write a `typedef` or a
+   * `localparam` in the module's text.
+   * @param type the type
+   * @returns the type, for the signals and types that use it
+   * @throws `<module>: addType(<type>): ...` as {@link Interface.addType} does, and for a type that
+   * uses another module's
+   * @throws at {@link writeSystemVerilogFiles}: `<module>: <type or enum member> and <a port, a
+   * signal, ...> share the name <name>, ...` for a type or enum member named as a port, a signal,
+   * or an interface or submodule instance; `<module>: parameter <name> is also the name of ...`
+   * for a localparam named as one; and `<module>: port <name> has type <type>, which belongs to
+   * module <module>: ...` for a port of a module's type, and so for an interface's signal or
+   * another module's signal
+   * @example A state machine's state type
+   * {@includeCode ../../doc-examples/core/addType.ts#example}
+   *
+   * The SystemVerilog it emits:
+   *
+   * {@includeCode ../../../doc/examples/core/addType/TypeExample.sv}
+   * @group Signals and ports
+   */
+  addType<T extends SVType>(type: T): T {
+    this.ownTypes = linkType(this, this.ownTypes, type, `${this.name}: addType(${String(type?.name)})`)
+    return type
+  }
+
+  /** @internal where the module declares its types: its own text */
+  typeScope (): TypeScope {
+    return { module: this.name }
   }
 
   /**
@@ -2399,10 +2492,11 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * | `'highsync'` | `posedge clk` | `rst` |
      *
      * The clock's edge comes from its `isClock`. A `q` that is a `wire` or has no type becomes
-     * `logic`. A `q` of a type of an interface's package keeps it (types-and-blasted-ports spec
-     * §4.4): an enum `q` resets to the member whose value `resetVal` is, written by its full name,
-     * such as `PacketBus_d8::READ`, and a struct or union `q` resets only to 0. A signal `d` of a
-     * typed `q` has `q`'s type; a typed `d` into a plain `q` is taken as its bits.
+     * `logic`. A typed `q` keeps its type (types-and-blasted-ports spec §4.4): an enum `q` resets
+     * to the member whose value `resetVal` is, written by its full name, such as
+     * `PacketBus_d8::READ`, or for a module's own type its bare name, and a struct or union `q`
+     * resets only to 0. A signal `d` of a typed `q` has `q`'s type; a typed `d` into a plain `q` is
+     * taken as its bits.
      * `doc/framework/concepts.md` §6 has how the blocks are built.
      * @param io the input/output of the register. With a reset, q resets to `resetVal` (default 0),
      * written as `'0`, or as a literal sized to q, or for a typed q as above. Without `q`, the
@@ -2414,7 +2508,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `addRegister(...) auto q naming only allowed when d is a simple signal, not an
      * expression` if `q` is omitted and `d` is an `Expr`
      * @throws `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
-     * untyped or a type of an interface's package
+     * untyped or typed
      * @throws `addRegister(<q>): <d> is <a type or a plain signal>, not of <q>'s type <type>` for a
      * signal `d` of a typed `q` that doesn't have `q`'s type
      * @throws `addRegister(<q>): <value> is no member of <type>; ...` for an enum `q` whose
@@ -3180,11 +3274,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @param value signal literal value. It's declared with a sized literal at the signal's width.
      * @param isSigned whether the signal is signed or not. A negative value is always signed
      * @param width bit width of the resulting signal. Default: the fewest bits that hold `value`
-     * ({@link Module.bitWidth}). Or a type of an interface's package, which sets the width
-     * (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const
-     * PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, its value written as the name of the
-     * enum member that has it, and a struct or union constant takes only 0, written `'0`. Without
-     * a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0`
+     * ({@link Module.bitWidth}). Or a type, of an interface's package or the module's own
+     * ({@link Module.addType}), which sets the width (types-and-blasted-ports spec §4.4): the
+     * constant is declared with the type, `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`
+     * or `const state_e <name> = RUN;`, its value written as the name of the enum member that has
+     * it, and a struct or union constant takes only 0, written `'0`. Without a name, it is
+     * `const_<package>_<member>`, or `const_<package>_<type>_0`, and without the package for a
+     * module's own type
      * @returns the constant's signal
      * @throws `width:<width> is insufficient for value: <value>` for a `width` too narrow for `value`
      * @throws `addConstSignal(<name>): <value> is no member of <type>; ...` for an enum value no
@@ -3237,12 +3333,14 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     return name
   }
 
-  // A constant of a type of an interface's package, for addConstSignal(): its value is checked
-  // here, and written when the module is
+  // A constant of a type, an interface's or the module's own, for addConstSignal(): its value is
+  // checked here, and written when the module is
   private addTypedConstant (name: string | undefined, value: bigint, isSigned: boolean, type: SVType, where = `addConstSignal(${name ?? type.qualifiedName()})`): Sig {
     if (isSigned) throw Error(`${where}: a constant of type ${type.qualifiedName()} takes no isSigned`)
     const text = typedValue(where, type, value)
-    const auto = type instanceof Enum ? `const_${type.packageName()}_${text.split('::')[1]}` : `const_${type.packageName()}_${type.name}_0`
+    const pkg = type.packageName()
+    const prefix = pkg === undefined ? 'const_' : `const_${pkg}_`
+    const auto = type instanceof Enum ? `${prefix}${text.split('::').pop() ?? text}` : `${prefix}${type.name}_0`
     const shared = this.sharedConstant(name ?? auto, name === undefined)
     if (this.signals[shared] === undefined) {
       this.signals[shared] = { type, value }
@@ -3313,8 +3411,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits.
      * A signal input narrower than `out` is extended to it, with the input's signedness; one wider
      * than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input
-     * gives `default`, or all X. An `out` of a type of an interface's package keeps it: each signal
-     * input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`.
+     * gives `default`, or all X. A typed `out` keeps its type: each signal input has its type, and
+     * the X default is cast to it, `PacketBus_d8::kind_e'('x)`, or `state_e'('x)` for a module's
+     * own type.
      *
      * @remarks
      * The mux is an `always_comb` block holding a `unique case` on `sel`, one item per input.
@@ -3324,7 +3423,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * have, or `<signal> array signal used as normal signal in addMux()` for an array
      * @throws `<sel> signal does not have enough bits as Mux select, ...` for a `sel` signal too narrow
      * @throws `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
-     * `wire`, untyped or a type of an interface's package
+     * `wire`, untyped or typed
      * @throws `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
      * @throws `addMux(<out>): input <in> is <a type or a plain signal>, not of <out>'s type <type>`
      * for a signal input of a typed `out` that doesn't have its type
@@ -3731,6 +3830,13 @@ ${caseAssignments}
    * an SV keyword, or that {@link Interface.localparams} adds and can't be written
    * @throws `writeSystemVerilogFiles: packages <A> -> <B> -> <A> use each other's types in a
    * cycle, ...` for interfaces whose types use each other's, since a cycle has no file order
+   * @throws `<module>: port <name> has type <type>, which belongs to module <owner>: ...` (MOD-7)
+   * for a port of a module's own type ({@link Module.addType}), and so for an interface's signal,
+   * as `<interface>: signal <name> has ...`, or another module's signal; and `... which belongs to
+   * no interface or module: ...` for a type that no `addType()` added
+   * @throws `<module>: <type or enum member> and <a port, a signal, ...> share the name <name>,
+   * ...` for a type or enum member of the module's own named as a port, a signal, or an interface
+   * or submodule instance
    * @throws `writeSystemVerilogFiles: module <name> names package <package>, but ...` for a module
    * whose text names `<package>::` of a package this call writes, without an instance of its
    * interface or a {@link usePackage} declaration. A package this call doesn't write isn't
@@ -3814,6 +3920,7 @@ ${caseAssignments}
           'use each other\'s types in a cycle, which has no file order. Move the types one uses into the other\'s package')
       }
       if (meet(`interface ${name}`, intf, where)) {
+        for (const [sig, def] of Object.entries(intf.signals)) if (def?.type instanceof SVType) typeOwner(def.type, `${name}: signal ${sig} has`)
         visiting.push(name)
         const deps = intf.packageDependencies().map(d => visitInterface(d, `${where}, through the types of ${name}`, name))
         visiting.pop()
@@ -3854,17 +3961,23 @@ ${caseAssignments}
         }
       }
       // The files of the packages the module uses: its interfaces', then those of the types on its
-      // ports and signals, found through each type's link, then those it declares, then those of
-      // the typed inputs it ties off on a blasted child's unbound interface port
+      // ports and signals, found through each type's link, then those its own types use, then
+      // those it declares, then those of the typed inputs it ties off on a blasted child's unbound
+      // interface port. A port, or a signal, of a module's type throws, unless the signal is of a
+      // type of this module's own (MOD-7)
       const interfaceFiles: string[] = []
       const packages: Array<[Interface, string]> = [
         ...Object.entries(m.interfaces).map(([inst, intf]): [Interface, string] => [intf, `${where}.${inst}`]),
-        ...Object.entries({ ...m.IOs, ...m.signals }).flatMap(([sig, def]): Array<[Interface, string]> =>
-          def?.type instanceof SVType ? [[typeOwner(def.type, `${m.name}.${sig}`), `${where}.${sig}`]] : []),
+        ...Object.entries(m.IOs).flatMap(([port, def]): Array<[Interface, string]> =>
+          def?.type instanceof SVType ? [[typeOwner(def.type, `${m.name}: port ${port} has`), `${where}.${port}`]] : []),
+        ...Object.entries(m.signals).flatMap(([sig, def]): Array<[Interface, string]> =>
+          def?.type instanceof SVType && def.type.owner !== m ? [[typeOwner(def.type, `${m.name}: signal ${sig} has`), `${where}.${sig}`]] : []),
+        ...Object.values(m.ownTypes).flatMap(t => t.fieldTypes().flatMap((f): Array<[Interface, string]> =>
+          f.owner instanceof Interface ? [[f.owner, `${where}.addType(${t.name})`]] : [])),
         ...m.usedPackages.map((intf): [Interface, string] => [intf, `${where}.usePackage(${intf.interfaceName()})`]),
         ...Object.entries(m.submodules).flatMap(([inst, { module, bindings }]) => module.blastedPorts()
           .filter(b => bindings[b.port] === undefined && b.direction === 'input')
-          .flatMap((b): Array<[Interface, string]> => b.signal.type instanceof SVType ? [[typeOwner(b.signal.type, `${module.name}.${b.name}`), `${where}.${inst}.${b.name}`]] : []))
+          .flatMap((b): Array<[Interface, string]> => b.signal.type instanceof SVType ? [[typeOwner(b.signal.type, `${module.name}: port ${b.name} has`), `${where}.${inst}.${b.name}`]] : []))
       ]
       for (const [intf, at] of packages) {
         const file = visitInterface(intf, at, m.name)
@@ -3967,7 +4080,7 @@ ${caseAssignments}
         // It includes the package of each type on a plain port too
         const includes = [...new Set([
           ...Object.values(m.interfaces).filter(i => i.role !== undefined).map(i => `${i.interfaceName()}.sv`),
-          ...Object.entries(m.IOs).flatMap(([port, io]) => io.type instanceof SVType ? [`${typeOwner(io.type, `${m.name}.${port}`).interfaceName()}.sv`] : [])
+          ...Object.entries(m.IOs).flatMap(([port, io]) => io.type instanceof SVType ? [`${typeOwner(io.type, `${m.name}: port ${port} has`).interfaceName()}.sv`] : [])
         ])]
         return { path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, includes, m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }
       })
@@ -4312,7 +4425,7 @@ ${bindingsArray.join(',\n')}
    (
 ${IOString}
    );
-${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.moduleLocalparams())}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
+${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.moduleLocalparams())}${opt(this.moduleTypedefs())}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
 ${opt(this.rootBody)}${opt(generatedBody)}${opt(viewText)}
 endmodule
 `
@@ -4382,19 +4495,44 @@ endmodule
   /**
    * This module's parameters as localparams, inside their waiver, or '' if it writes none
    * (types-and-blasted-ports spec §6, {@link Module.localparams}). A parameter may not take the
-   * name of a port, a signal, or an interface or submodule instance; a clash with a name that only
-   * body text declares shows up in lint.
+   * name of a port, a signal, an interface or submodule instance, or one of the module's own types
+   * or enum members; a clash with a name that only body text declares shows up in lint.
    */
   private moduleLocalparams (): string {
     if (this.importedFiles !== undefined) return ''
+    const taken = this.declaredNames()
+    for (const [name, what] of typeNames(this.name, Object.values(this.ownTypes), 'the module')) taken.set(name, what)
+    const request = (this.constructor as typeof Module).localparams
+    return localparamBlock(localparams(this.params, request, taken, this.name).map(l => l.declaration))
+  }
+
+  /**
+   * This module's own types ({@link Module.addType}) as `typedef`s, each after the types of its own
+   * that it uses, or '' if it has none. A type or an enum member may not take the name of a port, a
+   * signal, or an interface or submodule instance; a localparam's clash with one throws in
+   * {@link moduleLocalparams}.
+   */
+  private moduleTypedefs (): string {
+    const own = Object.values(this.ownTypes)
+    if (own.length === 0) return ''
+    const taken = this.declaredNames()
+    for (const [name, what] of typeNames(this.name, own, 'the module')) {
+      const other = taken.get(name)
+      if (other !== undefined) throw Error(`${this.name}: ${what} and ${other} share the name ${name}, which the module declares once. Rename one of them`)
+    }
+    return typeClosure(own).filter(t => t.owner === this).map(t => t.definition().split('\n').map(line => `   ${line}`).join('\n') + '\n').join('')
+  }
+
+  // The names this module declares besides its parameters and types, each with what it names:
+  // its ports, its signals, and its interface and submodule instances
+  private declaredNames (): Map<string, string> {
     const taken = new Map<string, string>()
     for (const name of Object.keys(this.submodules)) taken.set(name, 'a submodule instance')
     for (const name of Object.keys(this.interfaces)) taken.set(name, 'an interface instance')
     for (const name of Object.keys(this.signals)) taken.set(name, 'a signal')
     for (const name of Object.keys(this.IOs)) taken.set(name, 'a port')
     for (const b of this.blastedPorts()) taken.set(b.name, 'a port')
-    const request = (this.constructor as typeof Module).localparams
-    return localparamBlock(localparams(this.params, request, taken, this.name).map(l => l.declaration))
+    return taken
   }
 
   // The body text of the module's top level; a view scope keeps its own
@@ -4427,6 +4565,8 @@ endmodule
   private readonly parents: Array<{ module: Module, instance: string }> = []
   // The interfaces whose packages this module's own text names, declared with usePackage()
   private readonly usedPackages: Interface[] = []
+  // The module's own types, by name, in the order addType() added them
+  private ownTypes: Readonly<Record<string, SVType>> = {}
   // Set by setNoInterfacePorts(): the module writes its interface ports as plain ports
   private blasted = false
   // Set once the module's ports were read, by addSubmodule(), ports() or writeSystemVerilogFiles(),

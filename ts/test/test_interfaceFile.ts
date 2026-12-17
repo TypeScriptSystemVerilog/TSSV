@@ -259,7 +259,7 @@ try {
       (wiresFiles.get('WiresTop.sv') ?? '').includes('`include "wires.sv"'), [...wiresFiles.keys()].join(' '))
   const typedHolder = new Module({ name: 'TypedHolder' })
   const typed = new Interface('typed', { name: 'typed' }, undefined, { k: { width: 1 } })
-  typed.types = { kind_e: new Enum('kind_e', 1, { A: 0, B: 1 }) }
+  typed.addType(new Enum('kind_e', 1, { A: 0, B: 1 }))
   typedHolder.addInterface('t', typed)
   const typedSV = emittedFiles(typedHolder).get('typed.sv') ?? ''
   check('Test 7: an interface with types and no constants writes its package, with the types and no constants',
