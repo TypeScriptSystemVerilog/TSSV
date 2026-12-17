@@ -450,7 +450,8 @@ port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), 
 
 [`ModulePorts`](PortContract.md#moduleports)
 
-the ports, each with its direction, width and signedness
+the ports, each with its direction, width and signedness, and the full name of the
+type of a port or signal of a type of an interface's package
 
 ###### Throws
 
@@ -670,7 +671,7 @@ add a constant literal signal to the generated SystemVerilog module: `const logi
 | `name` | `string` \| `undefined` | `undefined` | signal name. Without one, `const_w<width><s|u><value>`, with `m` before the magnitude of a negative value. A name that is already a signal is returned as is, and nothing new is declared |
 | `value` | `bigint` | `undefined` | signal literal value. It's declared with a sized literal at the signal's width. |
 | `isSigned` | `boolean` | `false` | whether the signal is signed or not. A negative value is always signed |
-| `width` | `number` \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)) |
+| `width` | `number` \| [`SVType`](Types.md#abstract-svtype) \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)). Or a type of an interface's package, which sets the width (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, its value written as the name of the enum member that has it, and a struct or union constant takes only 0, written `'0`. Without a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0` |
 
 ###### Returns
 
@@ -681,6 +682,13 @@ the constant's signal
 ###### Throws
 
 `width:<width> is insufficient for value: <value>` for a `width` too narrow for `value`
+
+###### Throws
+
+`addConstSignal(<name>): <value> is no member of <type>; ...` for an enum value no
+member has, `addConstSignal(<name>): a signal of type <type> takes only 0, ...` for a
+struct or union value that isn't 0, or `addConstSignal(<name>): a constant of type <type>
+takes no isSigned` for a typed constant that is signed
 
 ###### Example
 
@@ -794,7 +802,7 @@ reset in the module (RST-2). A register with no `reset`, or a sync one, needs a 
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `io` | [`RegisterIO`](#registerio) | the input/output of the register. With a reset, q resets to `resetVal` (default 0), written as `'0`, or as a literal sized to q |
+| `io` | [`RegisterIO`](#registerio) | the input/output of the register. With a reset, q resets to `resetVal` (default 0), written as `'0`, or as a literal sized to q, or for a typed q as above. Without `q`, the register is `<d>_q`, of `d`'s type or width |
 
 ###### Returns
 
@@ -816,7 +824,11 @@ control:
 | `'highsync'` | `posedge clk` | `rst` |
 
 The clock's edge comes from its `isClock`. A `q` that is a `wire` or has no type becomes
-`logic`. `doc/framework/concepts.md` §6 has how the blocks are built.
+`logic`. A `q` of a type of an interface's package keeps it (types-and-blasted-ports spec
+§4.4): an enum `q` resets to the member whose value `resetVal` is, written by its full name,
+such as `PacketBus_d8::READ`, and a struct or union `q` resets only to 0. A signal `d` of a
+typed `q` has `q`'s type; a typed `d` into a plain `q` is taken as its bits.
+`doc/framework/concepts.md` §6 has how the blocks are built.
 
 ###### Throws
 
@@ -834,7 +846,19 @@ expression` if `q` is omitted and `d` is an `Expr`
 
 ###### Throws
 
-`<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire` or untyped
+`<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
+untyped or a type of an interface's package
+
+###### Throws
+
+`addRegister(<q>): <d> is <a type or a plain signal>, not of <q>'s type <type>` for a
+signal `d` of a typed `q` that doesn't have `q`'s type
+
+###### Throws
+
+`addRegister(<q>): <value> is no member of <type>; ...` for an enum `q` whose
+`resetVal` no member has, or `addRegister(<q>): a signal of type <type> takes only 0, ...`
+for a struct or union `q` with a `resetVal` that isn't 0
 
 ###### Throws
 
@@ -1132,7 +1156,7 @@ add a multiplexer to the TSSV module
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `io` | [`MuxIO`](#muxio) | The input/output signals connected to the multiplexer. `in` needs at least two entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits. A signal input narrower than `out` is extended to it, with the input's signedness; one wider than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input gives `default`, or all X. |
+| `io` | [`MuxIO`](#muxio) | The input/output signals connected to the multiplexer. `in` needs at least two entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits. A signal input narrower than `out` is extended to it, with the input's signedness; one wider than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input gives `default`, or all X. An `out` of a type of an interface's package keeps it: each signal input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`. |
 
 ###### Returns
 
@@ -1159,11 +1183,17 @@ have, or `<signal> array signal used as normal signal in addMux()` for an array
 
 ###### Throws
 
-`<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`, `wire` or untyped
+`<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
+`wire`, untyped or a type of an interface's package
 
 ###### Throws
 
 `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
+
+###### Throws
+
+`addMux(<out>): input <in> is <a type or a plain signal>, not of <out>'s type <type>`
+for a signal input of a typed `out` that doesn't have its type
 
 ###### Example
 
@@ -1743,7 +1773,8 @@ returns the resulting submodule instance
 
 Each binding connects a submodule port to a parent signal or port (a string or `Sig`,
 `inst.SIGNAL` included), to a bigint constant, which becomes a `const logic` signal of the
-port's width, or, for an interface port, to a parent interface instance. Every binding is
+port's width, or a constant of a typed port's type ([addConstSignal](#addconstsignal)), or, for an
+interface port, to a parent interface instance. Every binding is
 checked here:
 
 - A signed signal binds only to a signed port. An unsigned signal on a signed port needs
@@ -2666,7 +2697,7 @@ the stub includes the interface's file, as the module's own file does.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `options` | \{ `ties?`: `Record`\<`string`, `bigint`\>; \} | `ties`: the value each output is tied to; the default is 0. A key is a port's name, or `<port>.<signal>` for an output signal of an interface port |
+| `options` | \{ `ties?`: `Record`\<`string`, `bigint`\>; \} | `ties`: the value each output is tied to; the default is 0. A key is a port's name, or `<port>.<signal>` for an output signal of an interface port. An enum output is tied to the member whose value it is, by its full name, and a struct or union output takes only 0 (types-and-blasted-ports spec §4.4) |
 | `options.ties?` | `Record`\<`string`, `bigint`\> | - |
 
 ###### Returns
@@ -2675,9 +2706,9 @@ the stub includes the interface's file, as the module's own file does.
 
 ###### Throws
 
-`<module>: null view: ...` for a tie that names no output port. A tie on an
-  interface signal is checked when the null view is written, since the interface may be
-  added after this call
+`<module>: null view: ...` for a tie that names no output port, or a typed output's
+  tie that its type doesn't take. A tie on an interface signal is checked when the null view
+  is written, since the interface may be added after this call
 
 ###### Examples
 
@@ -3352,7 +3383,7 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="type"></a> `type?` | \| `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) |
+| <a id="type"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) |
 | <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
@@ -3375,7 +3406,7 @@ defines an IO signal (a.k.a port of the the TSSV module)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-1"></a> `type?` | \| `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="type-1"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
 | <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
@@ -3411,7 +3442,7 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-4"></a> `type?` | \| `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="type-4"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
 | <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |

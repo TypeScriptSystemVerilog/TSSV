@@ -305,7 +305,7 @@ The metadata lives in those tables, as the `IOSignal` (ports) and `Signal` (inte
 | `isSigned` | Declared `signed` | Binding checks, arithmetic sign handling |
 | `isClock` | `'posedge'` or `'negedge'`; the edge flops on this clock use | `addRegister`, `addSequentialAlways` (both reject an unflagged clock) |
 | `isReset` | `'lowasync'`, `'highasync'`, `'lowsync'` or `'highsync'`; polarity, and whether the reset joins the sensitivity list | `addRegister`, `addSequentialAlways` (both reject an unflagged reset) |
-| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'`; or a type of an interface's package (§4), such as `bus.types.word_t` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic`. `add*Always` and `addAssign` drive a typed signal as it is; `addMux` and `addRegister` refuse one as an output |
+| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'`; or a type of an interface's package (§4), such as `bus.types.word_t` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic`. `add*Always`, `addAssign`, `addMux` and `addRegister` drive a typed signal as it is (§4) |
 | `isArray` | Unpacked array depth (a bigint); internal signals only | Declarations. A port can't be an array, and most methods refuse an array signal |
 | `value` | The constant of a `'const logic'` signal | `addConstSignal` |
 | `attributes` | SystemVerilog attributes, emitted in front of the declaration as `(* ram_style = "distributed" *)`. A string value is quoted, a number or bigint is bare, and `true` emits the name alone. Not supported on interface signals | Declarations of ports and internal signals |
@@ -445,6 +445,21 @@ super({ name: 'PacketParse' }, {
   those of its types' fields, so an interface can type its signals with another interface's types.
 - **A member select through a typed signal has the field's width** (§3).
 - **Binding checks the type** (§5).
+- **A value TSSV writes into a typed signal is one its type takes.** An enum takes the full name
+  of the member whose value it is, such as `PacketBus_d8::READ`, since Verilator and slang reject
+  `'0` or `2'd1` there; a value no member has throws, listing the members. A struct or union takes
+  only 0, written `'0`, and any other value throws. Values stay bigints in TypeScript. This holds
+  for every value TSSV writes:
+  - a register's reset: `addRegister()` takes a typed `q`, whose signal `d` must have its type
+    (§6);
+  - a constant: `addConstSignal(name, value, false, bus.types.kind_e)` declares
+    `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, and a bigint bound to a typed
+    port becomes one (§5). A typed constant can't be driven;
+  - a null view's tie (§9);
+  - a mux's default: `addMux()` with a typed `out` casts its X default to the type,
+    `PacketBus_d8::kind_e'('x)`, and each signal input must have the type.
+
+  A plain `q`, `out` or port still takes a typed signal as its bits.
 
 An interface's SV definition is written out the first time a module that has it as a **port**
 is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
@@ -511,8 +526,10 @@ Each binding, explicit or automatic, is checked:
   the same type: their package and type names are equal, as an interface binding compares
   `interfaceName()`. So `.word(bus.word)` binds a `PacketBus_d8::word_t` port to the bundle's
   `word` of that type, even from another `PacketBus` object of the same parameters, and a member
-  select of the port's type binds too. A plain signal, a constant or a plain port of the same
-  width doesn't bind a typed one: `<port> type mismatch on <child>: ...`. The type sets both
+  select of the port's type binds too. A plain signal, a plain constant or a plain port of the
+  same width doesn't bind a typed one: `<port> type mismatch on <child>: ...`. A bigint bound to
+  a typed port becomes a constant of its type (§4), named `const_<package>_<member>` for an enum,
+  and a value the type doesn't take throws. The type sets both
   widths, so the width and sign checks don't apply. `createMissing` declares the signal with the
   port's type.
 
@@ -534,6 +551,11 @@ emission writes one `always_ff` per distinct combination:
 
 Flops that share all three end up in the same block, in the order they were added. The blocks
 come out in the order each combination was first seen.
+
+A `q` of a type of an interface's package keeps it (§4): an enum `q` resets to the member whose
+value `resetVal` is, `kind_q <= PacketBus_d8::READ;`, a struct or union `q` resets only to 0, and
+a reset value the type doesn't take throws from `addRegister()`. Without `q`, the register
+`<d>_q` has a typed `d`'s type.
 
 ```typescript
 this.addRegister({ d: 'a', clk: 'clk', reset: 'rst_b', en: 'en' })                  // a_q
@@ -739,6 +761,14 @@ RST-2, RST-4 and RST-5, are listed in the JSDoc of
 (each rule's `reason` in `doc/rtl-style/sv-style/rules.json`): a reset not marked `isReset`, a
 reset branch under a `case`, and resets generated in imported SV or carried in an interface.
 
+RST-5 follows the members of a signal of an interface's type (§4), of the module or of one of its
+interfaces. A flop that is a member of a reset register is reset, as before. A register is also
+reset when the reset branch writes members of it that together take every bit of it, by its
+type: every field of a struct, or one member of a union, since each member takes all of a
+union's bits. So a struct register reset field by field, to give an enum field a member's name,
+and written whole after that, passes. Reset waivers that name members cover a register the same
+way.
+
 Each module is checked as it's emitted, submodules first, and SV imported with
 `addSystemVerilogSubmodule()` isn't checked: TSSV didn't generate it.
 
@@ -799,6 +829,14 @@ and combinational ready paths:
 
 The JSON file isn't SV, so it isn't among the paths `writeSystemVerilogFiles()` returns, and a
 module without contracts writes nothing new.
+
+A port or interface signal of a type of an interface's package (§4) keeps its type in the
+wrappers: `ports()` gives the type's full name, and the wrapper port is declared with it. A
+contract names a bit of a typed port as of any other, `kind[1]`. Where the wrapper closes a loop
+into a typed input, it casts the bits to the type, `PacketBus_d8::kind_e'({kind_q[0], kind[0]})`,
+since an enum takes no plain bits. The tests' lint wrapper (`ts/test/models/lintWrapper.ts`) is
+built the same way. `ts/test/test_typedValues.ts` checks contracts on typed ports, kept and
+broken.
 
 ### Reset waivers
 
@@ -1116,6 +1154,10 @@ in `dir`. The stub has the file header of §7.
   they are in `dir`. So such a stub can't be linted on its own: lint it through a build that
   reads it, with `dir` on the include path. `ts/test/test_views.ts` writes a filelist for CI
   that does (`writeLintFilelist()`, `ts/test/models/lintFilelist.ts`).
+- **Typed outputs.** A tie on an output of a type of an interface's package is a value its type
+  takes (§4): an enum output is tied to a member's full name, and a struct or union output only
+  to `'0`. Another tie throws, from `setNullView()` for a port and when the stub is written for
+  an interface signal.
 - **How a build picks the stub up**, in place of the module and everything below it:
   - **The include path:** `+define+USE_INCLUDES +incdir+<nullViewDir> +incdir+<dir> <dir>/<top>.sv`.
     The parent's `` `include "<name>.sv" `` finds the stub first. The reverse order picks the real

@@ -20,8 +20,7 @@
  * Test 5: bindings: the same type from two objects binds, as does a member select of the port's
  *         type, and createMissing copies the type; two different types, or a plain and a typed
  *         signal, throw
- * Test 6: the declaration errors: a typed signal with a width, a type of no interface, and a
- *         register with a typed q (typed resets come later)
+ * Test 6: the declaration errors: a typed signal with a width, and a type of no interface
  * Test 7: Verilator lints each example's top under -Wall, with USE_INCLUDES naming only its file
  *         and with every file named in the returned order
  * Test 8: Verilator simulates the types example with the spec's hand-written testbench, tb_types.sv
@@ -146,8 +145,7 @@ class PacketGen extends Module {
 }
 
 // Takes a word_t on a plain port, with no instance of the interface, and reads its fields through
-// the union. Its kind_e register resets to a member's name, written in its own text: typed
-// registers are #264's
+// the union. Its kind_e register resets to a member's name (#264)
 class PacketParse extends Module {
   static takesName = true
   constructor () {
@@ -161,14 +159,9 @@ class PacketParse extends Module {
       dest_q: { direction: 'output', width: 4 },
       data_q: { direction: 'output', width: 8 }
     })
-    const p = this.usePackage(bus)
     this.addSignal('unused_len_pad', {})
     this.addAssign({ in: new Expr('^{word.head.len, word.beat.pad}'), out: 'unused_len_pad' })
-    this.addSequentialAlways({ clk: 'clk', reset: 'rst_n', outputs: ['kind_q'] }, `
-      begin : kind_reg
-        if (!rst_n)                kind_q <= ${p.ref('READ')};   // an enum's reset is a member's name
-        else if (valid && is_head) kind_q <= word.head.kind;
-      end`)
+    this.addRegister({ d: 'word.head.kind', q: 'kind_q', clk: 'clk', reset: 'rst_n', en: new Expr('valid && is_head') })
     this.addRegister({ d: 'word.head.dest', q: 'dest_q', clk: 'clk', reset: 'rst_n', en: new Expr('valid && is_head') })
     this.addRegister({ d: 'word.beat.data', q: 'data_q', clk: 'clk', reset: 'rst_n', en: new Expr('valid && !is_head') })
   }
@@ -224,8 +217,8 @@ class Outer extends Interface {
 }
 
 // Ports of Outer's types, whose fields have Inner's, and of Inner's enum; reads five levels down.
-// Its text names Inner_d16::RD with no usePackage(): its kind_q has Inner's type. The fields it
-// doesn't read go to an unused net, for Verilator's -Wall
+// Its kind_q register resets to Inner_d16::RD with no usePackage(): its kind_q has Inner's type.
+// The fields it doesn't read go to an unused net, for Verilator's -Wall
 class NestTop extends Module {
   static takesName = true
   constructor () {
@@ -239,11 +232,7 @@ class NestTop extends Module {
       dx: { direction: 'output', width: 4 },
       d: { direction: 'output', width: 16 }
     })
-    this.addSequentialAlways({ clk: 'clk', reset: 'rst_n', outputs: ['kind_q'] }, `
-      begin : kind_reg
-        if (!rst_n)              kind_q <= ${inner.interfaceName()}::RD;
-        else if (in.frame.valid) kind_q <= in.frame.word.head.kind;
-      end`)
+    this.addRegister({ d: 'in.frame.word.head.kind', q: 'kind_q', clk: 'clk', reset: 'rst_n', en: new Expr('in.frame.valid') })
     this.addAssign({ in: new Expr('in.frame.word.head.dest.x'), out: 'dx' }) // struct > struct > union > struct > struct
     this.addAssign({ in: new Expr('w.beat.data'), out: 'd' })
     this.addSignal('unused_fields', {})
@@ -342,6 +331,9 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
     bus.startsWith('PacketBus_d8::word_t word;logic is_head;logic valid;'), bus)
   samePorts('Test 1: PacketParse', text('types', 'PacketParse'), `${EXAMPLES}/types/PacketParse.sv`, 'PacketParse')
   samePorts('Test 1: PacketTop', text('types', 'PacketTop'), `${EXAMPLES}/types/PacketTop.sv`, 'PacketTop')
+  const parse = squash(text('types', 'PacketParse'))
+  check('Test 1: PacketParse\'s enum register resets to a member\'s name, beside dest_q, as the hand-written file does',
+    parse.includes("kind_q<=PacketBus_d8::READ;dest_q<='0;") && parse.includes('kind_q<=word.head.kind;dest_q<=word.head.dest;'), parse)
   check('Test 1: PacketGen has the interface port and a local signal of the type',
     squash(text('types', 'PacketGen')).includes('PacketBus_d8_intf.source out') && squash(text('types', 'PacketGen')).includes('PacketBus_d8::word_t word;'))
   const top = squash(text('types', 'PacketTop'))
@@ -470,10 +462,6 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   }, /BadSignal\.s: it has type PacketBus_d8::word_t, which sets its width and sign/)
   throws('Test 6: a type of no interface throws', () => emittedFiles(withPort({ direction: 'input', type: new Enum('free_e', 1, { A: 0, B: 1 }) })),
     /BadPort\.p: type free_e belongs to no interface: add it to an interface's types/)
-  throws('Test 6: addRegister() refuses a typed q, naming its type', () => {
-    const m = new Module({ name: 'TypedQ' }, { ...clkRst(), d: { direction: 'input', width: 2 }, q: { direction: 'output', type: bus.types.kind_e } })
-    m.addRegister({ d: 'd', q: 'q', clk: 'clk', reset: 'rst_n' })
-  }, /^q is unsupported signal type PacketBus_d8::kind_e$/)
 }
 
 // ---- Test 8: the types example's simulation --------------------------------------------------
