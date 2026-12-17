@@ -137,6 +137,13 @@ Either way, `this.name` is then written back into `this.params.name`, so after `
 always set. Every parameter except `name` is also listed in a comment block at the top of the
 emitted module.
 
+**To build a module again from another's `params`, clear the name:**
+`new SFIFO({ ...fifo.params, name: undefined })`, or
+`new SFIFO({ ...fifo.params, depth: 8n, name: undefined })` to change a value. The name is then
+derived from the new values. Without `name: undefined`, the copy holds `fifo`'s name, so a class
+that takes no name throws ("Opting in to `name`", below). One that takes a name would use `fifo`'s
+for the new values too, so give it a name of its own.
+
 ### Opting in to `name`
 
 **A class takes a `name` only if it opts in** (#179). Every other class always gets its derived
@@ -189,8 +196,8 @@ instances in one design take. A name the class sets doesn't show the values, so 
 is the only thing that catches one name given to two parameter sets.
 
 In TSSV, these classes take a name: `RegisterBlock`, `FIR`, `IpXactComponent` and `AXI4XBar`, and
-the testbench's `Harness`, `SimTop`, `VectorPlayer`, `VectorChecker`, `RecordInjector` and
-`RecordChecker`. The other modules and testbench components, and every interface class, take
+the testbench's `Harness`, `SimTop`, `FPGATop`, `FPGASimTop`, `VectorPlayer`, `VectorChecker`,
+`RecordInjector` and `RecordChecker`. The other modules and testbench components, and every interface class, take
 none.
 
 ### One name, one definition
