@@ -35,8 +35,8 @@ export interface AHBLiteTarget_Signals extends Signals {
 
 /**
  * Defines the role of the Interface instance
- * master is used in module port interfaces that are transaction initiators
- * slave is used in module port interfaces that are transaction responders
+ * outward is used in module port interfaces that are transaction initiators
+ * inward is used in module port interfaces that are transaction responders
  * leave role undefined to create just a bundle of interconnect wires
  */
 export type AHBLiteTarget_Role = 'outward' | 'inward' | undefined
@@ -58,10 +58,10 @@ export class AHBLiteTarget extends Interface {
   }
 
   /**
-   * Create a new AHBLiteTarget Interface bundle with either master or slave port interface
+   * Create a new AHBLiteTarget Interface bundle with either outward or inward port interface
    * or just a bundle of interconnect wires
    * @param params param value set
-   * @param role sets the role of this instance to choose master or slave port interface
+   * @param role sets the role of this instance to choose outward or inward port interface
    * or just a bundle of interconnect wires
    */
   constructor (params: AHBLiteTarget_Parameters = {}, role: AHBLiteTarget_Role = undefined) {
@@ -99,7 +99,7 @@ export class AHBLiteTarget extends Interface {
       this.signals.HAUSER = { width: params.USER_WIDTH }
     }
     this.modports = {
-      master: {
+      outward: {
         HCLK: 'input',
         HCLKEN: 'input',
         HRESETn: 'input',
@@ -130,8 +130,10 @@ export class AHBLiteTarget extends Interface {
       }
     }
 
+    // The bus clock, clock enable and reset are inputs on both modports
+    const busInputs = ['HCLK', 'HCLKEN', 'HRESETn']
     this.modports.inward = Object.fromEntries(
       Object.entries(this.modports.outward).map(([key, value]) =>
-        [key, (value === 'input') ? 'output' : 'input']))
+        [key, (value === 'input' && !busInputs.includes(key)) ? 'output' : 'input']))
   }
 }
