@@ -8,6 +8,96 @@
 
 ## Classes
 
+### Bits
+
+A bit pattern of a fixed width: a parameter whose localparam is `logic [width-1:0]`, or
+`logic signed [width-1:0]` (types-and-blasted-ports spec §4.3). For a value wider than a
+`longint`, the type of every other whole number and bigint, or one whose width is part of what it
+means, such as an LFSR's seed. A class's parameters interface declares such a parameter as `Bits`,
+so the caller makes one: `new Bits(16, 0xace1n)`, or `Bits.from(0xace1n)` for the narrowest.
+A derived module name holds its value, as it would a bigint's.
+
+#### Constructors
+
+##### Constructor
+
+```ts
+new Bits(
+   width, 
+   value, 
+   opts?
+): Bits;
+```
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `width` | `number` \| `bigint` | the width in bits, a whole number from 1 up |
+| `value` | `number` \| `bigint` | the value, which fits in `width` bits, as two's complement if `opts.signed` |
+| `opts?` | \{ `signed?`: `boolean`; \} | - |
+| `opts.signed?` | `boolean` | write it as `logic signed [width-1:0]`; default false |
+
+###### Returns
+
+[`Bits`](#bits)
+
+###### Throws
+
+`Bits: ...` for a width that isn't a whole number from 1 up, or a value that isn't
+whole or doesn't fit
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="width"></a> `width` | `readonly` | `number` | the width in bits, 1 or more |
+| <a id="value"></a> `value` | `readonly` | `bigint` | the value: 0 to 2^width − 1, or −2^(width−1) to 2^(width−1) − 1 if [Bits.signed](#signed) |
+| <a id="signed"></a> `signed` | `readonly` | `boolean` | whether the localparam is `logic signed [width-1:0]` |
+
+#### Methods
+
+##### from()
+
+```ts
+static from(value, opts?): Bits;
+```
+
+The narrowest `Bits` that holds `value`: its bit length, plus a sign bit if `opts.signed`, and
+at least 1. `Bits.from(0xace1n)` is 16 bits wide, and `Bits.from(-5n, { signed: true })` 4.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `value` | `number` \| `bigint` |
+| `opts?` | \{ `signed?`: `boolean`; \} |
+| `opts.signed?` | `boolean` |
+
+###### Returns
+
+[`Bits`](#bits)
+
+###### Throws
+
+`Bits: ...` for a value that isn't whole, or a negative one without `opts.signed`
+
+##### literal()
+
+```ts
+literal(): string;
+```
+
+The value as an SV literal of its width: hex for an unsigned one, `16'hace1`, and for a signed
+one `16'sh7`, or `-16'sd5` if it is negative. The most negative signed value is written in hex,
+`16'sh8000`, since its magnitude doesn't fit the width.
+
+###### Returns
+
+`string`
+
+***
+
 ### Sig
 
 container class of a TSSV signal used to pass signals
@@ -165,7 +255,7 @@ that hasn't opted in to one
 | <a id="modports"></a> `modports?` | `public` | `Record`\<`string`, `Record`\<`string`, [`PortDirection`](#portdirection)\>\> | each modport's signals and their directions, by modport name |
 | <a id="spec"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo, for the Spec line in its generated file's file header. Set it as on a module class ([Module.spec](#spec-1)). |
 | <a id="takesname"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then the SV interface's name as given ([Interface.interfaceName](#interfacename-1)). Set it as on a module class ([Module.takesName](#takesname-1)), with parameters that extend [NamedParameters](#namedparameters). A subclass inherits it. `Interface` used directly takes a `name` too. |
-| <a id="localparams"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as constants in its package beyond the default, and those it leaves out, as [Module.localparams](#localparams-1) does for a module's localparams (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A subclass inherits it. |
+| <a id="localparams"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as constants in its package beyond the default, and those it leaves out, as [Module.localparams](#localparams-1) does for a module's localparams (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number or a bigint is written as a `longint`, a [Bits](#bits) as `logic [width-1:0]`, and a boolean as `bit`, and no other; `name` never is. A subclass inherits it. |
 
 #### Accessors
 
@@ -506,9 +596,10 @@ The interface's file, PacketBus_d8.sv, with the package and the SV interface:
 // ------------------------------------------------------------------
 // dataWidth = 8
 // ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package PacketBus_d8;
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
 
   typedef enum logic [1:0] {
@@ -522,6 +613,7 @@ package PacketBus_d8;
     logic [5:0] len;
   } head_t;
 endpackage
+/* verilator lint_on TIMESCALEMOD */
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
 interface PacketBus_d8_intf;
@@ -3630,7 +3722,7 @@ that hasn't opted in to one
 | <a id="interfaces-1"></a> `interfaces` | `protected` | [`Interfaces`](#interfaces) | the interface instances [Module.addInterface](#addinterface) added, by instance name: its interface ports and local bundles |
 | <a id="spec-1"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo: the folder of the `package.json` nearest the class's source file. A module class sets it once, as `static spec = 'doc/modules/AFIFO/AFIFO-spec.md'`, and [Module.writeSystemVerilogFiles](#writesystemverilogfiles) names it on the Spec line in the file header of each file the class generates. The spec must exist. A class that only inherits a spec from the class it extends gets no Spec line. |
 | <a id="takesname-1"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then its module name as given. A class sets it once, as `static takesName = true`, and its parameters type extends [NamedParameters](#namedparameters) instead of [TSSVParameters](#tssvparameters), so that callers can pass a name. A subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the name derived from its parameters, and its constructor throws on a `name` (`doc/framework/concepts.md` §2). A class opts in when something outside TSSV refers to it by name, such as a testbench top, or when it builds a short name itself because the derived one is unwieldy. Either way the name must differ for each set of parameter values its instances in one design take: the check of [Module.addSubmodule](#addsubmodule) throws on one name with two parameter sets. |
-| <a id="localparams-1"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as localparams beyond the default, and those it leaves out (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top of its body, below the parameter comment, for its own body text and for hand-written SV such as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A module imported with [Module.addSystemVerilogSubmodule](#addsystemverilogsubmodule) writes none. |
+| <a id="localparams-1"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as localparams beyond the default, and those it leaves out (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top of its body, below the parameter comment, for its own body text and for hand-written SV such as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an SV `parameter`. By default each parameter whose value is a whole number or a bigint is written as a `longint`, a [Bits](#bits) as `logic [width-1:0]`, and a boolean as `bit`, and no other; `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A module imported with [Module.addSystemVerilogSubmodule](#addsystemverilogsubmodule) writes none. |
 
 ## Interfaces
 
@@ -3699,7 +3791,7 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="type"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) |
-| <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's |
+| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
 | <a id="issigned"></a> `isSigned?` | `boolean` | declares the signal `signed` |
@@ -3722,7 +3814,7 @@ defines an IO signal (a.k.a port of the the TSSV module)
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
 | <a id="type-1"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
+| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width-1) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-1"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
@@ -3758,14 +3850,14 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
 | <a id="type-4"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
+| <a id="width-3"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width-1) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-2"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
 | <a id="isarray-2"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays | [`baseSignal`](#basesignal).[`isArray`](#isarray) |
 | <a id="description-2"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it | [`baseSignal`](#basesignal).[`description`](#description) |
 | <a id="attributes-2"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. | [`baseSignal`](#basesignal).[`attributes`](#attributes) |
-| <a id="value"></a> `value?` | `bigint` \| `bigint`[] | a constant's value, set by [Module.addConstSignal](#addconstsignal) and [Module.addConstSignals](#addconstsignals) | - |
+| <a id="value-1"></a> `value?` | `bigint` \| `bigint`[] | a constant's value, set by [Module.addConstSignal](#addconstsignal) and [Module.addConstSignals](#addconstsignals) | - |
 
 ***
 
@@ -3835,14 +3927,14 @@ How [Module.writeSystemVerilogFiles](#writesystemverilogfiles) formats the SV it
 
 What a class asks of its localparams beyond the default, as [Module.localparams](#localparams-1) sets it
 (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
-bigint or a boolean is written, and no other.
+bigint, a [Bits](#bits) or a boolean is written, and no other.
 
 #### Properties
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="add"></a> `add?` | readonly `string`[] | parameters written that aren't by default: a string, an array of numbers or bigints, or a number that isn't whole, which is written as `real` |
-| <a id="omit"></a> `omit?` | readonly `string`[] | parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) |
+| <a id="add"></a> `add?` | readonly `string`[] | parameters written that aren't by default: a string, or an array of whole numbers and bigints |
+| <a id="omit"></a> `omit?` | readonly `string`[] | parameters left out, such as one whose name clashes with a port's, or a number that isn't whole, which no localparam holds (`omit` wins over `add`) |
 
 ***
 
@@ -3914,6 +4006,7 @@ type ParameterValue =
   | bigint[]
   | string[]
   | IntRange<number, number>[]
+  | Bits
   | object;
 ```
 

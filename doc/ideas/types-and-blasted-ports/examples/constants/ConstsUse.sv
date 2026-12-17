@@ -10,7 +10,7 @@ module ConstsUse (
   output logic             hit,
   output logic [63:0]      s
 );
-  localparam int unsigned W = Consts_d8::dataWidth;
+  localparam int unsigned W = 32'(Consts_d8::dataWidth);
   logic [W-1:0] masked;
   assign masked = Consts_d8::bypass ? d : '0;
   assign q   = masked;
