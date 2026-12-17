@@ -27,7 +27,7 @@ module AXI4Lite_to_Memory_40_64 (
     output logic [1:0] s_axil_rresp,
     output logic s_axil_rvalid,
     input logic s_axil_rready,
-    memory_bidi_64_40.outward mem
+    memory_bidi_64_40_intf.outward mem
 );
 
   // ------------------------------------------------------------------

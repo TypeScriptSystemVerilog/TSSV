@@ -3,7 +3,18 @@
 `ifndef DEF__memory_bidi_32_32__
 `define DEF__memory_bidi_32_32__
 
-interface memory_bidi_32_32;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 32
+// DATA_WIDTH = 32
+// type = bidi
+// ------------------------------------------------------------------
+package memory_bidi_32_32;
+endpackage
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface memory_bidi_32_32_intf;
 
   logic [31:0] ADDR;
   logic [31:0] DATA_WR;
@@ -36,5 +47,6 @@ interface memory_bidi_32_32;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__memory_bidi_32_32__

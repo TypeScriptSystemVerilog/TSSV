@@ -14,7 +14,7 @@ module FIR_10_3mcw6l3z_6_6_5_6_3_coeffRegs (
     output logic signed [5:0] COEFF_2,
     output logic signed [5:0] COEFF_3,
     output logic signed [5:0] COEFF_4,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------

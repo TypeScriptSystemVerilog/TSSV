@@ -51,7 +51,7 @@ module apbComponent_lint_top (
   input  logic Targ0_PSLVERR,
   input  logic Targ0_PCLKEN
 );
-  APB_53_1024 Init1_bus ();
+  APB_53_1024_intf Init1_bus ();
   assign Init1_bus.PCLK = Init1_PCLK;
   assign Init1_bus.PRESETn = Init1_PRESETn;
   assign Init1_bus.PADDR = Init1_PADDR;
@@ -63,7 +63,7 @@ module apbComponent_lint_top (
   assign Init1_PREADY = Init1_bus.PREADY;
   assign Init1_PSLVERR = Init1_bus.PSLVERR;
   assign Init1_bus.PCLKEN = Init1_PCLKEN;
-  APB_53_1024 Init0_bus ();
+  APB_53_1024_intf Init0_bus ();
   assign Init0_bus.PCLK = Init0_PCLK;
   assign Init0_bus.PRESETn = Init0_PRESETn;
   assign Init0_bus.PADDR = Init0_PADDR;
@@ -75,7 +75,7 @@ module apbComponent_lint_top (
   assign Init0_PREADY = Init0_bus.PREADY;
   assign Init0_PSLVERR = Init0_bus.PSLVERR;
   assign Init0_bus.PCLKEN = Init0_PCLKEN;
-  APB_53_1024 Targ1_bus ();
+  APB_53_1024_intf Targ1_bus ();
   assign Targ1_bus.PCLK = Targ1_PCLK;
   assign Targ1_bus.PRESETn = Targ1_PRESETn;
   assign Targ1_PADDR = Targ1_bus.PADDR;
@@ -87,7 +87,7 @@ module apbComponent_lint_top (
   assign Targ1_bus.PREADY = Targ1_PREADY;
   assign Targ1_bus.PSLVERR = Targ1_PSLVERR;
   assign Targ1_bus.PCLKEN = Targ1_PCLKEN;
-  APB_53_1024 Targ0_bus ();
+  APB_53_1024_intf Targ0_bus ();
   assign Targ0_bus.PCLK = Targ0_PCLK;
   assign Targ0_bus.PRESETn = Targ0_PRESETn;
   assign Targ0_PADDR = Targ0_bus.PADDR;

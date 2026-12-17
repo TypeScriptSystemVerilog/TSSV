@@ -3,7 +3,19 @@
 `ifndef DEF__APB_53_1024__
 `define DEF__APB_53_1024__
 
-interface APB_53_1024;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 53
+// DATA_WIDTH = 1024
+// ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
+package APB_53_1024;
+endpackage
+/* verilator lint_on TIMESCALEMOD */
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface APB_53_1024_intf;
 
   logic PCLK;
   logic PRESETn;
@@ -48,5 +60,6 @@ interface APB_53_1024;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__APB_53_1024__

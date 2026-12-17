@@ -3,7 +3,19 @@
 `ifndef DEF__AXI4Stream_32_4_0_4__
 `define DEF__AXI4Stream_32_4_0_4__
 
-interface AXI4Stream_32_4_0_4;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// DATA_WIDTH = 32
+// ID_WIDTH = 4
+// TDEST_WIDTH = 4
+// USER_WIDTH = 0
+// ------------------------------------------------------------------
+package AXI4Stream_32_4_0_4;
+endpackage
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface AXI4Stream_32_4_0_4_intf;
 
   logic ACLK;
   logic ACLKEN;
@@ -51,5 +63,6 @@ interface AXI4Stream_32_4_0_4;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__AXI4Stream_32_4_0_4__

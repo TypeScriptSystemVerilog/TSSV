@@ -40,7 +40,7 @@ module FIR_64_hdhn9sqz_32_32_1_32_31_lint_top (
   output logic regs_READY,
   input  logic [3:0] regs_WSTRB
 );
-  AXI4Stream_32_4_0_4 s_axis_bus ();
+  AXI4Stream_32_4_0_4_intf s_axis_bus ();
   assign s_axis_bus.ACLK = s_axis_ACLK;
   assign s_axis_bus.ACLKEN = s_axis_ACLKEN;
   assign s_axis_bus.ARESETn = s_axis_ARESETn;
@@ -53,7 +53,7 @@ module FIR_64_hdhn9sqz_32_32_1_32_31_lint_top (
   assign s_axis_bus.TID = s_axis_TID;
   assign s_axis_bus.TDEST = s_axis_TDEST;
   assign s_axis_bus.TWAKEUP = s_axis_TWAKEUP;
-  AXI4Stream_32_4_0_4 m_axis_bus ();
+  AXI4Stream_32_4_0_4_intf m_axis_bus ();
   assign m_axis_bus.ACLK = m_axis_ACLK;
   assign m_axis_bus.ACLKEN = m_axis_ACLKEN;
   assign m_axis_bus.ARESETn = m_axis_ARESETn;
@@ -66,7 +66,7 @@ module FIR_64_hdhn9sqz_32_32_1_32_31_lint_top (
   assign m_axis_TID = m_axis_bus.TID;
   assign m_axis_TDEST = m_axis_bus.TDEST;
   assign m_axis_TWAKEUP = m_axis_bus.TWAKEUP;
-  memory_bidi_32_32 regs_bus ();
+  memory_bidi_32_32_intf regs_bus ();
   assign regs_bus.ADDR = regs_ADDR;
   assign regs_bus.DATA_WR = regs_DATA_WR;
   assign regs_DATA_RD = regs_bus.DATA_RD;

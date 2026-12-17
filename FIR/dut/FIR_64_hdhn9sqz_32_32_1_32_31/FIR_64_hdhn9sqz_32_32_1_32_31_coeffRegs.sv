@@ -10,7 +10,7 @@ module FIR_64_hdhn9sqz_32_32_1_32_31_coeffRegs (
     input logic clk,
     input logic rst_b,
     output logic signed [31:0] COEFF_0,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   // ------------------------------------------------------------------

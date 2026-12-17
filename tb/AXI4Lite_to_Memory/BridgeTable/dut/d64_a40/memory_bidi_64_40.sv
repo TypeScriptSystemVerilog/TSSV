@@ -3,7 +3,18 @@
 `ifndef DEF__memory_bidi_64_40__
 `define DEF__memory_bidi_64_40__
 
-interface memory_bidi_64_40;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 40
+// DATA_WIDTH = 64
+// type = bidi
+// ------------------------------------------------------------------
+package memory_bidi_64_40;
+endpackage
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface memory_bidi_64_40_intf;
 
   logic [39:0] ADDR;
   logic [63:0] DATA_WR;
@@ -36,5 +47,6 @@ interface memory_bidi_64_40;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__memory_bidi_64_40__

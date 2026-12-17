@@ -3,7 +3,17 @@
 `ifndef DEF__APB_16_32__
 `define DEF__APB_16_32__
 
-interface APB_16_32;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 16
+// DATA_WIDTH = 32
+// ------------------------------------------------------------------
+package APB_16_32;
+endpackage
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface APB_16_32_intf;
 
   logic PCLK;
   logic PRESETn;
@@ -48,5 +58,6 @@ interface APB_16_32;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__APB_16_32__

@@ -9,10 +9,10 @@
 `endif //USE_INCLUDES
 
 module axiComponent (
-    AXI_8_53_1024_8_withQOS_noREGION.inward  Init1,
-    AXI_8_53_1024_8_withQOS_noREGION.inward  Init0,
-    AXI_8_53_1024_8_withQOS_noREGION.outward Targ1,
-    AXI_8_53_1024_8_withQOS_noREGION.outward Targ0
+    AXI_8_53_1024_8_withQOS_noREGION_intf.inward  Init1,
+    AXI_8_53_1024_8_withQOS_noREGION_intf.inward  Init0,
+    AXI_8_53_1024_8_withQOS_noREGION_intf.outward Targ1,
+    AXI_8_53_1024_8_withQOS_noREGION_intf.outward Targ0
 );
 
   // ------------------------------------------------------------------

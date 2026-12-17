@@ -3,7 +3,23 @@
 `ifndef DEF__AXI_8_53_1024_8_withQOS_noREGION__
 `define DEF__AXI_8_53_1024_8_withQOS_noREGION__
 
-interface AXI_8_53_1024_8_withQOS_noREGION;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 53
+// DATA_WIDTH = 1024
+// ID_WIDTH = 8
+// QOS = withQOS
+// REGION = noREGION
+// USER_WIDTH = 8
+// ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
+package AXI_8_53_1024_8_withQOS_noREGION;
+endpackage
+/* verilator lint_on TIMESCALEMOD */
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface AXI_8_53_1024_8_withQOS_noREGION_intf;
 
   logic ACLK;
   logic ACLKEN;
@@ -153,5 +169,6 @@ interface AXI_8_53_1024_8_withQOS_noREGION;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__AXI_8_53_1024_8_withQOS_noREGION__

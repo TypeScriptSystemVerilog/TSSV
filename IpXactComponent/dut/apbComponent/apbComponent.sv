@@ -9,10 +9,10 @@
 `endif //USE_INCLUDES
 
 module apbComponent (
-    APB_53_1024.inward  Init1,
-    APB_53_1024.inward  Init0,
-    APB_53_1024.outward Targ1,
-    APB_53_1024.outward Targ0
+    APB_53_1024_intf.inward  Init1,
+    APB_53_1024_intf.inward  Init0,
+    APB_53_1024_intf.outward Targ1,
+    APB_53_1024_intf.outward Targ0
 );
 
   // ------------------------------------------------------------------

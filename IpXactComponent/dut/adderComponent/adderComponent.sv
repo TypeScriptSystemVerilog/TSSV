@@ -9,7 +9,7 @@
 `endif //USE_INCLUDES
 
 module adderComponent (
-    APB_16_32.inward Init0
+    APB_16_32_intf.inward Init0
 );
 
   // ------------------------------------------------------------------

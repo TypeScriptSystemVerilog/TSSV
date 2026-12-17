@@ -191,7 +191,7 @@ module axiComponent_lint_top (
   output logic [3:0] Targ0_ARQOS,
   output logic [3:0] Targ0_AWQOS
 );
-  AXI_8_53_1024_8_withQOS_noREGION Init1_bus ();
+  AXI_8_53_1024_8_withQOS_noREGION_intf Init1_bus ();
   assign Init1_ACLK = Init1_bus.ACLK;
   assign Init1_ACLKEN = Init1_bus.ACLKEN;
   assign Init1_ARESETn = Init1_bus.ARESETn;
@@ -238,7 +238,7 @@ module axiComponent_lint_top (
   assign Init1_RUSER = Init1_bus.RUSER;
   assign Init1_bus.ARQOS = Init1_ARQOS;
   assign Init1_bus.AWQOS = Init1_AWQOS;
-  AXI_8_53_1024_8_withQOS_noREGION Init0_bus ();
+  AXI_8_53_1024_8_withQOS_noREGION_intf Init0_bus ();
   assign Init0_ACLK = Init0_bus.ACLK;
   assign Init0_ACLKEN = Init0_bus.ACLKEN;
   assign Init0_ARESETn = Init0_bus.ARESETn;
@@ -285,7 +285,7 @@ module axiComponent_lint_top (
   assign Init0_RUSER = Init0_bus.RUSER;
   assign Init0_bus.ARQOS = Init0_ARQOS;
   assign Init0_bus.AWQOS = Init0_AWQOS;
-  AXI_8_53_1024_8_withQOS_noREGION Targ1_bus ();
+  AXI_8_53_1024_8_withQOS_noREGION_intf Targ1_bus ();
   assign Targ1_bus.ACLK = Targ1_ACLK;
   assign Targ1_bus.ACLKEN = Targ1_ACLKEN;
   assign Targ1_bus.ARESETn = Targ1_ARESETn;
@@ -332,7 +332,7 @@ module axiComponent_lint_top (
   assign Targ1_bus.RUSER = Targ1_RUSER;
   assign Targ1_ARQOS = Targ1_bus.ARQOS;
   assign Targ1_AWQOS = Targ1_bus.AWQOS;
-  AXI_8_53_1024_8_withQOS_noREGION Targ0_bus ();
+  AXI_8_53_1024_8_withQOS_noREGION_intf Targ0_bus ();
   assign Targ0_bus.ACLK = Targ0_ACLK;
   assign Targ0_bus.ACLKEN = Targ0_ACLKEN;
   assign Targ0_bus.ARESETn = Targ0_ARESETn;
