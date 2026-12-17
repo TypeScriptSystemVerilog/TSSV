@@ -33,15 +33,16 @@ Ports are derived entirely from the IP-XACT XML at elaboration time. The module 
 1. The XML file is parsed using `fast-xml-parser` to extract the `busInterface` definitions, their parameters, and the width of each port of the component's model (`<model><ports>`).
 2. Each bus interface's `busType` attribute is matched against a static `knownInterfaces` registry that maps IP-XACT bus type URIs to TSSV interface classes (e.g. `tssv/lib/interfaces/AMBA/AMBA3/APB/…` → `amba.APB`).
 3. The matching TSSV `Interface` is instantiated with its role (`inward` for `Init*`, `outward` for `Targ*`) and the interface's parameters from the XML, and added to the module via `addInterface`.
-4. `addSystemVerilogSubmodule` instantiates the SV file's module as `u_ip`. Each port the XML maps to a bus signal is bound to that signal (`<interface>.<signal>`), and every other input is tied off, as below. No port is bound by name (`autoBind` is off).
+4. `addSystemVerilogSubmodule` instantiates the SV file's module as `u_ip`. Each port the XML maps to a bus signal is bound to that signal (`<interface>.<signal>`), and every other input, and every bus output the XML maps to no port, is tied off, as below. No port is bound by name (`autoBind` is off).
 
 ### Ports the XML doesn't connect
 
 - **An input of the SV module that the XML maps to no bus signal** (`tm` in both samples) is tied to 0. The constant takes the port's width from the XML's `<model><ports>`, and a comment in the wrapper lists the tied inputs.
 - **A bus input that no port reads** is read into `unused_bus_inputs`, a signal that nothing uses. A `lint_off UNUSEDSIGNAL` waiver covers that one declaration (LINT-3). This happens for two reasons:
   - the XML maps the signal to no port, like `PCLKEN` in the APB sample, or `WUSER` on the AXI sample's `Init*` interfaces;
-  - the XML maps the signal to a port that another interface's signal already drives, like the clock and reset that several interfaces share (`node0_pclk`, `noc_prstn`). A port takes one binding, the one from the last interface the XML lists, so the other interfaces' clock and reset go unread.
-- **A bus output that no port drives** is left undriven: `WUSER` on the AXI sample's `Targ*` interfaces. So are `ACLK`, `ACLKEN` and `ARESETn` on its `Init*` interfaces: the AMBA3 `AXI` class makes them outputs of an `inward` port ([#174](https://github.com/TypeScriptSystemVerilog/TSSV/issues/174)), and tying them to 0 would drive a clock. Bus outputs get tied to 0 once #174 is fixed. Lint doesn't report these signals. It checks an interface signal across all instances of the interface, and each one is driven on another instance.
+  - the XML maps the signal to a port that another interface's signal already drives, like the clock and reset that several interfaces share (`node0_pclk` and `noc_prstn` in the APB sample, `node0_aclk` and `noc_arstn` in the AXI one). A port takes one binding, the one from the last interface the XML lists, so the other interfaces' clock and reset go unread.
+- **A bus output that the XML maps to no port** is tied to 0, under a comment in the wrapper: `WUSER` on the AXI sample's `Targ*` interfaces. No clock or reset is tied off this way, because an AMBA bus's clock, clock enable and reset are inputs of both modports.
+- **A bus output mapped to a port that another bus signal takes as well** is left undriven. The port takes one binding, as above, and 0 isn't the value the XML gives the other signal. No sample has one. Lint doesn't report it: it checks an interface signal across all instances of the interface, and the signal may be driven on another one.
 - **An output of the SV module that the XML maps to no bus signal** is left unconnected. Neither sample has one.
 
 ### Errors
@@ -243,7 +244,7 @@ Each IP port is bound to the bus signal its port map names. The adder has no por
 
 | Import | Source |
 |---|---|
-| `Module`, `Sig`, `TSSVParameters`, `absolutePath` | `tssv/lib/core/TSSV` |
+| `Module`, `Expr`, `Sig`, `NamedParameters`, `absolutePath` | `tssv/lib/core/TSSV` |
 | `parseSVModules`, `selectSVModule` | `tssv/lib/core/SVModuleHeader` |
 | AMBA interface classes (`amba.*`) | `tssv/lib/interfaces/AMBA/…` |
 | `fast-xml-parser` | npm dependency |
@@ -269,6 +270,7 @@ Each is instantiated as in the example. For each component, the script writes on
 |---|---|
 | Every sample | The wrapper lints clean with `-Wall`, through the lint wrapper: `npm run check:generated-sv` |
 | Unmapped input | In the AXI and APB samples, `tm` is bound to a 0 constant |
+| Unmapped bus output | `WUSER` of the AXI sample's `Targ0` and `Targ1` is assigned 0, and no other bus output of any sample is |
 | One of each | The adder's XML has a single bus interface, port map list and parameter list, which the XML parser returns as an object rather than an array |
 | Port width | The AXI sample, with `Init0_Ar_Len` widened to 8 bits in `<model><ports>`, throws |
 | Unknown bus type | The AXI sample, with its first bus type renamed, throws |
