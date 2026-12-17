@@ -1,6 +1,7 @@
-# Helpers for the rtl branch scripts, sourced by scripts/rtl-reviewed and scripts/rtl-update
-# (doc/process/issue-workflow.md §5, "Showing the generated SV"). They take a git directory as their
-# first argument, usually sv-examples/, and print their result. They need git, and gh for reviews.
+# Helpers for the rtl branch scripts, sourced by scripts/rtl-pr, rtl-reviewed and rtl-update
+# (doc/process/issue-workflow.md §5, "Showing the generated SV"). Most take a git directory as their
+# first argument, usually sv-examples/, and print their result. They need git, and gh for PRs and
+# reviews.
 #
 # tssv-noc has a file of the same name; keep the two in step. tssv-noc's also records the TSSV
 # commit each rtl/main commit was generated with, and chooses the TSSV a PR is checked with.
@@ -10,6 +11,46 @@ RTL_DUT=':(glob)**/dut/**'
 
 # rtl_issue_of <branch>: the issue a branch named <type>/<N>-<slug> is for, or nothing
 rtl_issue_of() { sed -n 's#^[^/]*/\([0-9]\+\)-.*#\1#p' <<<"$1"; }
+
+# rtl_base <git dir> <repo> <base branch>: the rtl branch that a PR into <base branch> compares
+# its DUT RTL with, and the PRs below it in its stack that the choice skips. It walks down the
+# stack from <base branch>, from each branch to the base of that branch's open PR, and takes the
+# rtl/<P> of the first branch whose issue has one on origin, or rtl/main when the walk reaches
+# main. Prints that rtl branch, then a line for each branch skipped, from the top down: "<PR>
+# <branch>", or "- <branch>" when the branch has no open PR (or the walk comes back to it), which
+# ends the walk at rtl/main. <git dir> needs origin's rtl branches fetched. scripts/test-rtl-base
+# tests it, through scripts/rtl-pr and scripts/rtl-reviewed.
+rtl_base() {
+  local dir=$1 repo=$2 b=$3 p out pr next seen=" " skipped=""
+  while [ "$b" != main ]; do
+    p=$(rtl_issue_of "$b")
+    if [ -n "$p" ] && git -C "$dir" rev-parse -q --verify "origin/rtl/$p" >/dev/null; then
+      printf 'rtl/%s\n%s' "$p" "$skipped"
+      return 0
+    fi
+    out=""
+    case "$seen" in
+      *" $b "*) ;;
+      *) out=$(gh pr list --repo "$repo" --head "$b" --state open --json number,baseRefName \
+                 --jq '.[0] | select(. != null) | "\(.number) \(.baseRefName)"') || return 2 ;;
+    esac
+    seen="$seen$b "
+    read -r pr next <<<"$out"
+    skipped="$skipped${pr:--} $b"$'\n'
+    [ -n "$pr" ] || break
+    b=$next
+  done
+  printf 'rtl/main\n%s' "$skipped"
+}
+
+# rtl_check <repo> <PR> <check name>: the state of that check on the PR's head: SUCCESS, or
+# another conclusion such as FAILURE, from its newest run; PENDING while a run hasn't finished;
+# MISSING when it has no run
+rtl_check() {
+  gh pr view "$2" --repo "$1" --json statusCheckRollup --jq "[.statusCheckRollup[] | select(.name == \"$3\")]
+    | if length == 0 then \"MISSING\" elif any(.status != \"COMPLETED\") then \"PENDING\"
+      else sort_by(.startedAt) | last | .conclusion end"
+}
 
 # rtl_provenance <git dir> <ref>: the main commit that <ref> was generated from, from the
 # Generated-from: trailer of the newest commit that has one. A merge made by hand has none, so the

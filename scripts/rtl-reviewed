@@ -15,7 +15,8 @@ Usage: scripts/rtl-reviewed <generator PR number>
 Run it after regenerating sv-examples/ for the generator PR (scripts/gen-sv --clean
 on its merge commit), with sv-examples/ a checkout of this repo on any rtl branch. It passes (exit 0) when either:
   - the regenerated DUT files are the same as rtl/main's (or, for a PR stacked on
-    another issue's branch, that issue's rtl/<P>): the PR changes no DUT RTL; or
+    other PRs, the rtl/<P> of the nearest PR below it whose issue has one, as
+    scripts/rtl-pr chooses it): the PR changes no DUT RTL; or
   - the open RTL PR from rtl/<N> holds exactly the regenerated DUT files at its
     head, and someone approved a commit whose own change has the head's
     fingerprint (scripts/rtl-own-change), with no request for changes since.
@@ -59,11 +60,10 @@ IFS=$'\t' read -r head_ref base_ref < <(gh pr view "$pr" --repo "$REPO" --json h
 n=$(rtl_issue_of "$head_ref")
 git -C "$SV" fetch -q --no-tags origin '+refs/heads/rtl/*:refs/remotes/origin/rtl/*'
 
-rtlbase=rtl/main
-p=$(rtl_issue_of "$base_ref")
-if [ "$base_ref" != main ] && [ -n "$p" ] && git -C "$SV" rev-parse -q --verify "origin/rtl/$p" >/dev/null; then
-  rtlbase=rtl/$p
-fi
+# The rtl branch to compare with, as scripts/rtl-pr chooses it: the rtl/<P> of the nearest PR below
+# this one in its stack whose issue has one, or rtl/main
+walk=$(rtl_base "$SV" "$REPO" "$base_ref")
+rtlbase=${walk%%$'\n'*}
 
 listing() { sed 's/^/    /' | head -10; }
 rtl_json=""
@@ -84,7 +84,7 @@ fi
 if [ -z "$rtl_json" ]; then
   read -r M < <(rtl_provenance "$SV" "origin/$rtlbase") || true
   verdict 1 "#$pr changes $changed generated DUT files, and has no open RTL PR" \
-"Run \`scripts/rtl-pr\` in its worktree to open one (\`rtl/${n:-<N>}\` into \`rtl/main\`). The files that differ from \`$rtlbase\`, the first ten:
+"Run \`scripts/rtl-pr\` in its worktree to open one (\`rtl/${n:-<N>}\` into \`$rtlbase\`). The files that differ from \`$rtlbase\`, the first ten:
 
 $(git -C "$SV" diff --name-status "origin/$rtlbase" "$tree" -- "$RTL_DUT" | listing)
 
