@@ -14,14 +14,14 @@
  *         interface
  * Test 4: ports and local bundles, one declared in a view among them, name `<NAME>_intf`, and
  *         each module includes `<NAME>.sv`
- * Test 5: in a run that imports an SV file that sets a `timescale, the package sits inside a
- *         TIMESCALEMOD waiver with its reason, and in a run without one it doesn't
+ * Test 5: the package always sits inside a TIMESCALEMOD waiver with its reason, in a run that
+ *         imports an SV file that sets a `timescale and in one that doesn't (#297 item 14)
  * Test 6: Verilator lints both designs clean under -Wall, and the file of the interface with no
  *         signals beside a module; with the TIMESCALEMOD waiver taken out, the second design fails
  *         on it
  * Test 7: an interface with no constants and no types writes no package (#290): with signals,
  *         only its SV interface, still `<NAME>_intf`, in a DECLFILENAME waiver that names the file
- *         after the interface; and no TIMESCALEMOD waiver in a run that imports a timescale.
+ *         after the interface; and no TIMESCALEMOD waiver, even in a run that imports a timescale.
  *         One with types and no constants writes its package
  * Test 8: Verilator lints a design with a no-package interface under -Wall, with and without the
  *         timescaled import
@@ -29,11 +29,17 @@
  *         it: as a local bundle, in a view, as an interface port, and as an interface port of a
  *         module with noInterfacePorts, with constants or without. Its constants stay reachable
  *         through usePackage() (Test 3)
+ * Test 10: Verilator lints clean, under -Wall, the three cases where a run can't see the file that
+ *         sets a timescale (#297 item 14): the importing module is in `omit`; a second run without
+ *         the import writes the same interface into the same folder; and the import gets its
+ *         timescale from an `include
+ * Test 11: a module's port, signal, interface instance or submodule instance named like a package
+ *         that the run writes throws, naming the module, the name and the interface (#297 item 17)
  */
 import { Interface, Module, Expr, TSSV_ROOT, type NamedParameters } from 'tssv/lib/core/TSSV'
 import { Enum } from 'tssv/lib/core/Types'
 import { emittedFiles } from 'tssv/test/models/emitted'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { spawnSync } from 'child_process'
@@ -92,18 +98,20 @@ function snk (): Module {
   return m
 }
 
-// Top, and with `timescaled` an imported submodule from a file that sets a `timescale
-function top (name: string, timescaled?: string): Module {
+// Top, and with `timescaled` an imported submodule from a file that sets a `timescale, or with
+// `importer` a submodule that imports it, in the same place
+function top (name: string, timescaled?: string, importer?: Module): Module {
   const m = new Module({ name }, {
     valid: { direction: 'input' },
     data: { direction: 'input', width: 8 },
     out_valid: { direction: 'output' },
     out_data: { direction: 'output', width: 8 },
-    ...(timescaled !== undefined ? { buf_q: { direction: 'output', width: 8 } } : {})
+    ...(timescaled !== undefined || importer !== undefined ? { buf_q: { direction: 'output', width: 8 } } : {})
   })
   if (timescaled !== undefined) {
     m.addSystemVerilogSubmodule('u_buf', timescaled, {}, { d: 'data', q: 'buf_q' }, false, { moduleName: 'ts_buf' })
   }
+  if (importer !== undefined) m.addSubmodule('u_buf', importer, { d: 'data', q: 'buf_q' }, false)
   m.addInterface('b', new PacketBus(BUS))
   m.addSubmodule('u_src', src(), { valid: 'valid', data: 'data', bus: 'b' }, false)
   m.addSubmodule('u_snk', snk(), { bus: 'b', valid_q: 'out_valid', data_q: 'out_data' }, false)
@@ -143,20 +151,24 @@ try {
   const got = lines(pkt)
   const guard = got.indexOf('`ifndef DEF__pkt__')
   const RULE = '// ------------------------------------------------------------------'
+  // The package's waiver for a timescale, around it always (#297 item 14)
+  const TIMESCALE_OFF = '/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)'
   // The package's constants, in their waiver (#262)
   const CONSTANTS = [
     '/* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)',
-    'localparam int unsigned dataWidth = 8;',
-    'localparam int unsigned depth = 4;',
+    'localparam longint dataWidth = 8;',
+    'localparam longint depth = 4;',
     '/* verilator lint_on UNUSEDPARAM */'
   ]
   const expected = [
     '`ifndef DEF__pkt__',
     '`define DEF__pkt__',
     RULE, '// Parameters', RULE, '// dataWidth = 8', '// depth = 4', RULE,
+    TIMESCALE_OFF,
     'package pkt;',
     ...CONSTANTS,
     'endpackage',
+    '/* verilator lint_on TIMESCALEMOD */',
     '/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)',
     'interface pkt_intf;'
   ]
@@ -200,15 +212,10 @@ try {
   const out = join(scratch, 'timescaled')
   top('TopT', timescaled).writeSystemVerilogFiles(out)
   const pktT = readFileSync(join(out, 'pkt.sv'), 'utf8')
+  const waived = [TIMESCALE_OFF, 'package pkt;', ...CONSTANTS, 'endpackage', '/* verilator lint_on TIMESCALEMOD */'].join('\n')
   check('Test 5: with an imported file that sets a timescale, the package sits inside a TIMESCALEMOD waiver',
-    lines(pktT).join('\n').includes([
-      '/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)',
-      'package pkt;',
-      ...CONSTANTS,
-      'endpackage',
-      '/* verilator lint_on TIMESCALEMOD */'
-    ].join('\n')), pktT)
-  check('Test 5: without one, there is no TIMESCALEMOD waiver', !pkt.includes('TIMESCALEMOD'), pkt)
+    lines(pktT).join('\n').includes(waived), pktT)
+  check('Test 5: without one, the package sits inside the same waiver', lines(pkt).join('\n').includes(waived), pkt)
 
   // ---- Test 6: Verilator -------------------------------------------------------------------------
   const verilator = spawnSync('verilator', ['--version'], { encoding: 'utf8' }).status === 0
@@ -261,7 +268,7 @@ try {
   const wiresOut = join(scratch, 'wiresTimescaled')
   wiresTop('WiresTopT', timescaled).writeSystemVerilogFiles(wiresOut)
   const wiresT = readFileSync(join(wiresOut, 'wires.sv'), 'utf8')
-  check('Test 7: in a run that imports a timescale, a file with no package has no TIMESCALEMOD waiver',
+  check('Test 7: a file with no package has no TIMESCALEMOD waiver, even in a run that imports a timescale',
     !wiresT.includes('TIMESCALEMOD') && !/\bpackage\b/.test(wiresT), wiresT)
 
   // ---- Test 8: Verilator, with no package --------------------------------------------------------
@@ -291,6 +298,54 @@ try {
     m.setNoInterfacePorts()
     m.addInterface('p', new Interface('consts', { width: 8 }, 'inward'))
   }, 'consts_8')
+
+  // ---- Test 10: the cases where a run can't see the timescale (#297 item 14) ------------------------
+  // Each run's top includes pkt.sv before the file that sets the timescale, so without the waiver
+  // Verilator flags the package; the modules after that file take its timescale
+  if (verilator) {
+    // 1. The module that imports the timescaled file is in omit, so the run never reads that file.
+    // Mid's own run, which writes no pkt.sv, writes Mid.sv and the import beside it
+    const mid = new Module({ name: 'Mid' }, { d: { direction: 'input', width: 8 }, q: { direction: 'output', width: 8 } })
+    mid.addSystemVerilogSubmodule('u_buf', timescaled, {}, { d: 'd', q: 'q' }, false, { moduleName: 'ts_buf' })
+    const withMid = top('TopO', undefined, mid)
+    const omitDir = join(scratch, 'omitted')
+    mid.writeSystemVerilogFiles(omitDir)
+    withMid.writeSystemVerilogFiles(omitDir, { omit: [mid] })
+    const o = lint(omitDir, 'TopO')
+    check('Test 10: with the importing module in omit, the design lints clean', o.ok, o.out)
+    // 2. A second run without the import writes the same interface into the same folder
+    const rerunDir = join(scratch, 'rerun')
+    top('TopT', timescaled).writeSystemVerilogFiles(rerunDir)
+    top('Top').writeSystemVerilogFiles(rerunDir)
+    const r = lint(rerunDir, 'TopT')
+    check('Test 10: after a second run without the import, the first run\'s design lints clean', r.ok, r.out)
+    // 3. The imported file takes its timescale from an `include
+    const incDir = join(scratch, 'inc')
+    mkdirSync(incDir, { recursive: true })
+    writeFileSync(join(incDir, 'ts_def.svh'), '`timescale 1ns / 1ps\n')
+    const included = join(incDir, 'ts_buf.sv')
+    writeFileSync(included, '`include "ts_def.svh"\nmodule ts_buf (\n  input logic [7:0] d,\n  output logic [7:0] q\n);\n  assign q = d;\nendmodule\n')
+    const incOut = join(scratch, 'included')
+    top('TopI', included).writeSystemVerilogFiles(incOut)
+    const i = lint(incOut, 'TopI', [`+incdir+${incDir}`])
+    check('Test 10: with the timescale from an `include in the import, the design lints clean', i.ok, i.out)
+  }
+
+  // ---- Test 11: a name that would hide a package (#297 item 17) ---------------------------------------
+  const hiding: Array<[string, (m: Module) => void]> = [
+    ['port', m => { (m as unknown as { IOs: Record<string, { direction: string }> }).IOs.pkt = { direction: 'input' } }],
+    ['signal', m => { m.addSignal('pkt', {}) }],
+    ['interface instance', m => { m.addInterface('pkt', new PacketBus(BUS)) }],
+    ['submodule instance', m => { m.addSignal('pv', {}); m.addSignal('pd', { width: 8 }); m.addSubmodule('pkt', snk(), { bus: 'b', valid_q: 'pv', data_q: 'pd' }, false) }]
+  ]
+  for (const [what, add] of hiding) {
+    const m = top(`Hides_${what.replace(' ', '_')}`)
+    add(m)
+    const msg = thrown(() => emittedFiles(m))
+    check(`Test 11: ${what.startsWith('i') ? 'an' : 'a'} ${what} named like the package throws`,
+      msg.startsWith(`writeSystemVerilogFiles: module ${m.name}'s ${what} pkt has the name of package pkt, which this run writes for interface pkt.`) &&
+      msg.includes(`Rename the ${what}, or give the interface another name`), msg === '' ? 'did not throw' : msg)
+  }
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }

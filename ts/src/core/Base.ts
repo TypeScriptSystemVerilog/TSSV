@@ -27,10 +27,78 @@ ACC extends number = never> = ARR['length'] extends END
   ? ACC | START | END
   : IntRange<START, END, [...ARR, 1], ARR[START] extends undefined ? ACC : ACC | ARR['length']>
 
+/**
+ * A bit pattern of a fixed width: a parameter whose localparam is `logic [width-1:0]`, or
+ * `logic signed [width-1:0]` (types-and-blasted-ports spec §4.3). For a value wider than a
+ * `longint`, the type of every other whole number and bigint, or one whose width is part of what it
+ * means, such as an LFSR's seed. A class's parameters interface declares such a parameter as `Bits`,
+ * so the caller makes one: `new Bits(16, 0xace1n)`, or `Bits.from(0xace1n)` for the narrowest.
+ * A derived module name holds its value, as it would a bigint's.
+ */
+export class Bits {
+  /** the width in bits, 1 or more */
+  readonly width: number
+  /** the value: 0 to 2^width − 1, or −2^(width−1) to 2^(width−1) − 1 if {@link Bits.signed} */
+  readonly value: bigint
+  /** whether the localparam is `logic signed [width-1:0]` */
+  readonly signed: boolean
+
+  /**
+   * @param width the width in bits, a whole number from 1 up
+   * @param value the value, which fits in `width` bits, as two's complement if `opts.signed`
+   * @param opts.signed write it as `logic signed [width-1:0]`; default false
+   * @throws `Bits: ...` for a width that isn't a whole number from 1 up, or a value that isn't
+   * whole or doesn't fit
+   */
+  constructor (width: number | bigint, value: number | bigint, opts?: { signed?: boolean }) {
+    const w = Number(width)
+    if (!Number.isInteger(w) || w < 1) throw Error(`Bits: the width must be a whole number from 1 up, got ${String(width)}`)
+    if (typeof value === 'number' && !Number.isInteger(value)) throw Error(`Bits: the value must be a whole number, got ${value}`)
+    const v = BigInt(value)
+    const signed = opts?.signed === true
+    const lo = signed ? -(1n << BigInt(w - 1)) : 0n
+    const hi = signed ? (1n << BigInt(w - 1)) - 1n : (1n << BigInt(w)) - 1n
+    if (v < lo || v > hi) {
+      throw Error(`Bits: ${v} doesn't fit in ${w} ${signed ? 'signed ' : ''}bit${w === 1 ? '' : 's'}, which hold ${lo} to ${hi}`)
+    }
+    this.width = w
+    this.value = v
+    this.signed = signed
+  }
+
+  /**
+   * The narrowest `Bits` that holds `value`: its bit length, plus a sign bit if `opts.signed`, and
+   * at least 1. `Bits.from(0xace1n)` is 16 bits wide, and `Bits.from(-5n, { signed: true })` 4.
+   * @throws `Bits: ...` for a value that isn't whole, or a negative one without `opts.signed`
+   */
+  static from (value: number | bigint, opts?: { signed?: boolean }): Bits {
+    if (typeof value === 'number' && !Number.isInteger(value)) throw Error(`Bits: the value must be a whole number, got ${value}`)
+    const v = BigInt(value)
+    const signed = opts?.signed === true
+    if (v < 0n && !signed) throw Error(`Bits: ${v} is negative, so it needs { signed: true }`)
+    const magnitude = v < 0n ? -v - 1n : v
+    const bits = magnitude === 0n ? 0 : magnitude.toString(2).length
+    return new Bits(Math.max(1, bits + (signed ? 1 : 0)), v, opts)
+  }
+
+  /**
+   * The value as an SV literal of its width: hex for an unsigned one, `16'hace1`, and for a signed
+   * one `16'sh7`, or `-16'sd5` if it is negative. The most negative signed value is written in hex,
+   * `16'sh8000`, since its magnitude doesn't fit the width.
+   */
+  literal (): string {
+    const w = this.width
+    if (!this.signed) return `${w}'h${this.value.toString(16)}`
+    if (this.value >= 0n) return `${w}'sh${this.value.toString(16)}`
+    if (this.value === -(1n << BigInt(w - 1))) return `${w}'sh${(1n << BigInt(w - 1)).toString(16)}`
+    return `-${w}'sd${-this.value}`
+  }
+}
+
 /** A value a module parameter can take: an entry of {@link TSSVParameters} */
 export type ParameterValue =
   string | boolean | bigint | IntRange<number, number> | bigint[] | string[] |
-  Array<IntRange<number, number>> |
+  Array<IntRange<number, number>> | Bits |
   object
 
 /**
@@ -496,8 +564,9 @@ export class Interface {
   /**
    * The parameters the class writes as constants in its package beyond the default, and those it
    * leaves out, as {@link Module.localparams} does for a module's localparams
-   * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
-   * bigint or a boolean is written, and no other; `name` never is. A subclass inherits it.
+   * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number or a
+   * bigint is written as a `longint`, a {@link Bits} as `logic [width-1:0]`, and a boolean as `bit`,
+   * and no other; `name` never is. A subclass inherits it.
    */
   static localparams?: LocalparamRequest
   /** @internal where this interface came from, for its generated file's file header */
@@ -688,6 +757,7 @@ function writesSVInterface (intf: Interface): boolean {
  * so the text is deterministic.
  */
 function formatParameterValue (v: ParameterValue): string {
+  if (v instanceof Bits) return v.literal()
   if (typeof v === 'bigint') return v.toString() + 'n'
   if (typeof v === 'string' || typeof v === 'number') return String(v)
 
@@ -739,7 +809,7 @@ function parameterCommentLines (params: NamedParameters, opts?: { prefix?: strin
 
       // Avoid recursing into arrays; those format inline.
       const isPlainObject =
-        typeof val === 'object' && val !== null && !Array.isArray(val)
+        typeof val === 'object' && val !== null && !Array.isArray(val) && !(val instanceof Bits)
 
       if (isPlainObject) {
         walk(val as Record<string, ParameterValue | undefined>, [...path, key])
@@ -773,70 +843,72 @@ function formatParametersAsVerilogComment (lines: string): string {
 /**
  * What a class asks of its localparams beyond the default, as {@link Module.localparams} sets it
  * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
- * bigint or a boolean is written, and no other.
+ * bigint, a {@link Bits} or a boolean is written, and no other.
  */
 export interface LocalparamRequest {
-  /**
-   * parameters written that aren't by default: a string, an array of numbers or bigints, or a
-   * number that isn't whole, which is written as `real`
-   */
+  /** parameters written that aren't by default: a string, or an array of whole numbers and bigints */
   add?: readonly string[]
-  /** parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) */
+  /**
+   * parameters left out, such as one whose name clashes with a port's, or a number that isn't
+   * whole, which no localparam holds (`omit` wins over `add`)
+   */
   omit?: readonly string[]
 }
 
 /** A localparam: the parameter's name, and its declaration, `localparam <type> <name> = <value>;` */
 interface Localparam { name: string, declaration: string }
 
+/** The range of a `longint`, the type of every whole-number and bigint localparam */
+const LONGINT_MIN = -(1n << 63n)
+const LONGINT_MAX = (1n << 63n) - 1n
+
 /**
- * The SV type of an integer constant that holds every value in `values`, and the literal of one
- * value in it. A constant has no width of its own, only a value, so it takes the smallest of 32
- * bits, 64 bits or a multiple of 64 that holds the values (types-and-blasted-ports spec §4.3):
- * `int unsigned`, or `int` if a value is negative; `longint unsigned` or `longint` past 32 bits;
- * `logic [N-1:0]` or `logic signed [N-1:0]` past 64. Text that uses it narrower casts it.
+ * A `longint` value as an SV literal: in plain decimal if it fits an unsized literal, which is 32
+ * bits and signed, and sized otherwise, `64'sd81985529216486895` or `-64'sd2147483648`, so that no
+ * literal overflows 32 bits (types-and-blasted-ports spec §4.3). The most negative `longint` is
+ * written in hex, since its magnitude doesn't fit 64 signed bits.
  */
-function integerConstantType (values: readonly bigint[]): { type: string, literal: (v: bigint) => string } {
-  const signed = values.some(v => v < 0n)
-  // the bits each value needs as two's complement if any is negative, else as unsigned
-  const bits = Math.max(...values.map(v => (v < 0n ? -v - 1n : v).toString(2).length + (signed ? 1 : 0)))
-  if (bits <= 32) return { type: signed ? 'int' : 'int unsigned', literal: v => v.toString() }
-  if (bits <= 64 && !signed) return { type: 'longint unsigned', literal: v => `64'h${v.toString(16)}` }
-  if (bits <= 64) return { type: 'longint', literal: v => v < 0n ? `-64'sd${-v}` : `64'sd${v}` }
-  const w = Math.ceil(bits / 64) * 64
-  return signed
-    ? { type: `logic signed [${w - 1}:0]`, literal: v => v < 0n ? `-${w}'sd${-v}` : `${w}'sd${v}` }
-    : { type: `logic [${w - 1}:0]`, literal: v => `${w}'h${v.toString(16)}` }
+function longintLiteral (v: bigint): string {
+  if (v > -(1n << 31n) && v < (1n << 31n)) return v.toString()
+  if (v === LONGINT_MIN) return "64'sh8000000000000000"
+  return v < 0n ? `-64'sd${-v}` : `64'sd${v}`
 }
 
 /**
  * The localparam declaration of parameter `name` with `value`, or undefined if the value isn't
  * written (types-and-blasted-ports spec §4.3):
- * - always, a whole number or a bigint, in the type {@link integerConstantType} gives it, and a
+ * - always, a whole number or a bigint, as `longint`, whatever its value, so that its sign never
+ *   follows its value; a {@link Bits}, as `logic [width-1:0]` or `logic signed [width-1:0]`; and a
  *   boolean, as `bit`;
- * - if `added`, also a string, as `string`; an array of whole numbers and bigints, as an unpacked
- *   array of the type that holds every element; and any other finite number, as `real`.
+ * - if `added`, also a string, as `string`, and an array of whole numbers and bigints, as an
+ *   unpacked array of `longint`.
  *
- * An object is never written.
- * @throws `<where>: parameter <name> ...` for an added value that can't be written: an object,
- * a string holding a quote, backslash or newline, a number that isn't finite, or an array that is
- * empty or holds anything but whole numbers and bigints
+ * An object is never written, and neither is a number that isn't whole: no localparam is `real`.
+ * @throws `<where>: parameter <name> ...` for a value that can't be written: a whole number or
+ * bigint outside `longint`, a number that isn't whole, or an added value that is an object, a
+ * string holding a quote, backslash or newline, or an array that is empty or holds anything but
+ * whole numbers and bigints in `longint`'s range
  */
 function localparamDeclaration (name: string, value: ParameterValue, added: boolean, where: string): string | undefined {
+  const refuse = (what: string): Error => Error(`${where}: parameter ${name} can't be written as a localparam: ${what}`)
   if (typeof value === 'boolean') return `localparam bit ${name} = 1'b${value ? 1 : 0};`
-  if (typeof value === 'bigint' || (typeof value === 'number' && Number.isInteger(value))) {
+  if (value instanceof Bits) return `localparam logic ${value.signed ? 'signed ' : ''}[${value.width - 1}:0] ${name} = ${value.literal()};`
+  if (typeof value === 'number' && !Number.isInteger(value)) {
+    throw refuse(`its value ${value} isn't a whole number, and no localparam is real. Leave it out with ` +
+      `static localparams = { omit: ['${name}'] } (types-and-blasted-ports spec §4.3)`)
+  }
+  if (typeof value === 'bigint' || typeof value === 'number') {
     const v = BigInt(value)
-    const { type, literal } = integerConstantType([v])
-    return `localparam ${type} ${name} = ${literal(v)};`
+    if (v < LONGINT_MIN || v > LONGINT_MAX) {
+      throw refuse(`its value ${v} doesn't fit a longint. Declare it as a Bits in the class's parameters, ` +
+        `or leave it out with static localparams = { omit: ['${name}'] } (types-and-blasted-ports spec §4.3)`)
+    }
+    return `localparam longint ${name} = ${longintLiteral(v)};`
   }
   if (!added) return undefined
-  const refuse = (what: string): Error => Error(`${where}: parameter ${name} can't be written as a localparam: ${what}`)
   if (typeof value === 'string') {
     if (/["\\\r\n]/.test(value)) throw refuse(`its value ${JSON.stringify(value)} holds a quote, backslash or newline`)
     return `localparam string ${name} = "${value}";`
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw refuse(`its value ${value} isn't finite`)
-    return `localparam real ${name} = ${value};`
   }
   if (Array.isArray(value)) {
     const items = value as unknown[]
@@ -845,8 +917,9 @@ function localparamDeclaration (name: string, value: ParameterValue, added: bool
       throw refuse('an array that holds anything but whole numbers and bigints')
     }
     const elements = items.map(e => BigInt(e as number | bigint))
-    const { type, literal } = integerConstantType(elements)
-    return `localparam ${type} ${name}[${elements.length}] = '{${elements.map(literal).join(', ')}};`
+    const outside = elements.find(e => e < LONGINT_MIN || e > LONGINT_MAX)
+    if (outside !== undefined) throw refuse(`its element ${outside} doesn't fit a longint`)
+    return `localparam longint ${name}[${elements.length}] = '{${elements.map(longintLiteral).join(', ')}};`
   }
   throw refuse('an object is never written')
 }
@@ -916,11 +989,13 @@ function localparamBlock (declarations: readonly string[]): string {
  * its file, and the SV interface isn't, so it sits inside a `DECLFILENAME` waiver, whose
  * justification says what the file is named after. Internal to emission:
  * `Module.writeSystemVerilogFiles()` writes it to the interface's own file.
- * @param waiveTimescale wrap the package, if there is one, in a `TIMESCALEMOD` waiver, for a run
- * that imports an SV file that sets a `` `timescale ``: Verilator flags a package compiled before
- * that file, which has no timescale, where it didn't flag an interface
+ *
+ * The package always sits inside a `TIMESCALEMOD` waiver. A package has no timescale, and
+ * Verilator flags one compiled before a file that sets a `` `timescale ``. Which files a build
+ * compiles, and in what order, isn't known here: one may come from a module that a run omits, from
+ * an `` `include ``, or from another run that writes into the same folder (LINT-3).
  */
-function interfaceSystemVerilog (intf: Interface, waiveTimescale = false): string {
+function interfaceSystemVerilog (intf: Interface): string {
   const name = intf.interfaceName()
   const paramComment = formatParametersAsVerilogComment(parameterCommentLines(intf.params))
   const constants = localparamBlock(packageConstants(intf).map(c => c.declaration))
@@ -929,14 +1004,11 @@ function interfaceSystemVerilog (intf: Interface, waiveTimescale = false): strin
   const contents = [constants, ...types].filter(part => part !== '').join('\n')
   let packageText = ''
   if (writesPackage(intf)) {
-    packageText = `package ${name};
+    packageText = `/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
+package ${name};
 ${contents}endpackage
+/* verilator lint_on TIMESCALEMOD */
 `
-    if (waiveTimescale) {
-      packageText = `/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
-${packageText}/* verilator lint_on TIMESCALEMOD */
-`
-    }
   }
   if (!writesSVInterface(intf)) return `${paramComment}${packageText}`
 
@@ -1095,10 +1167,11 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top
    * of its body, below the parameter comment, for its own body text and for hand-written SV such
    * as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an
-   * SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean
-   * is written, and no other; `name` never is. A class sets it once, as
-   * `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A
-   * module imported with {@link Module.addSystemVerilogSubmodule} writes none.
+   * SV `parameter`. By default each parameter whose value is a whole number or a bigint is written
+   * as a `longint`, a {@link Bits} as `logic [width-1:0]`, and a boolean as `bit`, and no other;
+   * `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`,
+   * and a subclass inherits it. A module imported with {@link Module.addSystemVerilogSubmodule}
+   * writes none.
    */
   static localparams?: LocalparamRequest
 
@@ -2085,6 +2158,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   // One parameter value's segment in a derived module name (doc/framework/concepts.md §2)
   private nameSegment (value: ParameterValue | undefined): string {
     if (value === undefined) return 'X'
+    // A Bits's segment is its value's, so a bigint parameter that becomes a Bits keeps its name
+    if (value instanceof Bits) return this.nameSegment(value.value)
     if (typeof value === 'boolean') return String(value)
     if (typeof value === 'bigint' || (typeof value === 'number' && Number.isInteger(value))) {
       const n = BigInt(value)
@@ -3696,10 +3771,6 @@ ${caseAssignments}
     // Each imported file's unit and text, by its guard: a file that several imports read is
     // written once, and two different files that would share a guard throw
     const imported = new Map<string, { unit: Unit, text: string }>()
-    // Whether an imported file sets a `timescale. Each interface's package then sits inside a
-    // TIMESCALEMOD waiver: compiled before that file, it has no timescale, and Verilator flags it.
-    // Called once every unit is known, when the files are generated
-    const importsTimescale = (): boolean => [...imported.values()].some(({ text }) => /^\s*`timescale\b/m.test(text))
     // The files of module m's import, each added once; returns their file names, in order
     const importFiles = (m: Module, usedBy: string): string[] => (m.importedFiles ?? []).map(({ path, text }) => {
       const guard = importGuard(path)
@@ -3746,16 +3817,19 @@ ${caseAssignments}
         visiting.push(name)
         const deps = intf.packageDependencies().map(d => visitInterface(d, `${where}, through the types of ${name}`, name))
         visiting.pop()
-        units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf, importsTimescale())), generatedHeader(name, intf.origin)), writesPackage: writesPackage(intf) })
+        units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)), writesPackage: writesPackage(intf) })
       }
       return `${name}.sv`
     }
     // The packages each module may name in its text: those of its interfaces and those it declares
     // with usePackage(), by module name
     const allowedPackages = new Map<string, Set<string>>()
+    // The modules written, each once
+    const modulesWritten: Module[] = []
     const visit = (m: Module, where: string, usedBy?: string): void => {
       m.portsFixed = true
       if (!meet(`module ${m.name}`, m, where)) return
+      modulesWritten.push(m)
       if (m.nullView !== undefined) nullViews.push(m)
       const submoduleFiles: string[] = []
       // A file reached only through views is included under the conditions of each view that
@@ -3818,6 +3892,25 @@ ${caseAssignments}
     if (unreached.length > 0) {
       throw Error(`writeSystemVerilogFiles: ${this.name} can't omit ${unreached.join(', ')}: it doesn't instantiate ` +
         `${unreached.length === 1 ? 'it' : 'them'}, directly or through a submodule`)
+    }
+    // A package's name is seen in every module compiled after it, so a port, signal or instance of
+    // that name hides it: Verilator's -Wall reports VARHIDDEN there, and a port of that name
+    // doesn't compile at all (types-and-blasted-ports spec §4.1)
+    const packageNames = new Set(units.filter(u => u.kind === 'interface' && u.writesPackage === true).map(u => u.name))
+    for (const m of modulesWritten) {
+      const declared: Array<[string, string]> = [
+        ...[...Object.keys(m.IOs), ...m.blastedPorts().map(b => b.name)].map((n): [string, string] => [n, 'port']),
+        ...Object.keys(m.signals).map((n): [string, string] => [n, 'signal']),
+        ...Object.keys(m.interfaces).map((n): [string, string] => [n, 'interface instance']),
+        ...Object.keys(m.submodules).map((n): [string, string] => [n, 'submodule instance'])
+      ]
+      for (const [n, what] of declared) {
+        if (!packageNames.has(n)) continue
+        throw Error(`writeSystemVerilogFiles: module ${m.name}'s ${what} ${n} has the name of package ${n}, which this run ` +
+          `writes for interface ${n}. Every module compiled after the package sees that name, so Verilator's -Wall reports ` +
+          `VARHIDDEN, and a port of that name doesn't compile. Rename the ${what}, or give the interface another name ` +
+          '(types-and-blasted-ports spec §4.1)')
+      }
     }
 
     const describe = (u: Unit): string =>
