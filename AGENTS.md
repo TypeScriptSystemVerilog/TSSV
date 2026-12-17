@@ -134,10 +134,10 @@ is the authoritative spec; this section is the operating procedure an agent foll
 7. **Hand off for merge — do not merge unilaterally.** Merging is the human's call. Report
    the PR as ready and wait. If a review asks for a change to a PR that has others stacked
    above it, the change goes in that PR or on top of the stack, whichever disrupts the stack
-   less (`doc/process/issue-workflow.md` §8, "A change asked for in review"). Merge with **Create a merge commit**, not squash or rebase: it
-   keeps each commit as it was reviewed, and a PR stacked on this one keeps showing only its
-   own commits (`doc/process/issue-workflow.md` §8, "Stacked PRs"). Once merged, confirm the
-   issue auto-closed via `Closes #`.
+   less (`doc/process/issue-workflow.md` §8, "A change asked for in review"). Merge with
+   **Create a merge commit**, not squash or rebase: it keeps each commit as it was reviewed, and
+   a PR stacked on this one keeps showing only its own commits (`doc/process/issue-workflow.md`
+   §8, "Stacked PRs"). Once merged, confirm the issue auto-closed via `Closes #`.
 
 ## Conventions
 
