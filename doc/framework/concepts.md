@@ -268,7 +268,7 @@ top of its body, below the parameter comment, so that its own body text can name
 - A string, an array of numbers, or a number that isn't whole, is written only if the class asks,
   and an object never is. `name` is never written. A class names the parameters to add or leave
   out once, as `static localparams = { add: ['mode'], omit: ['type'] }`
-  ([`Module.localparams`](../reference/Base.md#localparams)).
+  ([`Module.localparams`](../reference/Base.md#localparams-1)).
 - The localparams sit inside a `lint_off UNUSEDPARAM` waiver, since the module may name only
   some of them (LINT-3).
 - Writing the module throws on a parameter whose name is a port's, a signal's, an interface or
@@ -373,11 +373,53 @@ their SV interfaces the same name can't be bound to each other, or meet anywhere
 even though their names match.
 
 An interface's file, `<interfaceName()>.sv`, holds under its include guard a comment with the
-interface's parameter values, in the format of a module's, then the package `<interfaceName()>`,
-which is empty, then, if the interface declares signals, its SV interface `<svInterfaceName()>`.
-Verilator wants each declaration named as its file, so the SV interface sits inside a
-`DECLFILENAME` waiver. In a run that imports an SV file that sets a `` `timescale ``, the package
-sits inside a `TIMESCALEMOD` waiver too.
+interface's parameter values, in the format of a module's, then the package `<interfaceName()>`
+with the interface's constants and types (below), then, if the interface declares signals, its SV
+interface `<svInterfaceName()>`. Verilator wants each declaration named as its file, so the SV
+interface sits inside a `DECLFILENAME` waiver. In a run that imports an SV file that sets a
+`` `timescale ``, the package sits inside a `TIMESCALEMOD` waiver too.
+
+### Constants and types in an interface's package
+
+The package holds the interface's parameters as constants, by the rules of a module's localparams
+(§2): each whole number, bigint and boolean, in an `UNUSEDPARAM` waiver, and a string or an array
+only if the class asks with `static localparams = { add, omit }`
+([`Interface.localparams`](../reference/Base.md#localparams)). A constant names a value for
+text, such as `PacketBus_d8::dataWidth`; TSSV still sizes every signal and port with numbers.
+
+After the constants come the package's types, which the constructor assigns as
+`this.types = { kind_e: kind, word_t: word }` ([`Interface.types`](../reference/Base.md#types)).
+The descriptions are in [`Types.ts`](../reference/Types.md): `Enum(name, width, members)`,
+`PackedStruct(name, fields)` and `PackedUnion(name, members)`. Every type is packed, a struct's
+or union's name ends in `_t` and an enum's in `_e`, and a struct's first field is its most
+significant. A field is `{ name, width }` or `{ name, type }`. A union pads a narrower struct
+member with a `pad` field at its top, and reports it in `padding`. Each type gives the bit range of
+a field, `word.range('head.dest')`, and packs and unpacks values for tests.
+
+- **Assigning `types` links each type to the interface,** so TSSV writes it in this package and
+  names it `<package>::<type>` everywhere else. A type belongs to one interface, and a type it
+  uses must be among the `types` too, or belong to another interface.
+- **Types nest, across packages too.** A field may have another interface's type, such as
+  `Inner_d16::frame_t`, always named in full: TSSV writes no `import`. That interface's file then
+  comes first in the returned file list, and this one's includes it. Two packages whose types use
+  each other's have no file order, so writing them throws.
+- **Names in a package are unique.** Two types or enum members of one name throw, and so does a
+  constant named as a type, an enum member or an SV keyword: rename it or `omit` it.
+
+A module's own text names a package through
+[`usePackage(intf)`](../reference/Base.md#usepackage), which includes the interface's file and
+returns a helper. Its `ref(name)` writes `<package>::<name>` for a constant, type or enum member,
+and throws on a name the package doesn't hold:
+
+```typescript
+const p = this.usePackage(bus)                                      // includes PacketBus_d8.sv
+this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`) // PacketBus_d8::dataWidth
+```
+
+`writeSystemVerilogFiles()` scans each module's SV, without its comments and strings, for
+`<package>::`. It throws if a package it writes is named by a module that neither has an instance
+of the interface nor declared the package with `usePackage()`. A package that the call doesn't
+write isn't checked; lint finds it.
 
 An interface's SV definition is written out the first time a module that has it as a **port**
 is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
@@ -525,8 +567,9 @@ last. It is the only way to emit SV.
 
 Each file starts with its file header, comment lines that trace it back to the code that built
 it (below). Then it sits inside an include guard, `DEF__<name>__` for what it defines. A module's
-file also includes the files of the interfaces it uses, ports and local bundles, and of the
-modules it instantiates directly:
+file also includes the files of the interfaces it uses, ports, local bundles and packages it
+declares with `usePackage()` (§4), and of the modules it instantiates directly. An interface's
+file includes the files of the other interfaces whose types its types use:
 
 ```systemverilog
 // Generated by TSSV. Don't edit this file: change its generator and regenerate.
@@ -557,8 +600,8 @@ Inside the guard and the include block, the module itself:
 - the `always_ff` blocks built from `addRegister` (§6);
 - the submodule instances, in the order they were added.
 
-An interface's file, and a module's with no interfaces and no submodules, have the file header
-and the guard only. Verible formats each file's definition on its own, before the guard and the
+A module's file with no interfaces and no submodules, and an interface's whose types use no other
+interface's, have the file header and the guard only. Verible formats each file's definition on its own, before the guard and the
 file header are added.
 
 ### The file header

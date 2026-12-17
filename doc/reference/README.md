@@ -12,4 +12,5 @@
 - [Registers](Registers.md)
 - [SVFileList](SVFileList.md)
 - [SVModuleHeader](SVModuleHeader.md)
+- [Types](Types.md)
 - [Memory](Memory.md)
