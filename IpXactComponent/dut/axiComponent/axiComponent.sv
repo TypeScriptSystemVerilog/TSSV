@@ -25,11 +25,14 @@ module axiComponent (
   const logic const_w1u0 = 1'd0;
 
   // Inputs of Specification_Architecture_Structure that the XML maps to no bus signal, tied to 0: tm
+  // Bus outputs that the XML maps to no port of Specification_Architecture_Structure, tied to 0
+  assign Targ1.WUSER = '0;
+  assign Targ0.WUSER = '0;
   // Bus inputs that no port of Specification_Architecture_Structure reads
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_bus_inputs;
   /* verilator lint_on UNUSEDSIGNAL */
-  assign unused_bus_inputs = ^{Init1.WUSER, Init0.WUSER, Targ1.ACLKEN, Targ1.ARESETn, Targ0.ACLKEN};
+  assign unused_bus_inputs = ^{Init1.ACLK, Init1.ACLKEN, Init1.ARESETn, Init1.WUSER, Init0.ACLK, Init0.ACLKEN, Init0.ARESETn, Init0.WUSER, Targ1.ACLKEN, Targ1.ARESETn, Targ0.ACLKEN};
 
   Specification_Architecture_Structure u_ip (
       .Init1_Ar_Addr(Init1.ARADDR),

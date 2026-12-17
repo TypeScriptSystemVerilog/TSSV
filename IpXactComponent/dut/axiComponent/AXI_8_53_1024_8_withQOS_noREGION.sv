@@ -125,9 +125,9 @@ interface AXI_8_53_1024_8_withQOS_noREGION_intf;
   );
 
   modport inward(
-      output ACLK,
-      output ACLKEN,
-      output ARESETn,
+      input ACLK,
+      input ACLKEN,
+      input ARESETn,
       input AWID,
       input AWADDR,
       input AWLEN,
