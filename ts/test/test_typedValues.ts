@@ -10,20 +10,25 @@
  *         throws
  * Test 2: a struct or union register resets to '0; any other reset value throws
  * Test 3: constants: addConstSignal() with a type, and a bigint bound to a typed port, write a
- *         member's name or '0; a value the type doesn't take throws, and a typed constant can't
- *         be driven
+ *         member's name or '0; a value the type doesn't take throws, and nothing can drive a
+ *         typed constant or a field of one. A second constant of a name throws unless it is the
+ *         same one, typed or plain (#310)
  * Test 4: a null view ties a typed output to a member's name or '0, and refuses a tie its type
  *         doesn't take
  * Test 5: addMux() takes a typed out: its default is cast to the type, and an input of another
  *         type throws
  * Test 6: the reset checks follow members of typed signals: a register whose reset writes every
  *         field of its struct, or one member of its union, is reset, through a module's signal or
- *         an interface's; one whose reset misses a field is not; waivers follow members too
+ *         an interface's; one whose reset misses a field is not; waivers follow members too. A
+ *         union reset through one member and written through another is reset, and a struct whose
+ *         fields are each reset or waived passes (#310)
  * Test 7: contracts with typed ports: the wrappers declare each typed port with its type, cast the
  *         bits that close a loop into one, and scripts/check-port-contracts.mjs passes the kept
  *         contracts and finds the broken one
  * Test 8: Verilator lints each module written here under -Wall, in the tests' lint wrapper, which
  *         declares its typed ports with their types, and the null views with typed outputs
+ * Test 9: addAdder(), addSubtractor(), addMultiplier(), addRound() and addSaturate() throw for an
+ *         enum output or a constant, and write a struct output (#310)
  */
 import { Interface, Module, Expr, TSSV_ROOT, type IOSignals } from 'tssv/lib/core/TSSV'
 import { Enum, PackedStruct, PackedUnion } from 'tssv/lib/core/Types'
@@ -224,6 +229,50 @@ class TypedConsts extends Module {
     /^k is unsupported signal type const PacketBus_d8::kind_e$/.test(driven(m => m.addRegister({ d: new Expr('PacketBus_d8::READ'), q: 'k', clk: 'clk', reset: 'rst_n' }))))
 }
 
+{
+  // `drive` on a module with a struct constant `idle`, an input and a child with a plain output
+  const driven = (drive: (m: Module) => void): string => thrown(() => {
+    const m = new Module({ name: 'ConstField' }, { ...clkRst(), a: { direction: 'input', width: 4 }, sel: { direction: 'input' } })
+    m.addConstSignal('idle', 0n, false, head)
+    drive(m)
+  })
+  const child = (): Module => new Module({ name: 'Drives' }, { o: { direction: 'output', width: 4 } })
+  const refused: Array<[string, (m: Module) => void, RegExp]> = [
+    ['addAssign()', m => { m.addAssign({ in: new Expr('a'), out: 'idle.dest' }) }, /^idle\.dest signal must be either wire or logic in assign statement$/],
+    ['addAssign(), an enum field', m => { m.addAssign({ in: new Expr('PacketBus_d8::READ'), out: 'idle.kind' }) }, /^idle\.kind signal must be either wire or logic in assign statement$/],
+    ['addRegister()', m => { m.addRegister({ d: 'a', q: 'idle.dest', clk: 'clk', reset: 'rst_n' }) }, /^idle\.dest is unsupported signal type const logic$/],
+    ['addCombAlways()', m => { m.addCombAlways({ outputs: ['idle.dest'] }, 'idle.dest = a;') }, /^idle\.dest is unsupported signal type const logic$/],
+    ['addMux()', m => { m.addMux({ in: ['a', 'a'], sel: 'sel', out: 'idle.dest' }) }, /^idle\.dest is unsupported signal type const logic$/],
+    ['addAdder()', m => { m.addAdder({ a: 'a', b: 1n, result: 'idle.len' }) }, /^addAdder\(idle\.len\): idle\.len is a constant, so nothing can drive it$/],
+    ['a submodule\'s output', m => { m.addSubmodule('u', child(), { o: 'idle.dest' }) }, /^illegal binding o\(idle\.dest\)$/]
+  ]
+  for (const [what, drive, match] of refused) check(`Test 3: a field of a typed constant can't be driven by ${what}`, match.test(driven(drive)), driven(drive))
+  check('Test 3: a field of a typed constant can be read', driven(m => {
+    m.addRegister({ d: 'idle.dest', clk: 'clk', reset: 'rst_n' })
+    m.addRegister({ d: 'idle.kind', clk: 'clk', reset: 'rst_n' })
+    emittedFiles(m)
+  }) === '', driven(m => { m.addRegister({ d: 'idle.kind', clk: 'clk', reset: 'rst_n' }) }))
+
+  const second = (first: (m: Module) => void, again: (m: Module) => void): string => thrown(() => {
+    const m = new Module({ name: 'TwoConsts' }, { p: { direction: 'input', width: 4 } })
+    first(m)
+    again(m)
+  })
+  const plain = (value: bigint, width?: number) => (m: Module): void => { m.addConstSignal('k', value, false, width) }
+  const typed = (value: bigint) => (m: Module): void => { m.addConstSignal('k', value, false, kind) }
+  check('Test 3: a plain constant declared twice with one value is one constant', second(plain(5n, 4), plain(5n, 4)) === '')
+  check('Test 3: a typed constant declared twice with one value is one constant', second(typed(1n), typed(1n)) === '')
+  const clashes: Array<[string, (m: Module) => void, (m: Module) => void, RegExp]> = [
+    ['a plain constant with another value', plain(5n, 4), plain(6n, 4), /^addConstSignal\(k\): the module already has const logic \[3:0\] k = 5, so k can't also be const logic \[3:0\] k = 6$/],
+    ['a plain constant with another width', plain(5n, 4), plain(5n, 8), /already has const logic \[3:0\] k = 5, .* const logic \[7:0\] k = 5$/],
+    ['a typed constant with another value', typed(1n), typed(2n), /^addConstSignal\(k\): the module already has const PacketBus_d8::kind_e k = 1, so k can't also be const PacketBus_d8::kind_e k = 2$/],
+    ['a plain constant with a typed one\'s name', typed(1n), plain(1n, 2), /already has const PacketBus_d8::kind_e k = 1, .* const logic \[1:0\] k = 1$/],
+    ['a constant with a signal\'s name', m => { m.addSignal('k', { width: 4 }) }, plain(5n, 4), /already has logic \[3:0\] k, so k can't also be const logic \[3:0\] k = 5$/],
+    ['a constant with a port\'s name', () => {}, m => { m.addConstSignal('p', 5n, false, 4) }, /^addConstSignal\(p\): the module already has logic \[3:0\] p/]
+  ]
+  for (const [what, first, again, match] of clashes) check(`Test 3: ${what} throws`, match.test(second(first, again)), second(first, again))
+}
+
 // ---- Test 4: null views ----------------------------------------------------------------------
 class TypedStub extends Module {
   static takesName = true
@@ -387,6 +436,51 @@ class MemberWaivers extends Module {
   check('Test 6: a reset to a typed constant passes SEQ-6', thrown(() => emittedFiles(consts)) === '', thrown(() => emittedFiles(consts)))
 }
 
+// A union reset through `resetBy` and written through its other member
+class UnionMembers extends Module {
+  static takesName = true
+  constructor (resetBy: string) {
+    super({ name: 'UnionMembers' }, { ...clkRst(), w_in: { direction: 'input', type: word }, w_q: { direction: 'output', type: word } })
+    this.addSequentialAlways({ clk: 'clk', reset: 'rst_n', outputs: ['w_q'] }, `
+      begin : word_reg
+        if (!rst_n) ${resetBy} <= '0;
+        else        w_q.beat <= w_in.beat;
+      end`)
+  }
+}
+// A struct register written whole, with some fields reset and waivers for others
+class PartResets extends Module {
+  static takesName = true
+  constructor (resets: string, waivers: string[]) {
+    super({ name: 'PartResets' }, { ...clkRst(), hdr_in: { direction: 'input', type: head }, hdr_q: { direction: 'output', type: head } })
+    this.addSequentialAlways({ clk: 'clk', reset: 'rst_n', outputs: ['hdr_q'] }, `
+      begin : hdr_reg
+        if (!rst_n) begin
+          ${resets}
+        end else begin
+          hdr_q <= hdr_in;
+        end
+      end`)
+    for (const w of waivers) this.addResetWaiver(w, 'a datapath field, read only for a valid header (RST-3)')
+  }
+}
+{
+  const kindOnly = 'hdr_q.kind <= PacketBus_d8::READ;'
+  const union = new UnionMembers('w_q.head')
+  check('Test 6: a union reset through one member and written through another passes RST-5', thrown(() => emittedFiles(union)) === '', thrown(() => emittedFiles(union)))
+  toLint.push(union)
+  throws('Test 6: a union reset through a field that misses some of its bits fails RST-5', () => emittedFiles(new UnionMembers('w_q.head.dest')),
+    /w_q\.beat isn't assigned in the reset branch of rst_n \(RST-5/)
+  const part = new PartResets(kindOnly, ['hdr_q.dest', 'hdr_q.len'])
+  check('Test 6: a struct written whole, with each field reset or waived, passes RST-5', thrown(() => emittedFiles(part)) === '', thrown(() => emittedFiles(part)))
+  toLint.push(part)
+  const missed = thrown(() => emittedFiles(new PartResets(kindOnly, ['hdr_q.dest'])))
+  check('Test 6: one with a field that is neither fails RST-5, and the waiver it has still counts as used',
+    missed.includes("hdr_q isn't assigned in the reset branch of rst_n (RST-5") && !missed.includes('reset waiver for'), missed)
+  throws('Test 6: a waiver for a field that the reset covers is refused', () => emittedFiles(new PartResets(`${kindOnly} hdr_q.dest <= '0; hdr_q.len <= '0;`, ['hdr_q.dest'])),
+    /reset waiver for hdr_q\.dest names no flop without an async reset \(RST-5/)
+}
+
 // ---- Test 7: contracts with typed ports ------------------------------------------------------
 // kind_q is registered from typed inputs, and the contracts on bits of the typed ports hold;
 // hdr_o is hdr, wired through, so the contract on it is broken
@@ -441,6 +535,46 @@ class TypedPaths extends Module {
     console.log('SKIP: Test 7: check-port-contracts (verilator not found)')
   }
   rmSync(`${dir}_broken`, { recursive: true, force: true })
+}
+
+// ---- Test 9: arithmetic outputs --------------------------------------------------------------
+// Arithmetic results into a union and a struct, which take them as bits
+class StructSum extends Module {
+  static takesName = true
+  constructor () {
+    super({ name: 'StructSum' }, {
+      a: { direction: 'input', width: 16 },
+      sum_o: { direction: 'output', type: word },
+      hdr_o: { direction: 'output', type: head }
+    })
+    this.addAdder({ a: 'a', b: 1n, result: 'sum_o' })
+    this.addSaturate({ in: 'a', out: 'hdr_o' })
+  }
+}
+{
+  const into = (build: (m: Module) => void): string => thrown(() => {
+    const m = new Module({ name: 'BadArith' }, { a: { direction: 'input', width: 2 }, s: { direction: 'input', width: 4, isSigned: true }, k: { direction: 'output', type: kind }, hdr: { direction: 'output', type: head } })
+    m.addConstSignal('c', 1n, false, 4)
+    build(m)
+  })
+  const builders: Array<[string, (m: Module, out: string) => void]> = [
+    ['addAdder', (m, out) => { m.addAdder({ a: 'a', b: 1n, result: out }) }],
+    ['addSubtractor', (m, out) => { m.addSubtractor({ a: 'a', b: 1n, result: out }) }],
+    ['addMultiplier', (m, out) => { m.addMultiplier({ a: 'a', b: 1n, result: out }) }],
+    ['addRound', (m, out) => { m.addRound({ in: 'a', out, rShift: 1 }) }],
+    ['addSaturate', (m, out) => { m.addSaturate({ in: 'a', out }) }]
+  ]
+  for (const [name, build] of builders) {
+    for (const enumOut of ['k', 'hdr.kind']) {
+      const msg = into(m => { build(m, enumOut) })
+      check(`Test 9: ${name}() into enum ${enumOut} throws`, msg === `${name}(${enumOut}): ${enumOut} is an enum, of type PacketBus_d8::kind_e, which takes no arithmetic result: use a plain signal, and cast it to the type with addAssign()`, msg)
+    }
+    const msg = into(m => { build(m, 'c') })
+    check(`Test 9: ${name}() into a constant throws`, msg === `${name}(c): c is a constant, so nothing can drive it`, msg)
+  }
+  const signed = into(m => { m.addAdder({ a: 's', b: 1n, result: 'hdr' }) })
+  check('Test 9: a signed sum into a struct throws at the call', signed === 'hdr must be signed', signed)
+  toLint.push(new StructSum())
 }
 
 // ---- Test 8: lint ----------------------------------------------------------------------------
