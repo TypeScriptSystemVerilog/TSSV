@@ -11,8 +11,6 @@ export interface AHBLiteInitiator_Parameters extends TSSVParameters {
 
   USER_WIDTH?: IntRange<0, 64>
 
-  SLAVES?: number
-
 }
 
 export interface AHBLiteIntiator_Signals extends Signals {
@@ -28,9 +26,7 @@ export interface AHBLiteIntiator_Signals extends Signals {
   HWDATA: Signal
   HWRITE: { width: 1 }
   HRDATA: Signal
-  HREADYOUT: { width: 1 }
   HRESP: { width: 1 }
-  HSELx: Signal
   HREADY: { width: 1 }
 }
 /**
@@ -69,10 +65,9 @@ export class AHBLiteInitiator extends Interface {
     const DATA_WIDTH = params.DATA_WIDTH || 32
     const ADDR_WIDTH = params.ADDR_WIDTH || 32
     const USER_WIDTH = params.USER_WIDTH || 0
-    const SLAVES = params.SLAVES || 0
     super(
       'AHBLiteInitiator',
-      { DATA_WIDTH, ADDR_WIDTH, USER_WIDTH, SLAVES },
+      { DATA_WIDTH, ADDR_WIDTH, USER_WIDTH },
       role
     )
     this.signals = {
@@ -88,9 +83,7 @@ export class AHBLiteInitiator extends Interface {
       HWDATA: { width: DATA_WIDTH },
       HWRITE: { width: 1 },
       HRDATA: { width: DATA_WIDTH },
-      HREADYOUT: { width: 1 },
       HRESP: { width: 1 },
-      HSELx: { width: SLAVES || 8 },
       HREADY: { width: 1 }
     }
     if (USER_WIDTH > 0) {
