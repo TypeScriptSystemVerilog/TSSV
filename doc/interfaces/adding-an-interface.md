@@ -267,8 +267,10 @@ The core doesn't check any of these, unlike the type and constant rules above. T
    the name: the SV type then says `withQOS` while the bundle has no `AWQOS`, and TSSV binds it to
    one that has, because the two names match.
 3. **Modports and signals must agree.** Every modport entry must name a signal in `signals`,
-   and a signal missing from a modport isn't reachable through a port of that role. When a
-   parameter adds a signal, add it to the modport in the same condition.
+   and a signal missing from a modport isn't reachable through a port of that role. So every
+   signal is in at least one modport: don't declare one that isn't on this side of the bus, such as
+   `HSELx` on an AHB initiator's. When a parameter adds a signal, add it to the modport in the same
+   condition.
 4. **Use `outward`/`inward` for the roles.** `outward` is the initiator, `inward` the responder;
    that is what `Memory`, `AXI4` and the role checks in `IpXactComponent` use. The generated
    AMBA5 files (`*_rtl.ts`) use `master`/`slave`, from an older version of the XML tool. Don't

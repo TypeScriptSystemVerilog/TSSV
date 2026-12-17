@@ -15,7 +15,8 @@
  * Test 3: a signal that a parameter adds is in every modport, and every other signal keeps the
  *         directions it has without the parameter
  * Test 4: Verilator lints a module that has the interface as a port in each of its roles
- * Test 5: AXI4Stream's TUSER, like TDATA, is an output of `outward` and an input of `inward`
+ * Test 5: every signal that the class declares is in at least one modport (#305)
+ * Test 6: AXI4Stream's TUSER, like TDATA, is an output of `outward` and an input of `inward`
  */
 import { Interface, Module, TSSV_ROOT } from 'tssv/lib/core/TSSV'
 import { MEMORY_TYPES } from 'tssv/lib/interfaces/Memory'
@@ -111,6 +112,7 @@ try {
     const unresolved: string[] = []
     const misplaced: string[] = []
     const lints: string[] = []
+    const unlisted: string[] = []
     let builds: Parameters[] = []
     try {
       const own = Object.entries(signalParameters).filter(([p]) => p in new cls({}).params) // eslint-disable-line new-cap
@@ -125,6 +127,8 @@ try {
           const names = Object.keys(directions).filter(s => !(s in built.signals))
           if (names.length > 0) undeclared.push(`${what}: ${modport} names ${names.join(', ')}`)
         }
+        const inNone = Object.keys(built.signals).filter(s => !modportsOf(built).some(([, directions]) => s in directions))
+        if (inNone.length > 0) unlisted.push(`${what}: no modport has ${inNone.join(', ')}`)
         unresolved.push(...differences(built, new cls({ ...built.params })).map(d => `${what}: ${d}`)) // eslint-disable-line new-cap
         for (const [modport, directions] of modportsOf(built)) {
           for (const s of Object.keys(built.signals)) {
@@ -148,11 +152,12 @@ try {
     check(`Test 2: ${name}: the defaults written out give the same signals and modports`, unresolved)
     check(`Test 3: ${name}: the modports hold each signal that a parameter adds, and keep the others`, misplaced)
     if (verilator) check(`Test 4: ${name}: Verilator lints it as a port in each role`, lints)
+    check(`Test 5: ${name}: every declared signal is in at least one modport`, unlisted)
   }
   if (!verilator) console.log('SKIP: Test 4, the Verilator lints (verilator not found)')
 
   const { outward, inward } = new AXI4Stream({ USER_WIDTH: 4 }).modports ?? {}
-  check('Test 5: AXI4Stream: TUSER is an output of outward and an input of inward',
+  check('Test 6: AXI4Stream: TUSER is an output of outward and an input of inward',
     outward?.TUSER === 'output' && inward?.TUSER === 'input' ? [] : [`${outward?.TUSER} of outward, ${inward?.TUSER} of inward`])
 } finally {
   rmSync(scratch, { recursive: true, force: true })

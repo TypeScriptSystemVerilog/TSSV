@@ -8,7 +8,7 @@
  * Test 2: with setNoInterfacePorts(), an `inward` port of each of those classes writes its clock,
  *         clock enable and reset as input ports
  * Test 3: no modport of any AMBA class makes a clock, a clock enable or a reset an output
- * Test 4: both modports of AHBLiteTarget, AXI_WO and AXI4_WO list every signal the class declares
+ * Test 4: both modports of each of those classes list every signal the class declares
  */
 import { Interface, Module } from 'tssv/lib/core/TSSV'
 import * as amba from 'tssv/lib/tools/index'
@@ -129,8 +129,7 @@ for (const [what, params] of parameterSets) {
 }
 
 // ---- Test 4: complete modports -----------------------------------------------------------------
-// The pattern matches AHBLiteTarget, AXI_WO and AXI4_WO, and not ACE-Lite_WO
-for (const [name, cls] of classes.filter(([name]) => /AHBLiteTarget|AXI4?_WO/.test(name))) {
+for (const [name, cls] of classes) {
   for (const [what, params] of parameterSets) {
     const intf = build(cls, params)
     const missing = intf instanceof Error
