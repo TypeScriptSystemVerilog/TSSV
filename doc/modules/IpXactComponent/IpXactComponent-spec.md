@@ -53,6 +53,8 @@ The constructor throws, naming the module and the XML file:
 - when an input of the SV module needs tying off but `<model><ports>` doesn't list it;
 - when a bus interface's bus type isn't in `knownInterfaces`, or its name starts with neither `Init` nor `Targ`.
 
+It also throws, with `<interface>.<signal> signal not found in addSubmodule()`, when the XML maps a port to a signal that the bus type's class doesn't have. For example, `HSELx` and `HREADYOUT` are only in `AHBLiteTarget`: `AHB`, `AHBLite` and `AHBLiteInitiator` have the initiator's signals.
+
 ### Supported bus interfaces
 
 The bus type's `library`, `name` and `version` in the XML pick the class: `AMBA3`, `APB`, `r2p0_0` gives `AMBA3/APB/r2p0_0/APB`. Eight classes can be picked this way: AHB (AMBA2), AHBLite, AHBLiteInitiator, AHBLiteTarget, APB, ATB and AXI (AMBA3), and AXI4 (AMBA4). `knownInterfaces` lists 74 more, such as AXI4-Lite, ACE and AXI4-Stream, but no XML can reach them yet ([#176](https://github.com/TypeScriptSystemVerilog/TSSV/issues/176)).

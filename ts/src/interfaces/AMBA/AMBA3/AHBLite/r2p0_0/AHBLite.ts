@@ -24,9 +24,7 @@ export interface AHBLite_Signals extends Signals {
   HWDATA: Signal
   HWRITE: { width: 1 }
   HRDATA: Signal
-  HREADYOUT: { width: 1 }
   HRESP: { width: 1 }
-  HSELx: { width: 1 }
   HREADY: { width: 1 }
   HCLKEN: { width: 1 }
 }
@@ -83,9 +81,7 @@ export class AHBLite extends Interface {
       HWDATA: { width: DATA_WIDTH },
       HWRITE: { width: 1 },
       HRDATA: { width: DATA_WIDTH },
-      HREADYOUT: { width: 1 },
       HRESP: { width: 1 },
-      HSELx: { width: 1 },
       HREADY: { width: 1 },
       HCLKEN: { width: 1 }
     }
