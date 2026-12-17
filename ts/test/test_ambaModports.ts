@@ -28,10 +28,9 @@ function check (label: string, ok: boolean, detail?: string): void {
 
 type InterfaceClass = new (params?: any, role?: any) => Interface
 
-// The parameters that add every optional signal. A class ignores those it doesn't have. With the
-// defaults, some classes' modports name signals that the class doesn't declare (#82), which
-// ports() refuses, so Tests 2 and 3 use these.
+// The parameters that add every optional signal. A class ignores those it doesn't have
 const allSignals = { USER_WIDTH: 4, QOS: 'withQOS', REGION: 'withREGION' }
+const parameterSets = [['default parameters', {}], ['every optional signal', allSignals]] as const
 
 // The object a class builds, or the error its constructor throws
 function build (cls: InterfaceClass, params: object): Interface | Error {
@@ -71,7 +70,7 @@ const classes: Array<[string, InterfaceClass, string[]]> = [
 
 for (const [name, cls, busInputs] of classes) {
   // ---- Test 1: the directions of the two modports --------------------------------------------
-  for (const [what, params] of [['default parameters', {}], ['every optional signal', allSignals]] as const) {
+  for (const [what, params] of parameterSets) {
     const label = `Test 1: ${name}, ${what}: ${busInputs.join(', ')} are inputs of outward and inward, and every other signal flips`
     const intf = build(cls, params)
     if (intf instanceof Error) {
@@ -89,26 +88,28 @@ for (const [name, cls, busInputs] of classes) {
   }
 
   // ---- Test 2: the plain ports of a responder ------------------------------------------------
-  const m = new Module({ name: 'responder' })
-  m.addInterface('s', new cls(allSignals, 'inward')) // eslint-disable-line new-cap
-  m.setNoInterfacePorts()
-  const plain = m.ports().plain
-  const directions = busInputs.map(signal => `${plain.find(p => p.name === `s_${signal}`)?.direction} s_${signal}`)
-  check(`Test 2: ${name}: a responder without interface ports takes its clock, clock enable and reset as inputs`,
-    directions.every(d => d.startsWith('input ')), directions.join(', '))
+  for (const [what, params] of parameterSets) {
+    const m = new Module({ name: 'responder' })
+    m.addInterface('s', new cls(params, 'inward')) // eslint-disable-line new-cap
+    m.setNoInterfacePorts()
+    const plain = m.ports().plain
+    const directions = busInputs.map(signal => `${plain.find(p => p.name === `s_${signal}`)?.direction} s_${signal}`)
+    check(`Test 2: ${name}, ${what}: a responder without interface ports takes its clock, clock enable and reset as inputs`,
+      directions.every(d => d.startsWith('input ')), directions.join(', '))
+  }
 }
 
 // ---- Test 3: every AMBA class ------------------------------------------------------------------
 // ts/src/tools/index.ts exports every AMBA class. In the generated AMBA5 classes the modports are
 // `master` and `slave`, so this goes through whichever modports a class has. A clock enable has no
 // mark of its own, so it is found by its name.
-{
-  const exported = Object.entries(amba as Record<string, unknown>)
-    .filter((e): e is [string, InterfaceClass] => typeof e[1] === 'function' && e[1].prototype instanceof Interface)
+const exported = Object.entries(amba as Record<string, unknown>)
+  .filter((e): e is [string, InterfaceClass] => typeof e[1] === 'function' && e[1].prototype instanceof Interface)
+for (const [what, params] of parameterSets) {
   const wrong: string[] = []
   let clocked = 0
   for (const [name, cls] of exported) {
-    const intf = build(cls, allSignals)
+    const intf = build(cls, params)
     if (intf instanceof Error) {
       wrong.push(`${name}: ${intf.message}`)
       continue
@@ -123,14 +124,14 @@ for (const [name, cls, busInputs] of classes) {
       }
     }
   }
-  check(`Test 3: no modport of the ${exported.length} AMBA classes outputs a clock, a clock enable or a reset (${clocked} classes carry one)`,
+  check(`Test 3: ${what}: no modport of the ${exported.length} AMBA classes outputs a clock, a clock enable or a reset (${clocked} classes carry one)`,
     wrong.length === 0 && clocked >= classes.length, wrong.join('\n  '))
 }
 
 // ---- Test 4: complete modports -----------------------------------------------------------------
 // The pattern matches AHBLiteTarget, AXI_WO and AXI4_WO, and not ACE-Lite_WO
 for (const [name, cls] of classes.filter(([name]) => /AHBLiteTarget|AXI4?_WO/.test(name))) {
-  for (const [what, params] of [['default parameters', {}], ['every optional signal', allSignals]] as const) {
+  for (const [what, params] of parameterSets) {
     const intf = build(cls, params)
     const missing = intf instanceof Error
       ? [`the constructor throws: ${intf.message}`]
