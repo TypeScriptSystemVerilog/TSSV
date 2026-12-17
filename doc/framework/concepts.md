@@ -218,8 +218,8 @@ that every module carrying it is the same module. TSSV checks the promise during
 
 - **Interfaces** follow the same rule, by the SV interface name from `interfaceName()` (§4), so
   two interface classes that both call their interface `bus_8` can't meet in one design. A local
-  bundle that `createMissing` makes (§5) is a plain `Interface` copy of the child's port, so it
-  counts as the class of the port it copies.
+  bundle that `createMissing` makes (§5) is a copy of the child's port, of its class and with its
+  parameter values, so it is the same definition.
 - **Imported SV modules** (§8) are one definition when one file declares them, by its real path,
   whatever their `#(...)` overrides: two instances of one SV module with different widths share
   its file. An imported module can't share its name with another file's module, or with a TSSV
@@ -379,7 +379,8 @@ For each child port the bindings leave unbound, autoBind tries these in order:
    and inouts are left out of the instance, which leaves them unconnected.
 
 Interface ports with a role go through the same steps. Step 1 looks for a parent interface with
-the same name. Step 2 creates a role-less local bundle, and step 3 throws for any direction.
+the same name. Step 2 creates a local bundle, a copy of the port of the port's interface class
+without its role, so it keeps the class's interface name. Step 3 throws for any direction.
 
 With `autoBind` off, only the bindings you pass are made, and nothing is checked for missing
 inputs.

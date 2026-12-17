@@ -239,7 +239,7 @@ check('Test 3: Memory takes no name, and one given past the type has no effect',
 
 check('Test 3: Interface used directly takes a name', new Interface('flit', { name: 'my_flit', W: 8 }).interfaceName() === 'my_flit')
 
-// createMissing copies the child's port as a plain Interface, which keeps its name
+// createMissing's bundle is a copy of the child's port, of its class (#259), so it keeps its name
 const parent = new Module({ name: 'bus_parent' })
 const child = new Module({ name: 'bus_child' })
 child.addInterface('p', new NamedBus({ name: 'my_bus' }, 'inward'))

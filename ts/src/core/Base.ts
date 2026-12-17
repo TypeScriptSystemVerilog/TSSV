@@ -525,10 +525,6 @@ function canonicalJSON (value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
-// The interface port that addSubmodule()'s createMissing copied each local bundle from. The bundle
-// is a plain Interface (#259), so the name check (#122) takes it as the class of the port it copies.
-const bundleSources = new WeakMap<Interface, Interface>()
-
 /**
 * The Module class is the base class for all TSSV modules.
 *
@@ -1077,7 +1073,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * interface of the same name
      * @param createMissing with `autoBind`, an unbound port that matches nothing in the parent
      * gets a new internal signal of the port's width and metadata, and an unbound interface port
-     * a new role-less local bundle. It never adds a parent port: to bring a submodule's bus out,
+     * a new local bundle: a copy of the port, of the port's interface class, without its role. It
+     * never adds a parent port: to bring a submodule's bus out,
      * give the parent a port of the same interface type and bind to it
      * @param autoWidthExtension extend a signal narrower than the input port it is bound to,
      * instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign
@@ -1159,8 +1156,10 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
             if (this.interfaces[_interface]) {
               thisModule.bindings[_interface] = _interface
             } else if (createMissing) {
-              const bundle = new Interface(thisInterface.name, thisInterface.params, undefined, thisInterface.signals)
-              bundleSources.set(bundle, bundleSources.get(thisInterface) ?? thisInterface)
+              // A copy of the child's port, of its class, so that it keeps the class's name. The
+              // copy is shallow: it shares params, signals and modports, which TSSV only reads
+              const bundle: Interface = Object.assign(Object.create(Object.getPrototypeOf(thisInterface) as object) as Interface, thisInterface)
+              bundle.role = undefined
               this.addInterface(_interface, bundle)
               thisModule.bindings[_interface] = _interface
             } else {
@@ -1405,18 +1404,17 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   }
 
   // What the name check compares (#122): a module's or interface's class and its parameter
-  // values, as canonical JSON, or for an imported module the file that declares it. A local
-  // bundle that createMissing copied is the port it copies. `text` says it in a message.
+  // values, as canonical JSON, or for an imported module the file that declares it. `text` says
+  // it in a message.
   private static definitionOf (item: Module | Interface): { cls: unknown, key: string, text: string, origin: Origin } {
-    const source = item instanceof Interface ? bundleSources.get(item) ?? item : item
-    if (source instanceof Module && source.importedFrom !== undefined) {
-      return { cls: Module, key: `imported from ${source.importedFrom}`, text: `a module imported from ${source.importedFrom}`, origin: source.origin }
+    if (item instanceof Module && item.importedFrom !== undefined) {
+      return { cls: Module, key: `imported from ${item.importedFrom}`, text: `a module imported from ${item.importedFrom}`, origin: item.origin }
     }
     // A `name` parameter is the name that both share, so it is left out. A module's params are
     // protected, so each branch reads its own
-    const all: NamedParameters = source instanceof Module ? source.params : source.params
+    const all: NamedParameters = item instanceof Module ? item.params : item.params
     const params = canonicalJSON(Object.fromEntries(Object.entries(all).filter(([key]) => key !== 'name')))
-    return { cls: source.constructor, key: params, text: `${source.constructor.name} ${params}`, origin: source.origin }
+    return { cls: item.constructor, key: params, text: `${item.constructor.name} ${params}`, origin: item.origin }
   }
 
   // The error for two objects, met at `aWhere` and `bWhere`, that share a name but aren't one
@@ -1432,9 +1430,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (a instanceof Module && b instanceof Module) {
         if (da.cls !== Module || a.importedFrom !== undefined || a.moduleSystemVerilog(false) === b.moduleSystemVerilog(false)) return undefined
       } else if (a instanceof Interface && b instanceof Interface) {
-        const sa = bundleSources.get(a) ?? a
-        const sb = bundleSources.get(b) ?? b
-        if (da.cls !== Interface || interfaceSystemVerilog(sa) === interfaceSystemVerilog(sb)) return undefined
+        if (da.cls !== Interface || interfaceSystemVerilog(a) === interfaceSystemVerilog(b)) return undefined
       }
       const plain = kind === 'module' ? 'Module' : 'Interface'
       return `two different ${kind}s are named ${name}: the ${plain} objects at ${aWhere} and ${bWhere} write different SV. ` +
