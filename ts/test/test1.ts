@@ -1,4 +1,4 @@
-import { Module, type TSSVParameters, type IntRange, type ExprParams, Expr } from 'tssv/lib/core/TSSV'
+import { Module, type TSSVParameters, type NamedParameters, type IntRange, type ExprParams, Expr } from 'tssv/lib/core/TSSV'
 import { mkdirSync } from 'fs'
 
 const OUT = 'sv-examples/Core/test1'
@@ -98,12 +98,14 @@ export class Adder3 extends Module {
   }
 }
 
-export interface testMem_Parameters extends TSSVParameters {
+export interface testMem_Parameters extends NamedParameters {
   dataWidth: IntRange<1, 32>
   depth: bigint
 }
 
 export class testMem extends Module {
+  // A test module, named by its caller
+  static takesName = true
   declare params: testMem_Parameters
   constructor (params: testMem_Parameters) {
     super(params)
@@ -134,7 +136,7 @@ export class testMem extends Module {
   }
 }
 
-export interface testAddrDecode_Parameters extends TSSVParameters {
+export interface testAddrDecode_Parameters extends NamedParameters {
   numBlocks: IntRange<1, 32>
   blockSize: bigint
   addrWidth: IntRange<1, 64>
@@ -142,6 +144,8 @@ export interface testAddrDecode_Parameters extends TSSVParameters {
 }
 
 export class testAddrDecode extends Module {
+  // A test module, named by its caller
+  static takesName = true
   declare params: testAddrDecode_Parameters
   constructor (params: testAddrDecode_Parameters) {
     super(params)

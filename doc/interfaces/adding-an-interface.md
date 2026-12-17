@@ -79,8 +79,15 @@ export class AXI4 extends Interface {
 ```
 
 The first argument to `super()` is the SV name. The second is the **complete, defaulted**
-parameter set; it becomes `this.params`. Together they make the SV type name:
-`AXI4_32_32_4_0_withQOS_noREGION`.
+parameter set; it becomes `this.params`. Together they make the expanded name,
+`AXI4_32_32_4_0_withQOS_noREGION`, which names the interface's file and the package in it, if it
+has one. The SV interface in that file is the expanded name followed by `_intf`,
+`AXI4_32_32_4_0_withQOS_noREGION_intf` ([concepts.md §4](../framework/concepts.md#4-interfaces)).
+
+An interface class takes no `name` unless it opts in, with `static takesName = true` and
+parameters that extend `NamedParameters`. A class that opts in passes the caller's `name` on to
+`super()`, and it is then the expanded name as given
+([concepts.md §4](../framework/concepts.md#4-interfaces)). The bundled classes don't opt in.
 
 **The signals**, sized from the parameters, with optional ones added conditionally:
 
@@ -120,15 +127,114 @@ parameter set; it becomes `this.params`. Together they make the SV type name:
 `AXI4.ts` also exports `AXI4_inward` and `AXI4_outward`, which are `AXI4` with `role` narrowed
 to one value. A module can use them to type a port.
 
+### Types and constants
+
+An interface's file holds a package, named with the expanded name, beside the SV interface. The
+package holds the interface's constants and its types, and a module can use both with no instance
+of the interface. An interface with neither writes no package
+([concepts.md §4](../framework/concepts.md#constants-and-types-in-an-interfaces-package)).
+`PacketBus`, the example on `usePackage()` in
+[`ts/doc-examples/core/usePackage.ts`](../../ts/doc-examples/core/usePackage.ts), declares both:
+
+```typescript
+import { Interface, type TSSVParameters } from 'tssv/lib/core/TSSV'
+import { Enum, PackedStruct } from 'tssv/lib/core/Types'
+
+interface PacketBus_Parameters extends TSSVParameters {
+  /** the width of a data beat */
+  dataWidth?: 8 | 16
+}
+
+class PacketBus extends Interface {
+  static takesName = true // it builds its own name, PacketBus_d8, not PacketBus_8
+  constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
+    const dataWidth = params.dataWidth ?? 8
+    super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
+    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1 })
+    const head = new PackedStruct('head_t', [
+      { name: 'kind', type: kind }, // the first field is the most significant
+      { name: 'dest', width: 4 },
+      { name: 'len', width: 6 }
+    ])
+    this.types = { kind_e: kind, head_t: head }
+    this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
+    // ... the modports, as above
+  }
+}
+```
+
+Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam int unsigned
+dataWidth = 8;`, `kind_e` and `head_t`, then `interface PacketBus_d8_intf`, whose `head` is a
+`PacketBus_d8::head_t`. The generated file is
+[`doc/examples/core/usePackage/PacketBus_d8.sv`](../examples/core/usePackage/PacketBus_d8.sv).
+
+**Declaring the types.** Build each type in the constructor, after `super()`, from the resolved
+parameters, and assign them all to `this.types`, keyed by their names. The assignment links each
+type to the interface: TSSV writes it in this package, names it `PacketBus_d8::head_t` everywhere
+else, and includes this file wherever it is used.
+
+- **The types are `Enum(name, width, members)`, `PackedStruct(name, fields)` and
+  `PackedUnion(name, members)`,** from `tssv/lib/core/Types`. Every type is packed. A field or
+  member is `{ name, width }` for plain `logic`, or `{ name, type }` for another type. A struct's
+  first field is its most significant.
+- **Names.** A struct's or union's name ends in `_t`, an enum's in `_e`. Type, field and member
+  names are legal SV identifiers and not keywords, and the package's type names, enum members
+  and constants are all different. The constructors and the assignment throw otherwise.
+- **List every type you use.** A type that a field or signal uses must be among `this.types`, or
+  belong to another interface. A type belongs to one interface only.
+- **A union pads a narrower struct member** with a `pad` field at its top, in place, and reports
+  it in `padding`. So a struct used in two unions of different widths throws; give each union
+  its own.
+- **A signal takes a type as `{ type: head }`,** with no `width` or `isSigned`: its width is the
+  type's. Size every other signal from the parameters, as before.
+
+**Another interface's types.** A field or signal may have a type of another interface's package.
+Build that interface in the constructor from your own parameters, and take the type from its
+`types`. Its file then comes first, and this one's includes it:
+
+```typescript
+    const inner = new Inner({ dataWidth }) // its package, Inner_d16, holds frame_t
+    this.signals = { frame: { type: inner.types.frame_t }, ready: {} }
+```
+
+The other interface's parameters are then among yours (rule 1 below). Two packages whose types
+use each other's have no file order, so writing them throws. A design whose types use another
+package's needs Yosys's slang front end
+([concepts.md §4](../framework/concepts.md#which-yosys-front-end-a-design-needs)).
+
+**Choosing the constants.** TSSV writes each parameter that you pass to `super()` as a constant
+in the package, if its value is a whole number, a bigint or a boolean, with its TypeScript name:
+`PacketBus_d8::dataWidth`. A module's own parameters follow the same rules
+([concepts.md §2](../framework/concepts.md#systemverilog-parameters)). So:
+
+- **Name each parameter as SV text should read it.** It can't be an SV keyword or a name of one
+  of the package's types or enum members: that throws. Rename the parameter, or leave it out with
+  `static localparams = { omit: ['type'] }`. `Memory`'s `type` parameter is a string, which isn't
+  written, so it needs no `omit`.
+- **A string, an array or a number that isn't whole is written only if you ask,** with
+  `static localparams = { add: ['mode'] }`. Ask only when SV text needs it: Yosys's own reader
+  rejects a string or array constant, and some such parameters are whole data sets.
+- **A choice among a few names is better as an enum type** than as a string parameter. SV text
+  can compare with the enum's members, `PacketBus_d8::WRITE`, and a typed signal holds one.
+- **A constant names a value; it sizes nothing.** It has no width of its own: TSSV gives it 32
+  bits, 64 or a multiple of 64. Signals are still sized with numbers from the parameters.
+
+**A short name.** The expanded name joins the base name and every parameter value. A class that
+builds a shorter, clearer one, as `PacketBus` does with `PacketBus_d8`, opts in with
+`static takesName = true` and passes its name to `super()`. It must give a different name to each
+set of parameter values ([concepts.md §2](../framework/concepts.md#one-name-one-definition)). If
+callers should pass the name, the parameters type extends `NamedParameters` instead of
+`TSSVParameters`.
+
 ### Rules for a correct interface
 
-The core doesn't check any of these. A mistake shows up as SystemVerilog that a linter or
-simulator rejects.
+The core doesn't check any of these, unlike the type and constant rules above. A mistake shows
+up as SystemVerilog that a linter or simulator rejects.
 
-1. **Every parameter that changes a signal or a width goes into the parameter set passed to
-   `super()`.** That set is the SV type name, and the type name is what `addSubmodule`
-   compares when it binds two instances. A parameter left out of it lets two different bundles
-   pass as the same type.
+1. **Every parameter that changes a signal, a width, a type or a constant goes into the
+   parameter set passed to `super()`.** That set is the SV type name, and the type name is what
+   `addSubmodule` compares when it binds two instances, and what names the package's types. A
+   parameter left out of it lets two different bundles pass as the same type.
 2. **Resolve defaults before `super()`, and build signals and modports from the resolved
    values.** Then `new AXI4({})` and `new AXI4({ DATA_WIDTH: 32 })` are the same type with the
    same signals. `Memory` reads `this.params` after `super()`, which guarantees this. `AXI4`
@@ -146,7 +252,8 @@ simulator rejects.
 5. **The SV name must be a legal identifier.** Use the spec's name with `-` and `.` replaced by
    `_`: the class `AXI4_Lite` in `AXI4-Lite.ts` passes `'AXI4_Lite'`.
 6. **Widths default to 1.** Set `isSigned` on a signal only if the bundle really carries a signed
-   value. The emitted declarations are `logic` unless a signal sets `type`.
+   value. The emitted declarations are `logic`, unless a signal takes one of the package's types
+   or another interface's (above).
 
 ### Checking a new interface
 
@@ -250,5 +357,6 @@ The tool also has gaps of its own:
 | To | Read |
 |---|---|
 | Use an interface in a module: roles, binding checks, local bundles | [concepts.md §4](../framework/concepts.md#4-interfaces) |
+| Use its types and constants in a module, or write its ports as plain ports | [concepts.md §4](../framework/concepts.md#typed-signals-and-ports), and the [types-and-blasted-ports spec](../ideas/types-and-blasted-ports/types-and-blasted-ports-spec.md) |
 | Look up `Interface` and `addInterface` | [`doc/reference/Base.md`](../reference/Base.md#interface) |
 | Wrap an existing SV module described by IP-XACT | [`IpXactComponent-spec.md`](../modules/IpXactComponent/IpXactComponent-spec.md) |

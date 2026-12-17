@@ -64,9 +64,9 @@ export class ATB_rtl extends Interface {
       role
     )
     this.signals = {
-      ATCLK: { width: 1 },
+      ATCLK: { width: 1, isClock: 'posedge' },
       ATCLKEN: { width: 1 },
-      ATRESETn: { width: 1 },
+      ATRESETn: { width: 1, isReset: 'lowasync' },
       ATBYTES: { width: params.DIW || 8 },
       ATDATA: { width: params.DW || 32 },
       ATID: { width: 7 },

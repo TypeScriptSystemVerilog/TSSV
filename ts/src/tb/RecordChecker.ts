@@ -23,7 +23,7 @@ import { VectorPlayer, fetchWidth, tableSize, type TableLane } from './VectorPla
  */
 export type RecordCheckMode = 'inOrder' | 'perSource' | 'cycleExact'
 
-interface RecordChecker_Base extends TSSV.TSSVParameters {
+interface RecordChecker_Base extends TSSV.NamedParameters {
   name: string
   /** The fields of a record, in order: one input port each. */
   fields: RecordField[]
@@ -169,6 +169,8 @@ function bitsOf (value: string, total: number, lo: number, width: number): strin
  * "Cycle tables and their timing").
  */
 export class RecordChecker extends TSSV.Module {
+  /** A checker takes a `name`, which a harness gives it, and names its messages after it. */
+  static takesName = true
   declare params: RecordChecker_Parameters
   /**
    * Its pattern memories, for a harness to register (Harness.registerMemories()): `pattern`, or
@@ -261,7 +263,7 @@ export class RecordChecker extends TSSV.Module {
       this.addAssign({ in: new Expr("1'b1"), out: 'ready' })
     } else {
       this.addSignal('allow', { width: 1 })
-      this.addSubmodule('throttle', new Throttle({ name: `Throttle_${name}`, seed: drawSeed(params.throttle.seed, READY_SALT) }),
+      this.addSubmodule('throttle', new Throttle({ seed: drawSeed(params.throttle.seed, READY_SALT) }),
         { clk: 'clk', rst_b: 'rst_b', rate: 'ready_rate', allow: 'allow' }, false)
       this.addRegister({ d: 'allow', clk: 'clk', reset: 'rst_b', q: 'ready' })
     }
@@ -312,9 +314,7 @@ export class RecordChecker extends TSSV.Module {
         memBindings[f.name] = `want${s}_${f.name}`
       }
       this.addRegister({ d: `idx_nxt${s}`, clk: 'clk', reset: 'rst_b', q: `idx${s}` })
-      this.addSubmodule(`pattern${s}`, new PatternMemory({
-        name: `PatternMemory_${name}${s}`, layout, depth, mode: memory, file: files?.[k]
-      }), memBindings, false)
+      this.addSubmodule(`pattern${s}`, new PatternMemory({ layout, depth, mode: memory, file: files?.[k] }), memBindings, false)
       this.memories.push({ path: `pattern${s}`, depth, layout, mode: memory, file: files?.[k], records: records?.[k] })
 
       // LFSR payloads: the seed restarts the LFSR, 0 continues it, and it steps with each record
@@ -324,7 +324,7 @@ export class RecordChecker extends TSSV.Module {
         this.addSignal(`payload${s}`, { width: bits })
         this.addSignal(`load${s}`, { width: 1 })
         this.addAssign({ in: new Expr(`want${s}_${SEED_FIELD} != ${lw}'d0`), out: `load${s}` })
-        this.addSubmodule(`payload_lfsr${s}`, new LFSR({ name: `LFSR_${name}`, ...payloadLfsr(lfsr, bits) }),
+        this.addSubmodule(`payload_lfsr${s}`, new LFSR(payloadLfsr(lfsr, bits)),
           { clk: 'clk', rst_n: 'rst_b', step: `adv${s}`, load: `load${s}`, seed_in: `want${s}_${SEED_FIELD}`, value: `payload${s}` }, false)
       }
 

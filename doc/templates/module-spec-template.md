@@ -19,10 +19,11 @@ Defined in `<ModuleName>_Parameters extends TSSV.TSSVParameters`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | auto-generated | Instance name. If omitted, TSSV derives the name from the parameter values. |
 | `param1` | `IntRange<1, N>` | — | _Description. State valid range and what happens at the boundaries._ |
 | `param2` | `bigint[]` | — | _Description._ |
 | `param3?` | `number` | `8` | _Optional parameter with default._ |
+
+The module takes no `name`: TSSV derives its module name from the parameters, such as `<ModuleName>_<param1>_<param2 hash>_<param3>` ([concepts.md §2](../framework/concepts.md#opting-in-to-name)). _If the class opts in to `name`, add a `name` row instead, saying why: what outside TSSV refers to it by name, or what short name the class builds._
 
 ---
 

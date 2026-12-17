@@ -83,10 +83,11 @@ not write them: `const a = new RegAddr(0n, 32)`, then `a.next()` returns `0x0`, 
 
 `new RegisterBlock(params, regDefs, busInterface)`:
 
-- **`params.name`**: optional. The derived name holds the bus address width, the bus, the
-  endianness and a hash of the register map, so blocks with different maps get different names
-  (see [concepts.md §2](concepts.md#2-parameters-and-the-module-name)). Set it when something
-  outside TSSV refers to the block by name.
+- **`params.name`**: optional. `RegisterBlock` opts in to `name`
+  ([concepts.md §2](concepts.md#opting-in-to-name)), since software and a parent such as `FIR`
+  refer to a block by name. Set it when something outside TSSV does. Without it, the derived name
+  holds the bus address width, the bus, the endianness and a hash of the register map, so blocks
+  with different maps get different names.
 - **`params.busAddressWidth`**: the bus address width (default 32).
 - **`busInterface`**: an instance that only selects the bus type. A `Memory` gives the block a
   `Memory` port; an `APB4` gives it an `APB4` port and an `APB_to_Memory` bridge inside. Any

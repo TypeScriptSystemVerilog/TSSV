@@ -57,6 +57,8 @@ const BITS = 32
  * reference, as SimTop reads them.
  */
 export class FPGATop extends TSSV.Module {
+  /** An FPGA top takes a `name`: synthesis and its register map refer to it by name. */
+  static takesName = true
   /** Where a host finds everything (fpgaRegisterMap.ts). */
   readonly registerMap: FPGARegisterMap
   readonly harness: Harness

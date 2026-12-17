@@ -3,7 +3,22 @@
 `ifndef DEF__memory_rd_only_32_32__
 `define DEF__memory_rd_only_32_32__
 
-interface memory_rd_only_32_32;
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// ADDR_WIDTH = 32
+// DATA_WIDTH = 32
+// type = rd_only
+// ------------------------------------------------------------------
+package memory_rd_only_32_32;
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned ADDR_WIDTH = 32;
+  localparam int unsigned DATA_WIDTH = 32;
+  /* verilator lint_on UNUSEDPARAM */
+endpackage
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface memory_rd_only_32_32_intf;
 
   logic [31:0] ADDR;
   logic [31:0] DATA_RD;
@@ -17,5 +32,6 @@ interface memory_rd_only_32_32;
 
 
 endinterface
+/* verilator lint_on DECLFILENAME */
 
 `endif //!DEF__memory_rd_only_32_32__

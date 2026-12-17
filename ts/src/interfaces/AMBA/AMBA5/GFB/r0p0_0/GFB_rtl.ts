@@ -64,9 +64,9 @@ export class GFB_rtl extends Interface {
       role
     )
     this.signals = {
-      FCLK: { width: 1 },
+      FCLK: { width: 1, isClock: 'posedge' },
       FCLKEN: { width: 1 },
-      FRESETn: { width: 1 },
+      FRESETn: { width: 1, isReset: 'lowasync' },
       FADDR: { width: params.AW || 32 },
       FCMD: { width: 3 },
       FWDATA: { width: params.DW || 32 },

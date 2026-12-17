@@ -57,6 +57,8 @@ export const DEFAULT_LOAD_LIST = 'patterns/load.txt'
  * lines then name the testcase.
  */
 export class SimTop extends TSSV.Module {
+  /** A testbench top takes a `name`: the build and run scripts refer to it by name. */
+  static takesName = true
   constructor (params: SimTop_Parameters) {
     const h = params.harness
     super({ name: params.name })

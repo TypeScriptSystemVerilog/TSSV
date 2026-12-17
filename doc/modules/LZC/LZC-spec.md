@@ -17,8 +17,9 @@ Defined in `LZC_Parameters extends TSSVParameters`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | `LZC_<dataWidth>` | Module name. If omitted, TSSV derives it from `dataWidth`. |
 | `dataWidth` | `IntRange<1, 256>` | — | Bit width of `data_in`. The constructor rejects a value that isn't an integer from 1 to 256. |
+
+The module takes no `name`: TSSV derives its module name from `dataWidth`, `LZC_<dataWidth>` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 ---
 

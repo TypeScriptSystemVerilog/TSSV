@@ -192,10 +192,11 @@ or `<R>: window ... doesn't fit in the <n>-bit bus address` for an address out o
 
 #### Properties
 
-| Property | Type | Description | Overrides |
-| ------ | ------ | ------ | ------ |
-| <a id="params"></a> `params` | [`RegisterBlockParameters`](#registerblockparameters) | the module's parameters, as passed to the constructor, with `name` set to the module name | [`Module`](Base.md#module).[`params`](Base.md#params-2) |
-| <a id="regdefs"></a> `regDefs` | [`RegisterBlockDef`](#registerblockdef)\<`T`\> | the register map the block was built from | - |
+| Property | Modifier | Type | Default value | Description | Overrides |
+| ------ | ------ | ------ | ------ | ------ | ------ |
+| <a id="takesname"></a> `takesName` | `static` | `boolean` | `true` | a block takes a `name` ([RegisterBlockParameters](#registerblockparameters)) | [`Module`](Base.md#module).[`takesName`](Base.md#takesname-1) |
+| <a id="params"></a> `params` | `public` | [`RegisterBlockParameters`](#registerblockparameters) | `undefined` | the module's parameters, as passed to the constructor, with `name` set to the module name | [`Module`](Base.md#module).[`params`](Base.md#params-2) |
+| <a id="regdefs"></a> `regDefs` | `public` | [`RegisterBlockDef`](#registerblockdef)\<`T`\> | `undefined` | the register map the block was built from | - |
 
 #### Methods
 
@@ -228,7 +229,7 @@ the same hash a derived module name holds: the map is the whole block.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `params` | [`TSSVParameters`](Base.md#tssvparameters) | the parameters to list |
+| `params` | [`NamedParameters`](Base.md#namedparameters) | the parameters to list |
 | `opts?` | \{ `prefix?`: `string`; `skipName?`: `boolean`; \} | as for [Module.formatParametersForComment](Base.md#formatparametersforcomment) |
 | `opts.prefix?` | `string` | - |
 | `opts.skipName?` | `boolean` | - |
@@ -306,11 +307,12 @@ The register map of a [RegisterBlock](#registerblock). `doc/framework/registers.
 
 ### RegisterBlockParameters
 
-The parameters of a [RegisterBlock](#registerblock)
+The parameters of a [RegisterBlock](#registerblock). A block takes a `name`, since a parent such as `FIR`
+and the software that uses it refer to it by name; the name is also its RALF `block`'s
 
 #### Extends
 
-- [`TSSVParameters`](Base.md#tssvparameters)
+- [`NamedParameters`](Base.md#namedparameters)
 
 #### Indexable
 
@@ -322,7 +324,7 @@ The parameters of a [RegisterBlock](#registerblock)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="name"></a> `name?` | `string` | the SystemVerilog module name. Without it, the name is derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2); the constructor then sets it | [`TSSVParameters`](Base.md#tssvparameters).[`name`](Base.md#name) |
+| <a id="name"></a> `name?` | `string` | the SystemVerilog module name, or the SV interface's name, as given. Without it, the name is derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2); a module's constructor then sets it | [`NamedParameters`](Base.md#namedparameters).[`name`](Base.md#name-1) |
 | <a id="businterface"></a> `busInterface?` | `"Memory"` \| `"TL_UL"` \| `"APB"` | the bus type. The bus interface argument picks it; if this is set, it must agree | - |
 | <a id="endianess"></a> `endianess?` | `"little"` | the byte order; only `'little'`, the default. It appears only in the parameter comment and the name | - |
 | <a id="busidwidth"></a> `busIDWidth?` | `8` | accepted but not used | - |

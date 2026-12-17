@@ -1,12 +1,13 @@
 /** @module Base */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { type SVModuleHeader, parseSVModules, selectSVModule } from './SVModuleHeader.js'
 import { expandSVFileList, guardSVImport, importGuard } from './SVFileList.js'
 import { type ModuleTable, type ResetWaiver, TESTBENCH_MARKER, checkModule } from './ModuleCheck.js'
-import { type ContractManifest, type ModulePorts, type PortContract, contractText, resolveContract, wrapperSV } from './PortContract.js'
+import { type ContractManifest, type ModulePorts, type PortContract, type PortSignal, contractText, resolveContract, wrapperSV } from './PortContract.js'
 import { runVerible } from '../tools/formatters/verible.js'
+import { SV_KEYWORDS, SVType, Enum, typeClosure } from './Types.js'
 import { type Origin, generatedHeader, originOf } from './Origin.js'
 import { type ViewCondition, type ViewGroup, type ViewOptions, type ViewSet, type ViewsManifest, UNCHECKED_MARKER, ViewScope, checkViewName, conditionLinted, defineBuild, defineView, describeCondition, describeSet, effectiveKey, isSelected, viewSets, wrapInConditions } from './View.js'
 
@@ -33,26 +34,42 @@ export type ParameterValue =
   object
 
 /**
- * A module's parameters, the first argument of {@link Module}'s constructor. Each module class
- * extends it with its own keys.
+ * A module's or interface's parameters, the first argument of its class's constructor. Each class
+ * extends it with its own keys. A class whose parameters extend it takes no `name`: its module
+ * name, or its interface's name, is derived from its parameters (`doc/framework/concepts.md` §2).
+ * A class that takes a `name` extends {@link NamedParameters} instead.
  */
 export interface TSSVParameters {
   /**
-   * the SystemVerilog module name. Without it, the name is derived from the class name and the
-   * other parameters' values (`doc/framework/concepts.md` §2); the constructor then sets it
+   * not taken: the name is derived from the parameters. Passing one fails to compile, and the
+   * constructor throws if the type is bypassed. A class opts in to `name` with
+   * `static takesName = true` and parameters that extend {@link NamedParameters}
+   */
+  name?: never
+  [name: string]: ParameterValue | undefined
+}
+
+/**
+ * The parameters of a class that takes a `name`: one that sets `static takesName = true`
+ * ({@link Module.takesName}, {@link Interface.takesName}). A class opts in when something outside
+ * TSSV refers to it by name, or when the class builds a short name itself because the derived one
+ * is unwieldy. Either way the name must differ for each set of parameter values that the class's
+ * instances in one design take (`doc/framework/concepts.md` §2).
+ */
+export interface NamedParameters {
+  /**
+   * the SystemVerilog module name, or the SV interface's name, as given. Without it, the name is
+   * derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2);
+   * a module's constructor then sets it
    */
   name?: string | undefined
   [name: string]: ParameterValue | undefined
 }
 
-/** A SystemVerilog enum type for a signal of type `'enum'`: its type name, width and values */
-export interface SVEnum {
-  /** the enum's type name */
-  typeName: string
-  /** the width of the enum's base type, in bits */
-  width: number
-  /** each enumerator's name and value */
-  values: Record<string, bigint>
+// The error for a `name` given to a class that hasn't opted in to one
+function nameRefused (cls: { name: string }, kind: string, name: unknown): Error {
+  return Error(`${cls.name}: got name ${typeof name === 'string' ? JSON.stringify(name) : String(name)}, but the class takes no name: its ${kind} name is ` +
+    'derived from its parameters. A class opts in to name with static takesName = true (doc/framework/concepts.md §2)')
 }
 
 /**
@@ -71,9 +88,15 @@ export type SVAttributes = Record<string, string | number | bigint | true>
  * signal parameters, shared by {@link Signal} and {@link IOSignal}
  */
 export interface baseSignal {
-  /** the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by {@link Module.addConstSignal} */
-  type?: 'wire' | 'reg' | 'const logic' | 'logic' | 'enum'
-  /** the width in bits; default 1. A width over 1 is declared `[width-1:0]` */
+  /**
+   * the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set
+   * by {@link Module.addConstSignal}. A type of an interface's package, such as
+   * `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the
+   * width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's
+   * file (types-and-blasted-ports spec §5.1)
+   */
+  type?: 'wire' | 'reg' | 'const logic' | 'logic' | SVType
+  /** the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's */
   width?: number
   /**
    * marks a clock and its active edge. {@link Module.addRegister} and
@@ -91,8 +114,6 @@ export interface baseSignal {
   isArray?: bigint
   /** a description of the signal for readers and tools; the core doesn't emit it */
   description?: string
-  /** the enum type of a signal of type `'enum'`; the core doesn't emit it */
-  enum?: SVEnum
   /**
    * attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on
    * interface signals.
@@ -127,6 +148,93 @@ function attributePrefix (declName: string, attributes: SVAttributes | undefined
     }
   }
   return (specs.length > 0) ? `(* ${specs.join(', ')} *) ` : ''
+}
+
+/**
+ * A declaration's SystemVerilog type, as written: its `type`, or `logic` if it has none.
+ * @param declName the declared signal or port, as `<module or interface>.<name>`, for error messages
+ * @param type the declaration's `type`
+ * @returns the type to write
+ * @throws `<declName>: a signal can't have type 'enum'; ...` if `type` is `'enum'`, which TypeScript
+ * refuses but a cast or a JavaScript caller can still pass
+ */
+function declaredType (declName: string, type: baseSignal['type']): string {
+  if ((type as string | undefined) === 'enum') {
+    throw Error(`${declName}: a signal can't have type 'enum'; enum types come from an interface's types ` +
+      '(TSSV epic #257)')
+  }
+  if (type instanceof SVType) return type.qualifiedName()
+  return type || 'logic'
+}
+
+/**
+ * A declaration's type, sign and range, as written before its name: `logic signed [7:0]`, or, for
+ * a signal typed with a type of an interface's package, the type's full name, such as
+ * `PacketBus_d8::word_t`, which sets the width
+ * @param declName the declared signal or port, as `<module or interface>.<name>`, for error messages
+ * @param sig the declaration
+ * @returns the text
+ * @throws `<declName>: it has type <type>, which sets its width and sign, so it takes no width or
+ * isSigned` for a typed signal that sets either; and as {@link declaredType} does
+ */
+function declaredTypeAndRange (declName: string, sig: baseSignal): string {
+  if (sig.type instanceof SVType && (sig.width !== undefined || sig.isSigned === true)) {
+    throw Error(`${declName}: it has type ${sig.type.qualifiedName()}, which sets its width and sign, so it takes no width or isSigned`)
+  }
+  const range = (sig.width ?? 0) > 1 ? ` [${Number(sig.width) - 1}:0]` : ''
+  return `${declaredType(declName, sig.type)}${sig.isSigned === true ? ' signed' : ''}${range}`
+}
+
+/**
+ * A signal's width in bits: its type's, if it has a type of an interface's package, else its
+ * `width`, default 1
+ * @param sig the signal; undefined counts as 1 bit
+ * @returns the width
+ */
+function sigWidth (sig: baseSignal | undefined): number {
+  if (sig === undefined) return 1
+  if (sig.type instanceof SVType) return sig.type.width
+  return Number(sig.width ?? 1)
+}
+
+/**
+ * A value as written into a signal of a type of an interface's package (types-and-blasted-ports
+ * spec §4.4): for an enum, the full name of the member whose value it is, such as
+ * `PacketBus_d8::READ`, since Verilator and slang reject `'0` or `2'd1` there; for a struct or
+ * union, only 0, written `'0`. A register's reset, a constant and a null view's tie are written
+ * with it.
+ * @param where what the value is for, such as `addRegister(kind_q)`, for error messages
+ * @param type the signal's type
+ * @param value the value
+ * @returns the text to write
+ * @throws `<where>: <value> is no member of <type>; its members are ...` for an enum value that
+ * no member has
+ * @throws `<where>: a signal of type <type> takes only 0, not <value>` for a struct or union
+ */
+function typedValue (where: string, type: SVType, value: bigint): string {
+  if (type instanceof Enum) {
+    const member = Object.entries(type.members).find(([, v]) => v === value)
+    if (member === undefined) {
+      const members = Object.entries(type.members).map(([name, v]) => `${name} = ${v}`).join(', ')
+      throw Error(`${where}: ${value} is no member of ${type.qualifiedName()}; its members are ${members}`)
+    }
+    return `${type.packageName()}::${member[0]}`
+  }
+  if (value !== 0n) throw Error(`${where}: a signal of type ${type.qualifiedName()} takes only 0, not ${value}`)
+  return "'0"
+}
+
+/** Whether a signal is a constant: a `const logic`, or a typed signal with a value ({@link Module.addConstSignal}) */
+function isConstant (sig: baseSignal & { value?: unknown }): boolean {
+  return sig.type === 'const logic' || (sig.type instanceof SVType && typeof sig.value === 'bigint')
+}
+
+/**
+ * How a message names a signal's type: as {@link declaredType} does, with `const` before a typed
+ * constant's
+ */
+function typeText (declName: string, sig: baseSignal & { value?: unknown }): string {
+  return `${isConstant(sig) && sig.type instanceof SVType ? 'const ' : ''}${declaredType(declName, sig.type)}`
 }
 
 /**
@@ -362,8 +470,8 @@ enum BinaryOp {
 export class Interface {
   /** the interface's base name; {@link Interface.interfaceName} appends the parameter values */
   name: string
-  /** the parameters; their values name the SV interface type */
-  params: TSSVParameters
+  /** the parameters; their values, or a `name` among them, name the SV interface type */
+  params: NamedParameters
   /** the bundle's signals, by name */
   signals: Signals
   /**
@@ -378,15 +486,35 @@ export class Interface {
    * file's file header. Set it as on a module class ({@link Module.spec}).
    */
   static spec?: string
+  /**
+   * Opts the class in to a `name` in its parameters, which is then the SV interface's name as
+   * given ({@link Interface.interfaceName}). Set it as on a module class ({@link Module.takesName}),
+   * with parameters that extend {@link NamedParameters}. A subclass inherits it. `Interface` used
+   * directly takes a `name` too.
+   */
+  static takesName?: boolean
+  /**
+   * The parameters the class writes as constants in its package beyond the default, and those it
+   * leaves out, as {@link Module.localparams} does for a module's localparams
+   * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
+   * bigint or a boolean is written, and no other; `name` never is. A subclass inherits it.
+   */
+  static localparams?: LocalparamRequest
   /** @internal where this interface came from, for its generated file's file header */
   readonly origin: Origin
   /**
    * @param name the base name of the SV interface type
-   * @param params the parameters, whose values are appended to `name` to name the type
+   * @param params the parameters, whose values are appended to `name` to name the type. A class
+   * that takes a name ({@link Interface.takesName}) may set the whole name with `params.name`
    * @param role the modport the module sees; omit it for a local bundle
    * @param signals the bundle's signals
+   * @throws `<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+   * that hasn't opted in to one
    */
-  constructor (name: string, params: TSSVParameters = {}, role: string | undefined = undefined, signals = {}) {
+  constructor (name: string, params: NamedParameters = {}, role: string | undefined = undefined, signals = {}) {
+    if (params.name !== undefined && new.target !== Interface && new.target.takesName !== true) {
+      throw nameRefused(new.target, 'interface', params.name)
+    }
     this.name = name
     this.params = params
     this.role = role
@@ -395,23 +523,423 @@ export class Interface {
   }
 
   /**
-   * The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
-   * instances bind only if their names match, so two `Memory` instances with different
-   * `DATA_WIDTH`s are different types.
-   * @returns the SV interface type's name, e.g. `memory_bidi_32_32`
+   * The interface's expanded name: `params.name` if it is set, which only a class that takes a
+   * name allows ({@link Interface.takesName}); otherwise `name`, then each other parameter value,
+   * joined with `_`. It names the interface's file, `<name>.sv`, and the package in it, if the
+   * interface has constants or types to put there ({@link Interface.packageNames}); the SV
+   * interface in that file is {@link Interface.svInterfaceName}. Two instances bind only if their
+   * names match, so two `Memory` instances with different `DATA_WIDTH`s are different types. Two
+   * interfaces in one design may share a name only if they are the same class with the same
+   * parameter values ({@link Module.addInterface}).
+   * @returns the expanded name, e.g. `memory_bidi_32_32`
    */
   interfaceName (): string {
-    const vName = `${this.name}_${Object.values(this.params).join('_')}`
-    return vName
+    if (typeof this.params.name === 'string') return this.params.name
+    const values = Object.entries(this.params).filter(([key]) => key !== 'name').map(([, value]) => value)
+    return `${this.name}_${values.join('_')}`
+  }
+
+  /**
+   * The SV interface's name, {@link Interface.interfaceName} followed by `_intf`. Every place
+   * TSSV writes the SV interface uses it: an interface port (`memory_bidi_32_32_intf.inward regs`),
+   * a local bundle (`memory_bidi_32_32_intf w ();`) and the interface's definition. The package
+   * in the same file, if there is one, keeps the expanded name, so the two names differ, as
+   * Verilator requires. An interface with no package keeps the `_intf` name too, so the name
+   * doesn't change when a later parameter or type adds a package.
+   * @returns the SV interface's name, e.g. `memory_bidi_32_32_intf`
+   */
+  svInterfaceName (): string {
+    return `${this.interfaceName()}_intf`
+  }
+
+  /**
+   * The types of the interface's package, by name (types-and-blasted-ports spec §4.4). The
+   * constructor assigns them, as `this.types = { kind_e: kind, word_t: word }`, and the
+   * assignment links each type to this interface: TSSV then writes it in this interface's package,
+   * names it `<package>::<type>` everywhere else, and includes this interface's file wherever it
+   * is used. The package declares them after its constants, each after the types it uses. A type
+   * may use a type of another interface's package; that package's file comes first, and this
+   * one's includes it.
+   *
+   * The types are kept outside the object, so a copy of it made with `Object.assign()` has none.
+   * @throws `<interface>: ...` for a key that isn't its type's name, a type that belongs to another
+   * interface, a type that uses one that belongs to no interface and isn't among them, or two
+   * types or enum members of one name
+   */
+  get types (): Readonly<Record<string, SVType>> {
+    return interfaceTypes.get(this) ?? {}
+  }
+
+  /** links each type to this interface, as the getter describes */
+  set types (types: Readonly<Record<string, SVType>>) {
+    const where = this.interfaceName()
+    const own = new Set<SVType>()
+    for (const [key, t] of Object.entries(types)) {
+      if (!(t instanceof SVType)) throw Error(`${where}: types.${key} is not an Enum, a PackedStruct or a PackedUnion`)
+      if (key !== t.name) throw Error(`${where}: types.${key} holds type ${t.name}: each key is its type's name`)
+      if (t.owner !== undefined && t.owner !== this) {
+        throw Error(`${where}: type ${t.name} already belongs to ${t.owner.interfaceName()}`)
+      }
+      own.add(t)
+    }
+    for (const t of own) {
+      for (const used of typeClosure([t])) {
+        if (!own.has(used) && used.owner === undefined) {
+          throw Error(`${where}: type ${t.name} uses ${used.name}, which belongs to no interface: add it to types`)
+        }
+      }
+    }
+    packageTypeNames(where, [...own])
+    for (const t of own) t.owner = this
+    interfaceTypes.set(this, { ...types })
+  }
+
+  /**
+   * The other interfaces whose packages this one's types and signals use, each once: the files
+   * this interface's file includes, which come before it in the compile order
+   * @returns the interfaces, in the order their types are first used
+   */
+  packageDependencies (): Interface[] {
+    const name = this.interfaceName()
+    const deps: Interface[] = []
+    const signalTypes = Object.values(this.signals).flatMap(sig => sig?.type instanceof SVType ? [sig.type] : [])
+    for (const t of typeClosure([...Object.values(this.types), ...signalTypes])) {
+      const owner = t.owner
+      if (owner instanceof Interface && t.packageName() !== name && !deps.some(d => d.interfaceName() === t.packageName())) deps.push(owner)
+    }
+    return deps
+  }
+
+  /**
+   * The names the interface's package declares: its constants, its types, and their enum members.
+   * None if the interface has no constants and no types, and then it writes no package
+   * (types-and-blasted-ports spec §4.1).
+   * @throws `<interface>: parameter <name> ...` for a constant that can't be written
+   * ({@link Interface.localparams})
+   */
+  packageNames (): Set<string> {
+    const types = packageTypeNames(this.interfaceName(), Object.values(this.types))
+    return new Set([...packageConstants(this).map(c => c.name), ...types.keys()])
   }
 }
 
 /**
- * The definition of `intf`'s interface, `interface <interfaceName()>; ... endinterface`,
- * unformatted. Internal to emission: `Module.writeSystemVerilogFiles()` writes it to the
- * interface's own file.
+ * The interface whose package declares `type`, which a signal or port `where` has
+ * @throws `<where>: type <name> belongs to no interface: ...` if no interface's `types` holds it
  */
-function interfaceSystemVerilog (intf: Interface): string {
+function typeOwner (type: SVType, where: string): Interface {
+  const owner = type.owner
+  if (!(owner instanceof Interface)) throw Error(`${where}: type ${type.name} belongs to no interface: add it to an interface's types`)
+  return owner
+}
+
+// Each interface object's types. They are kept outside the class, because a private field makes
+// TypeScript's mapped types of an interface class, such as AXI4XBar's, no longer match
+const interfaceTypes = new WeakMap<Interface, Readonly<Record<string, SVType>>>()
+
+/**
+ * The names that `types` declare in package `where`, each with what it names: each type's name,
+ * and each enum member's
+ * @throws `<where>: ...` for two of one name
+ */
+function packageTypeNames (where: string, types: readonly SVType[]): Map<string, string> {
+  const names = new Map<string, string>()
+  const declare = (name: string, what: string): void => {
+    const other = names.get(name)
+    if (other !== undefined) throw Error(`${where}: ${what} and ${other} share the name ${name}, which the package declares once`)
+    names.set(name, what)
+  }
+  for (const t of types) {
+    declare(t.name, `type ${t.name}`)
+    if (t instanceof Enum) for (const m of Object.keys(t.members)) declare(m, `a member of enum ${t.name}`)
+  }
+  return names
+}
+
+/**
+ * The constants of `intf`'s package: its parameters as localparams, by the rules of a module's
+ * (types-and-blasted-ports spec §4.3), given the class's `static localparams`. A constant may not
+ * take the name of one of the package's types or enum members.
+ */
+function packageConstants (intf: Interface): Localparam[] {
+  const where = intf.interfaceName()
+  const taken = packageTypeNames(where, Object.values(intf.types))
+  return localparams(intf.params, (intf.constructor as typeof Interface).localparams, taken, where, '§4.3')
+}
+
+/**
+ * Whether `intf`'s file holds a package: only if the package holds something, a constant or a
+ * type (types-and-blasted-ports spec §4.1)
+ */
+function writesPackage (intf: Interface): boolean {
+  return intf.packageNames().size > 0
+}
+
+/**
+ * Whether `intf`'s file holds its SV interface, `<svInterfaceName()>`: only if it declares
+ * signals (types-and-blasted-ports spec §4.1)
+ */
+function writesSVInterface (intf: Interface): boolean {
+  return Object.keys(intf.signals).length > 0
+}
+
+/**
+ * A parameter value as compact, readable text for a Verilog comment. An object's keys are sorted,
+ * so the text is deterministic.
+ */
+function formatParameterValue (v: ParameterValue): string {
+  if (typeof v === 'bigint') return v.toString() + 'n'
+  if (typeof v === 'string' || typeof v === 'number') return String(v)
+
+  if (Array.isArray(v)) {
+    return '[' + v.map((x) => formatParameterValue(x as ParameterValue)).join(', ') + ']'
+  }
+
+  if (typeof v === 'object' && v !== null) {
+    const rec = v as Record<string, ParameterValue | undefined>
+    const entries = Object.entries(rec)
+      .filter((entry): entry is [string, ParameterValue] => entry[1] !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+
+    // Nice-ish IntRange formatting if it looks like {min:number,max:number} or similar.
+    const looksNumeric =
+      entries.length > 0 && entries.every(([, val]) => typeof val === 'number')
+
+    if (looksNumeric) {
+      return '{' + entries.map(([k, val]) => `${k}:${val as number}`).join(', ') + '}'
+    }
+
+    return '{ ' + entries.map(([k, val]) => `${k}=${formatParameterValue(val)}`).join(', ') + ' }'
+  }
+
+  return String(v)
+}
+
+/**
+ * `params` as `// key.path = value` lines, the default of `Module.formatParametersForComment()`
+ * and the lines of an interface's parameter comment. Keys are sorted, a nested object's keys are
+ * joined with `.`, and `undefined` values are left out.
+ * @param params the parameters to list
+ * @param opts.prefix the text before each `key = value`; default `// `
+ * @param opts.skipName leave out `name`; default `true`
+ * @returns one indented line per parameter, joined with newlines
+ */
+function parameterCommentLines (params: NamedParameters, opts?: { prefix?: string, skipName?: boolean }): string {
+  const lines: string[] = []
+  const prefix = opts?.prefix ?? '// '
+  const skipName = opts?.skipName ?? true
+
+  const walk = (obj: Record<string, ParameterValue | undefined>, path: string[]): void => {
+    const keys = Object.keys(obj).sort()
+    for (const key of keys) {
+      if (skipName && key === 'name') continue
+
+      const val = obj[key]
+      if (val === undefined) continue
+
+      // Avoid recursing into arrays; those format inline.
+      const isPlainObject =
+        typeof val === 'object' && val !== null && !Array.isArray(val)
+
+      if (isPlainObject) {
+        walk(val as Record<string, ParameterValue | undefined>, [...path, key])
+      } else {
+        const fullPath = [...path, key].join('.')
+        lines.push(`   ${prefix}${fullPath} = ${formatParameterValue(val)}`)
+      }
+    }
+  }
+
+  walk(params, [])
+  return lines.join('\n')
+}
+
+/**
+ * The Parameters comment block around `lines`, as `Module.formatParametersForComment()` or
+ * {@link parameterCommentLines} writes them, or '' if there are none. It heads a module's body
+ * and an interface's file.
+ */
+function formatParametersAsVerilogComment (lines: string): string {
+  if (!lines.trim()) return ''
+  return [
+    '\n   // ------------------------------------------------------------------',
+    '   // Parameters',
+    '   // ------------------------------------------------------------------',
+    lines,
+    '   // ------------------------------------------------------------------\n'
+  ].join('\n')
+}
+
+/**
+ * What a class asks of its localparams beyond the default, as {@link Module.localparams} sets it
+ * (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
+ * bigint or a boolean is written, and no other.
+ */
+export interface LocalparamRequest {
+  /**
+   * parameters written that aren't by default: a string, an array of numbers or bigints, or a
+   * number that isn't whole, which is written as `real`
+   */
+  add?: readonly string[]
+  /** parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) */
+  omit?: readonly string[]
+}
+
+/** A localparam: the parameter's name, and its declaration, `localparam <type> <name> = <value>;` */
+interface Localparam { name: string, declaration: string }
+
+/**
+ * The SV type of an integer constant that holds every value in `values`, and the literal of one
+ * value in it. A constant has no width of its own, only a value, so it takes the smallest of 32
+ * bits, 64 bits or a multiple of 64 that holds the values (types-and-blasted-ports spec §4.3):
+ * `int unsigned`, or `int` if a value is negative; `longint unsigned` or `longint` past 32 bits;
+ * `logic [N-1:0]` or `logic signed [N-1:0]` past 64. Text that uses it narrower casts it.
+ */
+function integerConstantType (values: readonly bigint[]): { type: string, literal: (v: bigint) => string } {
+  const signed = values.some(v => v < 0n)
+  // the bits each value needs as two's complement if any is negative, else as unsigned
+  const bits = Math.max(...values.map(v => (v < 0n ? -v - 1n : v).toString(2).length + (signed ? 1 : 0)))
+  if (bits <= 32) return { type: signed ? 'int' : 'int unsigned', literal: v => v.toString() }
+  if (bits <= 64 && !signed) return { type: 'longint unsigned', literal: v => `64'h${v.toString(16)}` }
+  if (bits <= 64) return { type: 'longint', literal: v => v < 0n ? `-64'sd${-v}` : `64'sd${v}` }
+  const w = Math.ceil(bits / 64) * 64
+  return signed
+    ? { type: `logic signed [${w - 1}:0]`, literal: v => v < 0n ? `-${w}'sd${-v}` : `${w}'sd${v}` }
+    : { type: `logic [${w - 1}:0]`, literal: v => `${w}'h${v.toString(16)}` }
+}
+
+/**
+ * The localparam declaration of parameter `name` with `value`, or undefined if the value isn't
+ * written (types-and-blasted-ports spec §4.3):
+ * - always, a whole number or a bigint, in the type {@link integerConstantType} gives it, and a
+ *   boolean, as `bit`;
+ * - if `added`, also a string, as `string`; an array of whole numbers and bigints, as an unpacked
+ *   array of the type that holds every element; and any other finite number, as `real`.
+ *
+ * An object is never written.
+ * @throws `<where>: parameter <name> ...` for an added value that can't be written: an object,
+ * a string holding a quote, backslash or newline, a number that isn't finite, or an array that is
+ * empty or holds anything but whole numbers and bigints
+ */
+function localparamDeclaration (name: string, value: ParameterValue, added: boolean, where: string): string | undefined {
+  if (typeof value === 'boolean') return `localparam bit ${name} = 1'b${value ? 1 : 0};`
+  if (typeof value === 'bigint' || (typeof value === 'number' && Number.isInteger(value))) {
+    const v = BigInt(value)
+    const { type, literal } = integerConstantType([v])
+    return `localparam ${type} ${name} = ${literal(v)};`
+  }
+  if (!added) return undefined
+  const refuse = (what: string): Error => Error(`${where}: parameter ${name} can't be written as a localparam: ${what}`)
+  if (typeof value === 'string') {
+    if (/["\\\r\n]/.test(value)) throw refuse(`its value ${JSON.stringify(value)} holds a quote, backslash or newline`)
+    return `localparam string ${name} = "${value}";`
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw refuse(`its value ${value} isn't finite`)
+    return `localparam real ${name} = ${value};`
+  }
+  if (Array.isArray(value)) {
+    const items = value as unknown[]
+    if (items.length === 0) throw refuse('an array with no elements')
+    if (!items.every(e => typeof e === 'bigint' || (typeof e === 'number' && Number.isInteger(e)))) {
+      throw refuse('an array that holds anything but whole numbers and bigints')
+    }
+    const elements = items.map(e => BigInt(e as number | bigint))
+    const { type, literal } = integerConstantType(elements)
+    return `localparam ${type} ${name}[${elements.length}] = '{${elements.map(literal).join(', ')}};`
+  }
+  throw refuse('an object is never written')
+}
+
+/**
+ * The localparams of a parameter bag, sorted by name: a module's (types-and-blasted-ports spec
+ * §6), and a package's constants (§4.3), which follow the same rules. Each parameter that
+ * {@link localparamDeclaration} writes is one, given `request`'s `add`, except those in its
+ * `omit`; `name` and undefined values never are.
+ * @param params the parameters
+ * @param request the class's `static localparams`, if it sets one
+ * @param taken the names already declared where the localparams go, each with what it names, such
+ * as `'a port'`
+ * @param where the module or package, for error messages
+ * @param section the spec's section that the error message cites
+ * @throws `<where>: parameter <name> ...` for a parameter written whose name isn't a legal
+ * SystemVerilog identifier, is an SV keyword, or is in `taken`; or one that `add` names that
+ * can't be written ({@link localparamDeclaration})
+ */
+function localparams (params: NamedParameters, request: LocalparamRequest | undefined, taken: ReadonlyMap<string, string>, where: string, section = '§6'): Localparam[] {
+  const written: Localparam[] = []
+  for (const name of Object.keys(params).sort()) {
+    const value = params[name]
+    if (name === 'name' || value === undefined || request?.omit?.includes(name) === true) continue
+    const declaration = localparamDeclaration(name, value, request?.add?.includes(name) === true, where)
+    if (declaration === undefined) continue
+    const clash = !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(name)
+      ? 'is not a legal SystemVerilog identifier'
+      : SV_KEYWORDS.has(name) ? 'is an SV keyword' : taken.has(name) ? `is also the name of ${taken.get(name)}` : undefined
+    if (clash !== undefined) {
+      throw Error(`${where}: parameter ${name} ${clash}, so it can't be written as a localparam. Rename it, ` +
+        `or leave it out with static localparams = { omit: ['${name}'] } (types-and-blasted-ports spec ${section})`)
+    }
+    written.push({ name, declaration })
+  }
+  return written
+}
+
+/**
+ * `declarations`, one per line, inside a `UNUSEDPARAM` waiver with its justification (LINT-3), or
+ * '' if there are none. Verilator's `-Wall` flags a localparam that nothing uses, and the
+ * localparams are there for text that may name only some of them: the module's own, a
+ * testbench's, or a package's users'.
+ */
+function localparamBlock (declarations: readonly string[]): string {
+  if (declarations.length === 0) return ''
+  return [
+    '   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)',
+    ...declarations.map(d => `   ${d}`),
+    '   /* verilator lint_on UNUSEDPARAM */'
+  ].join('\n') + '\n'
+}
+
+/**
+ * The text of `intf`'s file inside its guard, unformatted (types-and-blasted-ports spec §4.1):
+ * - the parameter comment, in the format of a module's Parameters block, or none if `intf` has
+ *   no parameters other than `name`;
+ * - the package `<interfaceName()>`, with the interface's constants
+ *   ({@link Interface.localparams}), then the types of its own that {@link Interface.types} use,
+ *   each after those it uses; no package if it has neither, since an empty one carries nothing;
+ * - if `intf` declares signals, its SV interface, `<svInterfaceName()>`, with its signals and
+ *   modports. It keeps the `_intf` name with no package, so the name doesn't change when a later
+ *   parameter or type adds one.
+ *
+ * An interface with no signals has no SV interface, so {@link Module.addInterface} throws on it;
+ * a module reaches its file only through its package. Verilator wants each declaration named as
+ * its file, and the SV interface isn't, so it sits inside a `DECLFILENAME` waiver, whose
+ * justification says what the file is named after. Internal to emission:
+ * `Module.writeSystemVerilogFiles()` writes it to the interface's own file.
+ * @param waiveTimescale wrap the package, if there is one, in a `TIMESCALEMOD` waiver, for a run
+ * that imports an SV file that sets a `` `timescale ``: Verilator flags a package compiled before
+ * that file, which has no timescale, where it didn't flag an interface
+ */
+function interfaceSystemVerilog (intf: Interface, waiveTimescale = false): string {
+  const name = intf.interfaceName()
+  const paramComment = formatParametersAsVerilogComment(parameterCommentLines(intf.params))
+  const constants = localparamBlock(packageConstants(intf).map(c => c.declaration))
+  const types = typeClosure(Object.values(intf.types)).filter(t => t.packageName() === name)
+    .map(t => t.definition().split('\n').map(line => `   ${line}`).join('\n') + '\n')
+  const contents = [constants, ...types].filter(part => part !== '').join('\n')
+  let packageText = ''
+  if (writesPackage(intf)) {
+    packageText = `package ${name};
+${contents}endpackage
+`
+    if (waiveTimescale) {
+      packageText = `/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
+${packageText}/* verilator lint_on TIMESCALEMOD */
+`
+    }
+  }
+  if (!writesSVInterface(intf)) return `${paramComment}${packageText}`
+
   const signalArray: string[] = []
   Object.keys(intf.signals).forEach((key) => {
     const thisSignal = intf.signals[key]
@@ -419,12 +947,7 @@ function interfaceSystemVerilog (intf: Interface): string {
       if (Object.keys(thisSignal.attributes ?? {}).length > 0) {
         throw Error(`${intf.name}.${key}: attributes are not supported on interface signals`)
       }
-      let rangeString = ''
-      const signString = (thisSignal.isSigned) ? ' signed' : ''
-      if ((thisSignal.width || 0) > 1) {
-        rangeString = `[${Number(thisSignal.width) - 1}:0]`
-      }
-      signalArray.push(`${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}`)
+      signalArray.push(`${declaredTypeAndRange(`${intf.name}.${key}`, thisSignal)} ${key}`)
     }
   })
   const signalString: string = `   ${signalArray.join(';\n   ')}`
@@ -439,21 +962,39 @@ function interfaceSystemVerilog (intf: Interface): string {
     modportsString += `
     modport ${modport} (
 ${modportArray.join(',\n')}
-    );           
+    );
 `
   }
-  const verilog = `
-interface ${intf.interfaceName()};
+  const fileNamedAfter = packageText === ''
+    ? 'the file has the interface\'s name, without _intf'
+    : 'the file is named after the package; the SV interface shares it'
+  const interfaceText = `
+/* verilator lint_off DECLFILENAME */  // ${fileNamedAfter} (LINT-3)
+interface ${intf.svInterfaceName()};
 
 ${signalString};
 
 ${modportsString}
 
 endinterface
-        
+/* verilator lint_on DECLFILENAME */
 `
 
-  return verilog
+  return `${paramComment}${packageText}${interfaceText}`
+}
+
+// One plain port of a module with noInterfacePorts (types-and-blasted-ports spec §7.2): member
+// `member` of interface port `port`, written `<port>_<member>`, with the member's signal and its
+// direction in the port's modport
+interface BlastedPort { name: string, port: string, member: string, direction: PortDirection, signal: Signal }
+
+/** What {@link Module.usePackage} returns: the full names of what a package holds */
+export interface PackageRef {
+  /**
+   * The full name, `<package>::<name>`, of one of the package's constants, types or enum members.
+   * Throws on a name the package doesn't hold.
+   */
+  ref: (name: string) => string
 }
 
 /** A module's interface instances, by instance name */
@@ -487,11 +1028,15 @@ function canonicalJSON (value: unknown): string {
 * constructor, then describes its logic with the `add*()` builders below. Each builder checks
 * its arguments and records the result; {@link Module.writeSystemVerilogFiles} emits the SV
 * (`doc/framework/concepts.md` §1).
+*
+* `P` is the class's parameters type: one that extends {@link TSSVParameters}, or
+* {@link NamedParameters} for a class that takes a name ({@link Module.takesName}).
 */
-export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSignals = IOSignals> {
+export class Module<P extends NamedParameters = NamedParameters, IO extends IOSignals = IOSignals> {
   /**
-    * name contains the resulting SystemVerilog module name: `params.name` if it is set, otherwise
-    * one derived from the class name and the parameter values (`doc/framework/concepts.md` §2)
+    * name contains the resulting SystemVerilog module name: `params.name` if it is set, which only
+    * a class that takes a name allows ({@link Module.takesName}), otherwise one derived from the
+    * class name and the parameter values (`doc/framework/concepts.md` §2)
     */
   readonly name: string
 
@@ -530,19 +1075,56 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    */
   static spec?: string
 
+  /**
+   * Opts the class in to a `name` in its parameters, which is then its module name as given. A
+   * class sets it once, as `static takesName = true`, and its parameters type extends
+   * {@link NamedParameters} instead of {@link TSSVParameters}, so that callers can pass a name. A
+   * subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the
+   * name derived from its parameters, and its constructor throws on a `name`
+   * (`doc/framework/concepts.md` §2).
+   *
+   * A class opts in when something outside TSSV refers to it by name, such as a testbench top, or
+   * when it builds a short name itself because the derived one is unwieldy. Either way the name
+   * must differ for each set of parameter values its instances in one design take: the check of
+   * {@link Module.addSubmodule} throws on one name with two parameter sets.
+   */
+  static takesName?: boolean
+
+  /**
+   * The parameters the class writes as localparams beyond the default, and those it leaves out
+   * (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top
+   * of its body, below the parameter comment, for its own body text and for hand-written SV such
+   * as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an
+   * SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean
+   * is written, and no other; `name` never is. A class sets it once, as
+   * `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A
+   * module imported with {@link Module.addSystemVerilogSubmodule} writes none.
+   */
+  static localparams?: LocalparamRequest
+
   /** @internal where this module came from, for its generated file's file header */
   readonly origin: Origin
 
   /**
      * base constructor
      * @param params parameter value bundle. Without a `name`, the module name is `<ClassName>_`
-     * followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2)
+     * followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2). Only a
+     * class that takes a name ({@link Module.takesName}) may set it. A class passes its caller's
+     * `name` on, as `name: params.name`, whether it takes one or not, so that a name given past the
+     * type reaches the check
      * @param IOs IO port bundle
      * @param signals signal bundle: internal signals declared up front
      * @param body SystemVerilog body text, emitted verbatim in the module body
+     * @throws `<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+     * that hasn't opted in to one
      */
   constructor (params: P = {} as P, IOs: IO = {} as IO, signals = {}, body = '') {
-    this.params = params
+    if (params.name !== undefined && new.target !== Module && new.target.takesName !== true) {
+      throw nameRefused(new.target, 'module', params.name)
+    }
+    // A copy: the derived name written into it below must not reach the caller's object, which
+    // may build another module, and a later change to that object must not rename this one
+    this.params = { ...params }
     if (typeof params.name === 'string') {
       this.name = params.name
     } else {
@@ -551,6 +1133,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       this.name = this.constructor.name + '_' + keys.map((key) => this.nameSegment(params[key])).join('_')
     }
     this.params.name = this.name
+    this.definitions.set(`module ${this.name}`, { item: this, path: [] })
     this.origin = originOf(new.target, Module)
     this.IOs = IOs
     this.signals = signals
@@ -728,10 +1311,12 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * An interface port's signals are tied or gathered by the directions its modport gives them;
    * the stub includes the interface's file, as the module's own file does.
    * @param options `ties`: the value each output is tied to; the default is 0. A key is a port's
-   *   name, or `<port>.<signal>` for an output signal of an interface port
-   * @throws `<module>: null view: ...` for a tie that names no output port. A tie on an
-   *   interface signal is checked when the null view is written, since the interface may be
-   *   added after this call
+   *   name, or `<port>.<signal>` for an output signal of an interface port. An enum output is tied
+   *   to the member whose value it is, by its full name, and a struct or union output takes only 0
+   *   (types-and-blasted-ports spec §4.4)
+   * @throws `<module>: null view: ...` for a tie that names no output port, or a typed output's
+   *   tie that its type doesn't take. A tie on an interface signal is checked when the null view
+   *   is written, since the interface may be added after this call
    * @example A stub with one output tied to 1
    * {@includeCode ../../doc-examples/core/setNullView.ts#example}
    *
@@ -749,7 +1334,9 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   setNullView (options: { ties?: Record<string, bigint> } = {}): void {
     for (const port of Object.keys(options.ties ?? {})) {
       if (port.includes('.')) continue // an interface signal: checked when the null view is written
-      if (this.IOs[port]?.direction !== 'output') throw Error(`${this.name}: null view: ${port} is not an output port`)
+      const io = this.IOs[port]
+      if (io?.direction !== 'output') throw Error(`${this.name}: null view: ${port} is not an output port`)
+      if (io.type instanceof SVType) typedValue(`${this.name}: null view: ${port}`, io.type, options.ties?.[port] ?? 0n)
     }
     this.nullView = { ties: { ...options.ties } }
   }
@@ -794,8 +1381,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
 
   /** @internal */
   protected bindingRules = {
-    input: ['input', 'wire', 'reg', 'const logic', 'logic', 'enum'],
-    output: ['output', 'wire', 'logic', 'enum'],
+    input: ['input', 'wire', 'reg', 'const logic', 'logic'],
+    output: ['output', 'wire', 'logic'],
     inout: ['inout', 'wire']
   }
 
@@ -804,13 +1391,23 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      *
      * @remarks
      * An instance with a role is an interface port: the module header gets
-     * `<interfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
-     * in the module as `<interfaceName()> <instanceName> ()`, for connecting two submodules
+     * `<svInterfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
+     * in the module as `<svInterfaceName()> <instanceName> ()`, for connecting two submodules
      * (`doc/framework/concepts.md` §4). Logic refers to a member as `<instanceName>.<SIGNAL>`.
      * @param instanceName the name for this instance of the signal bundle
      * @param _interface the type of interface to add
      * @returns the resulting interface for connecting to modules and add* primitives
      * @throws `<instanceName> interface already exists` if the module already has an interface of that name
+     * @throws `<module>.<instanceName>: interface <name> declares no signals, so it has no SV
+     * interface ...` for an interface with no signals, with a role or without: its file holds no
+     * `<svInterfaceName()>` to declare (types-and-blasted-ports spec §4.1). A module uses such an
+     * interface's types and constants through {@link usePackage}
+     * @throws `two different interfaces are named <name>: ...` if the module, or a module above or
+     * below it, already has an interface of that SV name that is another class or has other
+     * parameter values. One name is one definition, so two interfaces in one design may share a
+     * name only if they are the same class with the same parameter values
+     * (`doc/framework/concepts.md` §2). The message names both classes, both parameter sets and
+     * where each sits, as a path of instance names from the module where they meet
      * @example An inward Memory port
      * {@includeCode ../../doc-examples/core/addInterface.ts#example}
      *
@@ -823,12 +1420,169 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     instanceName: string,
     _interface: Interface): Interface {
     if (this.interfaces[instanceName]) throw this.duplicateName(`${instanceName} interface already exists`, this.interfaceViews.get(instanceName))
-    if (this.currentView !== undefined) {
-      if (_interface.role) throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
-      this.interfaceViews.set(instanceName, this.currentView)
+    if (this.currentView !== undefined && _interface.role) {
+      throw Error(`${this.name}: interface port ${instanceName} can't be declared in a view: ports are the same in every view`)
     }
+    if (!writesSVInterface(_interface)) {
+      throw Error(`${this.name}.${instanceName}: interface ${_interface.interfaceName()} declares no signals, so it has no SV interface, ` +
+        `${_interface.svInterfaceName()}, to declare (types-and-blasted-ports spec §4.1). Use usePackage() for its types and constants`)
+    }
+    this.recordDefinitions([{ key: `interface ${_interface.interfaceName()}`, item: _interface, path: [instanceName] }])
+    if (this.currentView !== undefined) this.interfaceViews.set(instanceName, this.currentView)
     this.interfaces[instanceName] = _interface
     return _interface
+  }
+
+  /**
+   * Declares that this module's own text, in {@link addBody} or an {@link Expr}, names the package
+   * of `intf`: one of its constants, types or enum members (types-and-blasted-ports spec §5.2).
+   * TSSV can't read the text it passes on, so the module says which packages it names. Its file
+   * then includes the interface's file, whether or not the module has an instance of it.
+   *
+   * The helper's `ref(name)` writes a name in full, `<package>::<name>`, and throws on a name the
+   * package doesn't hold, so a misspelt name fails when the module is built. A module that names a
+   * package without declaring it, or without an instance of it, fails at
+   * {@link writeSystemVerilogFiles}.
+   * An interface with no constants and no types writes no package
+   * ({@link Interface.packageNames}), so there is nothing to name, and the call throws.
+   * @param intf an object of the interface whose package the text names
+   * @returns the helper, whose `ref(name)` returns `<package>::<name>`
+   * @throws `<module>: usePackage(<name>): interface <name> has no constants or types, so it writes
+   * no package` for an interface that writes none
+   * @throws from `ref(name)`: `<module>: package <package> holds no <name>; ...` for a name that
+   * isn't one of the package's constants, types or enum members
+   * @throws `two different interfaces are named <name>: ...` as {@link addInterface} does
+   * @example An interface's package, used with no instance
+   * The interface, whose package holds a constant and two types:
+   *
+   * {@includeCode ../../doc-examples/core/usePackage.ts#interface}
+   *
+   * A module that types a port with one of them and names the package in its own text:
+   *
+   * {@includeCode ../../doc-examples/core/usePackage.ts#example}
+   *
+   * The interface's file, PacketBus_d8.sv, with the package and the SV interface:
+   *
+   * {@includeCode ../../../doc/examples/core/usePackage/PacketBus_d8.sv}
+   *
+   * The module's file, PackageExample.sv, which includes it:
+   *
+   * {@includeCode ../../../doc/examples/core/usePackage/PackageExample.sv}
+   * @group Signals and ports
+   */
+  usePackage (intf: Interface): PackageRef {
+    const pkg = intf.interfaceName()
+    if (!writesPackage(intf)) {
+      throw Error(`${this.name}: usePackage(${pkg}): interface ${pkg} has no constants or types, so it writes no package`)
+    }
+    this.recordDefinitions([{ key: `interface ${pkg}`, item: intf, path: [`usePackage(${pkg})`] }])
+    if (!this.usedPackages.includes(intf)) this.usedPackages.push(intf)
+    return {
+      ref: (name: string): string => {
+        const names = intf.packageNames()
+        if (!names.has(name)) {
+          throw Error(`${this.name}: package ${pkg} holds no ${name}; it holds ${names.size === 0 ? 'nothing' : [...names].sort().join(', ')}`)
+        }
+        return `${pkg}::${name}`
+      }
+    }
+  }
+
+  /**
+   * Writes every interface port of this module as plain ports (types-and-blasted-ports spec §7),
+   * for a flow that can't take an interface port at a module's boundary: a module synthesized on
+   * its own, a Verilator top, or a tool that reads only plain ports.
+   *
+   * Each interface port `<port>`, with role `r`, becomes one plain port `<port>_<member>` per
+   * member that `r`'s modport lists, with the member's type and its direction in that modport. A
+   * member of a type of an interface's package stays one port, of that type. Inside, TSSV declares
+   * a local instance of the interface named `<port>`, and writes one assign per member: into the
+   * instance for an input, out of it for an output. So the module's own text, its bindings, its
+   * reset waivers and its port contracts keep naming `<port>.<member>`. A clock or reset member
+   * keeps its `isClock` or `isReset`, so the builders and the reset checks treat
+   * `<port>.<member>` as one.
+   *
+   * A class calls it in its constructor, for every object of the class, or the code that builds
+   * an object calls it for that one object. It must come before anything reads the module's
+   * ports: {@link addSubmodule} adding the module to a parent, {@link ports}, or
+   * {@link writeSystemVerilogFiles}. It can't be turned off.
+   *
+   * A parent binds such a port as it binds any interface port, `{ regs: 'bus' }`, and its
+   * instance writes the binding one connection per member, `.regs_<member>(bus.<member>)`, to
+   * the members of its interface `bus`: a local instance or its own interface port. The
+   * parent's own text, and its bindings to modules without the setting, don't change. A parent
+   * that leaves such a port unbound, with `autoBind` off, writes each input member tied to 0 and
+   * each output member open, `.<port>_<member>()`, in its instance.
+   *
+   * TSSV writes a module once per name, and the setting is not part of the name, so two module
+   * objects of one name must agree on it: {@link addSubmodule} throws when it joins two that don't.
+   * @throws `<module>: setNoInterfacePorts() after the module's ports were read ...` once
+   * something has read them
+   * @example A memory server with plain ports, in a parent
+   * {@includeCode ../../doc-examples/core/setNoInterfacePorts.ts#example}
+   *
+   * The server's file, PlainPortServer.sv, with the plain ports and the local instance:
+   *
+   * {@includeCode ../../../doc/examples/core/setNoInterfacePorts/PlainPortServer.sv}
+   *
+   * The parent's file, PlainPortTop.sv, with the binding member by member:
+   *
+   * {@includeCode ../../../doc/examples/core/setNoInterfacePorts/PlainPortTop.sv}
+   * @group Signals and ports
+   */
+  setNoInterfacePorts (): void {
+    if (this.portsFixed) {
+      throw Error(`${this.name}: setNoInterfacePorts() after the module's ports were read, by addSubmodule(), ` +
+        'ports() or writeSystemVerilogFiles(); call it first, in the constructor or right after it (types-and-blasted-ports spec §7.1)')
+    }
+    this.blasted = true
+  }
+
+  /**
+   * Whether {@link setNoInterfacePorts} is on, so that the module writes its interface ports as
+   * plain ports
+   * @group Signals and ports
+   */
+  get noInterfacePorts (): boolean {
+    return this.blasted
+  }
+
+  /**
+   * The plain ports of a module with noInterfacePorts, or [] without it: for each interface port
+   * in declaration order, one per member of its modport in the modport's order, named
+   * `<port>_<member>`, with the member's signal and its direction in the modport.
+   * @throws `<module>: noInterfacePorts writes <port>.<member> as port <name>, but <name> is
+   * already ...` for a name the module already uses, which would clash in its SV
+   */
+  private blastedPorts (): BlastedPort[] {
+    if (!this.blasted) return []
+    const taken = new Map<string, string>()
+    for (const name of Object.keys(this.submodules)) taken.set(name, 'a submodule instance')
+    for (const name of Object.keys(this.interfaces)) taken.set(name, 'an interface instance')
+    for (const name of Object.keys(this.signals)) taken.set(name, 'a signal')
+    for (const name of Object.keys(this.IOs)) taken.set(name, 'a port')
+    const out: BlastedPort[] = []
+    for (const [port, intf] of Object.entries(this.interfaces)) {
+      if (intf.role === undefined) continue // a local bundle, not a port
+      const modport = intf.modports?.[intf.role]
+      if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${intf.role}`)
+      for (const [member, direction] of Object.entries(modport)) {
+        const signal = intf.signals[member]
+        if (signal === undefined) throw Error(`${this.name}.${port}: modport ${intf.role} names ${member}, which isn't a signal of ${intf.interfaceName()}`)
+        if (direction === 'inout') {
+          throw Error(`${this.name}.${port}: noInterfacePorts can't write ${member}, an inout of modport ${intf.role}: an assign carries one direction`)
+        }
+        const name = `${port}_${member}`
+        const what = taken.get(name)
+        if (what !== undefined) {
+          throw Error(`${this.name}: noInterfacePorts writes ${port}.${member} as port ${name}, but ${name} is already ${what}; ` +
+            'rename one of them (types-and-blasted-ports spec §7.5)')
+        }
+        taken.set(name, `the port of ${port}.${member}`)
+        out.push({ name, port, member, direction, signal })
+      }
+    }
+    return out
   }
 
   /**
@@ -836,26 +1590,50 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * interface port with the signals of its modport, in the modport's order. A local interface
    * bundle (one without a role) is not a port. Wrappers that bring every port out, such as a
    * port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), are built from it.
-   * @returns the ports, each with its direction, width and signedness
+   *
+   * With {@link setNoInterfacePorts}, each interface port is its plain ports, `<port>_<member>`,
+   * after the module's own, and `blasted` says which interface port each came from. Reading the
+   * ports fixes them, so `setNoInterfacePorts()` can't come after it.
+   * @returns the ports, each with its direction, width and signedness, and the full name of the
+   * type of a port or signal of a type of an interface's package
    * @throws `<module>.<port>: no modport <role>` if an interface port's role names no modport
+   * @throws as {@link setNoInterfacePorts}'s ports do, for a name that clashes
    * @group Signals and ports
    */
   ports (): ModulePorts {
+    this.portsFixed = true
+    return this.boundary()
+  }
+
+  // The ports, as ports() gives them, without fixing them: a port contract reads them when it is
+  // declared, which may come before setNoInterfacePorts()
+  private boundary (): ModulePorts {
+    // A typed port or signal carries its type's full name; the type sets its width
+    const typeOf = (sig: baseSignal | undefined): { type?: string } => sig?.type instanceof SVType ? { type: sig.type.qualifiedName() } : {}
     const plain = Object.entries(this.IOs).map(([name, io]) =>
-      ({ name, direction: io.direction, width: Number(io.width ?? 1), isSigned: io.isSigned === true }))
+      ({ name, direction: io.direction, width: sigWidth(io), isSigned: io.isSigned === true, ...typeOf(io) }))
     const interfaces: ModulePorts['interfaces'] = []
     for (const [port, intf] of Object.entries(this.interfaces)) {
       if (intf.role === undefined) continue // a local bundle, not a port
       const modport = intf.modports?.[intf.role]
       if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${intf.role}`)
+      if (this.blasted) continue // its plain ports follow
       interfaces.push({
         port,
-        type: intf.interfaceName(),
+        type: intf.svInterfaceName(),
         signals: Object.entries(modport).map(([name, direction]) =>
-          ({ name, direction, width: Number(intf.signals[name]?.width ?? 1), isSigned: intf.signals[name]?.isSigned === true }))
+          ({ name, direction, width: sigWidth(intf.signals[name]), isSigned: intf.signals[name]?.isSigned === true, ...typeOf(intf.signals[name]) }))
       })
     }
-    return { plain, interfaces }
+    if (!this.blasted) return { plain, interfaces }
+    const blasted: NonNullable<ModulePorts['blasted']> = []
+    for (const b of this.blastedPorts()) {
+      plain.push({ name: b.name, direction: b.direction, width: sigWidth(b.signal), isSigned: b.signal.isSigned === true, ...typeOf(b.signal) })
+      const entry = blasted.find(e => e.port === b.port)
+      if (entry !== undefined) entry.members.push(b.member)
+      else blasted.push({ port: b.port, members: [b.member] })
+    }
+    return { plain, interfaces, blasted }
   }
 
   /**
@@ -863,7 +1641,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * that reads a signal by hierarchical reference, and so needs a net of its width.
    * @param path the signal's name, after the instance names that lead to it: `chk.err_got` is
    * signal `err_got` of submodule `chk`
-   * @returns the width in bits
+   * @returns the width in bits: a typed signal's is its type's
    * @throws `<module>: <path>: <parent> has no submodule <instance>` or `<module>: <path>: <parent>
    * has no signal or port <name>` for a path that leads nowhere, and `<module>: <path> is an array`
    * @group Signals and ports
@@ -881,7 +1659,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     const signal = at.IOs[name] ?? at.signals[name]
     if (signal === undefined) throw Error(`${this.name}: ${path}: ${at.name} has no signal or port ${name}`)
     if (signal.isArray !== undefined) throw Error(`${this.name}: ${path} is an array`)
-    return Number(signal.width ?? 1)
+    return sigWidth(signal)
   }
 
   /**
@@ -918,7 +1696,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   addNoCombinationalPathContract (from: string, to: string): void {
     if (this.currentView !== undefined) throw Error(`${this.name}: a port contract can't be declared in a view: ports are the same in every view`)
     const contract = { from, to }
-    resolveContract(this.name, this.ports(), contract)
+    resolveContract(this.name, this.boundary(), contract)
     if (this.contracts.some(c => c.from === from && c.to === to)) {
       throw Error(`${this.name}: ${contractText(contract)} is already declared`)
     }
@@ -959,21 +1737,32 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @remarks
      * Each binding connects a submodule port to a parent signal or port (a string or `Sig`,
      * `inst.SIGNAL` included), to a bigint constant, which becomes a `const logic` signal of the
-     * port's width, or, for an interface port, to a parent interface instance. Every binding is
+     * port's width, or a constant of a typed port's type ({@link addConstSignal}), or, for an
+     * interface port, to a parent interface instance. Every binding is
      * checked here:
      *
      * - A signed signal binds only to a signed port. An unsigned signal on a signed port needs
      *   a port one bit wider than the signal.
      * - Widths must match, unless `autoWidthExtension` extends a narrower signal on an input.
      * - The signal's `type` must suit the port's direction: an input takes an input, `wire`,
-     *   `reg`, `const logic`, `logic` or `enum`; an output an output, `wire`, `logic` or `enum`;
-     *   an inout an inout or `wire`.
+     *   `reg`, `const logic` or `logic`; an output an output, `wire` or `logic`; an inout an
+     *   inout or `wire`.
      * - An interface port binds to a parent interface of the same SV type
      *   ({@link Interface.interfaceName}). If the parent's instance has a role (it is a port),
-     *   the roles must match; a role-less local bundle binds to any role.
+     *   the roles must match; a role-less local bundle binds to any role. If the submodule has
+     *   {@link setNoInterfacePorts}, the instance writes the binding one connection per member,
+     *   `.<port>_<member>(<interface>.<member>)`.
      *
      * With `autoBind`, an unbound output that matches nothing in the parent is left unconnected.
      * Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has the details.
+     *
+     * One name is one definition (`doc/framework/concepts.md` §2). Two modules in one design may
+     * share a name only if they are the same class with the same parameter values, and so may two
+     * interfaces. The submodule's names, its own and those of the modules and interfaces below it,
+     * are checked against this module's and those of every module above it, so the call that
+     * joins two different definitions of one name throws. Two imported modules are one definition
+     * if one file declares them, whatever their overrides. Two objects of one module must also
+     * agree on {@link setNoInterfacePorts}, which isn't part of the name.
      * @param instanceName sets the instance name
      * @param submodule the module to instantiate
      * @param bindings define the connections of the submodule: a port name to a parent signal,
@@ -983,7 +1772,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * interface of the same name
      * @param createMissing with `autoBind`, an unbound port that matches nothing in the parent
      * gets a new internal signal of the port's width and metadata, and an unbound interface port
-     * a new role-less local bundle. It never adds a parent port: to bring a submodule's bus out,
+     * a new local bundle: a copy of the port, of the port's interface class, without its role. It
+     * never adds a parent port: to bring a submodule's bus out,
      * give the parent a port of the same interface type and bind to it
      * @param autoWidthExtension extend a signal narrower than the input port it is bound to,
      * instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign
@@ -991,6 +1781,14 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @returns returns the resulting submodule instance
      * @throws `submodule with instance name <instanceName> already exists`, which says names are
      * unique across a module's views when a view holds either instance
+     * @throws `two different modules are named <name>: ...` or `two different interfaces are
+     * named <name>: ...` for a name that the submodule, or a module or interface below it, shares
+     * with another definition in this module or above it. The message names both classes, both
+     * parameter sets (or the files that declare two imported modules) and where each sits, as a
+     * path of instance names from the module where they meet
+     * @throws `two modules named <name> differ in noInterfacePorts: ...` for two objects of one
+     * module, the same class with the same parameter values, of which one has
+     * {@link setNoInterfacePorts} and the other doesn't
      * @throws `unbound input on <submodule>: <port>` or `unbound interface on <submodule>: <port>`
      * when `autoBind` finds no match and `createMissing` is false
      * @throws `<port> not found on module <submodule>` for a binding to a port the submodule doesn't have
@@ -1022,6 +1820,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (this.submodules[instanceName] !== undefined) {
       throw this.duplicateName(`submodule with instance name ${instanceName} already exists`, this.submoduleViews.get(instanceName))
     }
+    // Every name below the child joins the name records of this module and of each module above it
+    this.recordDefinitions([...submodule.definitions].map(([key, { item, path }]) => ({ key, item, path: [instanceName, ...path] })))
+    submodule.parents.push({ module: this, instance: instanceName })
+    // The parent's instance reads the child's ports, so setNoInterfacePorts() must come first
+    submodule.portsFixed = true
     const thisModule = {
       module: submodule,
       bindings
@@ -1038,6 +1841,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
           } else if (createMissing) {
             const thisIO = submodule.IOs[thisPort]
             this.addSignal(thisPort, {
+              type: thisIO.type instanceof SVType ? thisIO.type : undefined,
               width: thisIO.width,
               isSigned: thisIO.isSigned,
               isClock: thisIO.isClock,
@@ -1057,12 +1861,13 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
             if (this.interfaces[_interface]) {
               thisModule.bindings[_interface] = _interface
             } else if (createMissing) {
-              this.addInterface(_interface,
-                new Interface(thisInterface.name,
-                  thisInterface.params,
-                  undefined,
-                  thisInterface.signals)
-              )
+              // A copy of the child's port, of its class, so that it keeps the class's name. The
+              // copy is shallow: it shares params, signals and modports, which TSSV only reads
+              const bundle: Interface = Object.assign(Object.create(Object.getPrototypeOf(thisInterface) as object) as Interface, thisInterface)
+              // The types are kept outside the object, so the copy takes the child's
+              interfaceTypes.set(bundle, thisInterface.types)
+              bundle.role = undefined
+              this.addInterface(_interface, bundle)
               thisModule.bindings[_interface] = _interface
             } else {
               throw Error(`unbound interface on ${submodule.name}: ${_interface}`)
@@ -1078,10 +1883,24 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       if (thisPort) {
         let thisBinding = bindings[port]
         if (typeof thisBinding === 'bigint') {
-          thisBinding = this.addConstSignal(undefined, thisBinding, (thisBinding < 0n), thisPort.width)
+          thisBinding = thisPort.type instanceof SVType
+            ? this.addTypedConstant(undefined, thisBinding, false, thisPort.type, `${port} on ${submodule.name}`)
+            : this.addConstSignal(undefined, thisBinding, (thisBinding < 0n), thisPort.width)
           bindings[port] = thisBinding
         }
         const thisSig = this.findSignal(thisBinding, true, this.addSubmodule, true)
+        if (thisPort.type instanceof SVType || thisSig.type instanceof SVType) {
+          // A typed port binds only a signal of the same type, and a typed signal only a port of
+          // it: their package and type names are equal, as an interface binding compares
+          // interfaceName() below (types-and-blasted-ports spec §5.1). The type sets both widths
+          const describe = (sig: baseSignal): string => sig.type instanceof SVType ? `of type ${sig.type.qualifiedName()}` : `a plain ${sigWidth(sig)}-bit signal`
+          if (describe(thisPort) !== describe(thisSig)) {
+            throw Error(`${port} type mismatch on ${submodule.name}: the port is ${describe(thisPort)}, and ${thisBinding.toString()}, bound to it, is ${describe(thisSig)}`)
+          }
+          // a typed signal is a variable, which binds as a logic does, and a typed constant as a const logic
+          if (!(this.bindingRules[thisPort.direction].includes(isConstant(thisSig) ? 'const logic' : 'logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
+          continue
+        }
         if (thisSig.isSigned && (thisPort.isSigned !== true)) {
           throw Error(`Error: signed signals can only be connected to signed ports, port: ${port.toString()}, signal: ${thisBinding.toString()}}`)
         }
@@ -1164,6 +1983,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * `options.moduleName` names the module to instantiate, which one of the files must declare.
    * It is required, and never inferred from the files or their names.
    *
+   * Two imports of one module are one definition if one file, by its real path, declares the
+   * module, whatever their parameter overrides. The module may share its name with no other
+   * module in the design: another file's module of that name, or a TSSV module, throws
+   * ({@link Module.addSubmodule}).
+   *
    * The files themselves are emitted untouched. `writeSystemVerilogFiles()` writes each one once,
    * to a file of its own name, inside the include guard
    * `` `ifndef SVIMPORT__<file name without extension>__ ``, so SV that reaches a file more than
@@ -1188,7 +2012,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * for an `interface` or `ref` port
    * @throws `unsupported type of parameter <param> in setVerilogParameter()` for an entry of
    * `params` that isn't a string, number or bigint ({@link Module.setVerilogParameter})
-   * @throws whatever {@link Module.addSubmodule} throws for the instance and its bindings
+   * @throws whatever {@link Module.addSubmodule} throws for the instance and its bindings, such as
+   * `two different modules are named <name>: ...` when another module in the design has the name
    * @example An existing SV adder, with its width set
    * {@includeCode ../../doc-examples/core/addSystemVerilogSubmodule.ts#example}
    *
@@ -1239,6 +2064,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       if (p !== 'name') { vModule.setVerilogParameter(p) }
     }
     vModule.importedFiles = sources
+    vModule.importedFrom = realpathSync(fileOf.get(header) ?? '')
     return this.addSubmodule(instanceName, vModule, bindings, autoBind)
   }
 
@@ -1268,6 +2094,85 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     // with a digit and the name is still a legal SV identifier
     if (typeof value === 'string' && /^[A-Za-z0-9_$]{1,16}$/.test(value)) return value
     return this.nameHash(value)
+  }
+
+  // Adds `found`, names met below this module with their paths from it, to the name record of
+  // this module and of every module above it. First checks each name against every one of those
+  // records, so a call that throws records nothing
+  private recordDefinitions (found: Array<{ key: string, item: Module | Interface, path: readonly string[] }>): void {
+    // This module and each module above it, once each, with the path from it down to this module
+    const holders: Array<{ holder: Module, prefix: string[] }> = []
+    const climb = (m: Module, prefix: string[]): void => {
+      if (holders.some(h => h.holder === m)) return
+      holders.push({ holder: m, prefix })
+      for (const { module, instance } of m.parents) climb(module, [instance, ...prefix])
+    }
+    climb(this, [])
+    for (const { holder, prefix } of holders) {
+      for (const { key, item, path } of found) {
+        const earlier = holder.definitions.get(key)
+        if (earlier === undefined || earlier.item === item) continue
+        const where = (p: readonly string[]): string => [holder.name, ...p].join('.')
+        const clash = Module.definitionClash(earlier.item, where(earlier.path), item, where([...prefix, ...path]), false)
+        if (clash !== undefined) throw Error(clash)
+      }
+    }
+    for (const { holder, prefix } of holders) {
+      for (const { key, item, path } of found) {
+        if (!holder.definitions.has(key)) holder.definitions.set(key, { item, path: [...prefix, ...path] })
+      }
+    }
+  }
+
+  // What the name check compares (#122): a module's or interface's class and its parameter
+  // values, as canonical JSON, or for an imported module the file that declares it. `text` says
+  // it in a message.
+  private static definitionOf (item: Module | Interface): { cls: unknown, key: string, text: string, origin: Origin } {
+    if (item instanceof Module && item.importedFrom !== undefined) {
+      return { cls: Module, key: `imported from ${item.importedFrom}`, text: `a module imported from ${item.importedFrom}`, origin: item.origin }
+    }
+    // A `name` parameter is the name that both share, so it is left out. A module's params are
+    // protected, so each branch reads its own
+    const all: NamedParameters = item instanceof Module ? item.params : item.params
+    const params = canonicalJSON(Object.fromEntries(Object.entries(all).filter(([key]) => key !== 'name')))
+    return { cls: item.constructor, key: params, text: `${item.constructor.name} ${params}`, origin: item.origin }
+  }
+
+  // The error for two objects, met at `aWhere` and `bWhere`, that share a name but aren't one
+  // definition, or undefined if they are. At emission (`emitted`), two plain Module or Interface
+  // objects, whose class and parameters don't describe them, are one only if their SV is the same
+  private static definitionClash (a: Module | Interface, aWhere: string, b: Module | Interface, bWhere: string, emitted: boolean): string | undefined {
+    const kind = a instanceof Module ? 'module' : 'interface'
+    const name = a instanceof Module ? a.name : a.interfaceName()
+    const da = Module.definitionOf(a)
+    const db = Module.definitionOf(b)
+    if (da.cls === db.cls && da.key === db.key) {
+      // One name is written once, so it has noInterfacePorts everywhere or nowhere. The setting
+      // isn't part of the name, and each object's is fixed once its ports are read, as
+      // addSubmodule() does, so the check at elaboration is final
+      if (a instanceof Module && b instanceof Module && a.blasted !== b.blasted) {
+        const [on, off] = a.blasted ? [aWhere, bWhere] : [bWhere, aWhere]
+        return `two modules named ${name} differ in noInterfacePorts: the one at ${on} has it and the one at ${off} doesn't. ` +
+          'TSSV writes a module once per name, and the setting is not part of the name, so a module has it everywhere or nowhere ' +
+          '(types-and-blasted-ports spec §7.4)'
+      }
+      if (!emitted) return undefined
+      if (a instanceof Module && b instanceof Module) {
+        if (da.cls !== Module || a.importedFrom !== undefined || a.moduleSystemVerilog(false) === b.moduleSystemVerilog(false)) return undefined
+      } else if (a instanceof Interface && b instanceof Interface) {
+        if (da.cls !== Interface || interfaceSystemVerilog(a) === interfaceSystemVerilog(b)) return undefined
+      }
+      const plain = kind === 'module' ? 'Module' : 'Interface'
+      return `two different ${kind}s are named ${name}: the ${plain} objects at ${aWhere} and ${bWhere} write different SV. ` +
+        `Two ${plain} objects built directly, not through a class, may share a name only if they write the same SV ` +
+        '(doc/framework/concepts.md §2)'
+    }
+    // Two classes of one name: say where each is from
+    const sameClassName = da.cls !== db.cls && da.origin.className === db.origin.className
+    const from = (d: { origin: Origin }): string => sameClassName && d.origin.file !== undefined ? ` (${d.origin.file})` : ''
+    return `two different ${kind}s are named ${name}: ${da.text}${from(da)} at ${aWhere}, and ${db.text}${from(db)} at ${bWhere}. ` +
+      `Two ${kind}s in one design may share a name only if they are the same class with the same parameter values ` +
+      '(doc/framework/concepts.md §2)'
   }
 
   /** @internal */
@@ -1312,6 +2217,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
           }
         }
       }
+      const selected = sigParts.length > 1 ? this.memberSelect(sigParts, callerName) : undefined
+      if (selected !== undefined && typeof selected !== 'string') return selected
 
       if (throwOnFalse) {
         let errString = ''
@@ -1320,7 +2227,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         } else if (caller !== null) {
           errString = `${caller.toString()}: ${sig.toString()} signal not found`
         }
-        throw Error(errString)
+        throw Error(selected === undefined ? errString : `${errString}: ${selected}`)
       }
     }
 
@@ -1334,6 +2241,35 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       throw Error(errString)
     }
     return thisSig
+  }
+
+  /**
+   * A member select through a signal of an interface's type: `<signal>.<field>...`, through a port
+   * or signal of the module, or `<interface>.<signal>.<field>...`, through a signal of one of its
+   * interfaces, as `word.head.kind` or `bus.word.head.kind` (types-and-blasted-ports spec §5.1).
+   * @param parts the name, split at its dots
+   * @param callerName the builder that looks it up, for the view check's message
+   * @returns the field as a signal: its type if it has one, else its width and sign; or why the
+   * name, which goes through a typed signal, names no field; or undefined if it goes through none
+   */
+  private memberSelect (parts: string[], callerName: string | undefined): Signal | string | undefined {
+    let base: Signal | IOSignal | undefined = this.IOs[parts[0]] ?? this.signals[parts[0]]
+    let path = parts.slice(1)
+    if (base !== undefined) {
+      if (this.IOs[parts[0]] === undefined) this.checkVisible(`signal ${parts[0]}`, this.signalViews.get(parts[0]), callerName)
+    } else if (parts.length > 2 && this.interfaces[parts[0]]?.signals[parts[1]] !== undefined) {
+      base = this.interfaces[parts[0]].signals[parts[1]]
+      path = parts.slice(2)
+      this.checkVisible(`interface ${parts[0]}`, this.interfaceViews.get(parts[0]), callerName)
+    }
+    if (base === undefined || !(base.type instanceof SVType)) return undefined
+    if (base.isArray !== undefined) return 'a member select through an array is not supported'
+    try {
+      const { field } = base.type.member(path.join('.'))
+      return field.type !== undefined ? { type: field.type } : { width: field.width ?? 1, isSigned: field.isSigned }
+    } catch (e) {
+      return (e as Error).message
+    }
   }
 
   /**
@@ -1388,16 +2324,27 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * | `'highsync'` | `posedge clk` | `rst` |
      *
      * The clock's edge comes from its `isClock`. A `q` that is a `wire` or has no type becomes
-     * `logic`. `doc/framework/concepts.md` §6 has how the blocks are built.
+     * `logic`. A `q` of a type of an interface's package keeps it (types-and-blasted-ports spec
+     * §4.4): an enum `q` resets to the member whose value `resetVal` is, written by its full name,
+     * such as `PacketBus_d8::READ`, and a struct or union `q` resets only to 0. A signal `d` of a
+     * typed `q` has `q`'s type; a typed `d` into a plain `q` is taken as its bits.
+     * `doc/framework/concepts.md` §6 has how the blocks are built.
      * @param io the input/output of the register. With a reset, q resets to `resetVal` (default 0),
-     * written as `'0`, or as a literal sized to q
+     * written as `'0`, or as a literal sized to q, or for a typed q as above. Without `q`, the
+     * register is `<d>_q`, of `d`'s type or width
      * @returns return the q output signal
      * @throws `<signal> signal not found in addRegister()` for a `d`, `q`, `clk` or `reset` the
      * module doesn't have, or `<signal> array signal used as normal signal in addRegister()` for an array
      * @throws `<d>_q signal already exists` if `q` is omitted and `<d>_q` exists
      * @throws `addRegister(...) auto q naming only allowed when d is a simple signal, not an
      * expression` if `q` is omitted and `d` is an `Expr`
-     * @throws `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire` or untyped
+     * @throws `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
+     * untyped or a type of an interface's package
+     * @throws `addRegister(<q>): <d> is <a type or a plain signal>, not of <q>'s type <type>` for a
+     * signal `d` of a typed `q` that doesn't have `q`'s type
+     * @throws `addRegister(<q>): <value> is no member of <type>; ...` for an enum `q` whose
+     * `resetVal` no member has, or `addRegister(<q>): a signal of type <type> takes only 0, ...`
+     * for a struct or union `q` with a `resetVal` that isn't 0
      * @throws `<clk> is not a clock signal` or `<reset> is not a reset signal` for a `clk` without
      * `isClock` or a `reset` without `isReset`
      * @throws `addRegister(<q>): resetVal must be a bigint constant ...` for a `resetVal` that isn't a bigint
@@ -1416,24 +2363,37 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       if (io.q === undefined) {
         qName = `${io.d.toString()}_q`
         if (this.signals[qName] || this.IOs[qName]) throw this.duplicateName(`${qName} signal already exists`, this.signalViews.get(qName))
-        // q describes a different net from d, so it doesn't inherit d's attributes
-        const { attributes: _dAttributes, ...dDef } = dSig
-        this.signals[qName] = { ...dDef, type: 'logic' }
+        // q describes a different net from d, so it doesn't inherit d's attributes, nor a
+        // constant's value. A typed d's q keeps its type
+        const { attributes: _dAttributes, value: _dValue, ...dDef } = dSig as Signal
+        this.signals[qName] = dSig.type instanceof SVType ? dDef : { ...dDef, type: 'logic' }
         this.tagSignal(qName)
       }
     }
     if (io.q) {
       const qSig = this.findSignal(io.q, true, this.addRegister, true)
-      switch (qSig.type) {
-        case undefined:
-        case 'wire':
-          qSig.type = 'logic'
-          break
-        case 'reg':
-        case 'logic':
-          break
-        default:
-          throw Error(`${io.q.toString()} is unsupported signal type ${qSig.type}`)
+      if (qSig.type instanceof SVType && !isConstant(qSig)) {
+        // A typed q keeps its type (types-and-blasted-ports spec §4.4), and a signal d must have it
+        const qType = qSig.type
+        if ((typeof io.d === 'string') || (io.d.type === 'Sig')) {
+          const dSig = this.findSignal(io.d, true, this.addRegister, true)
+          if (!(dSig.type instanceof SVType) || dSig.type.qualifiedName() !== qType.qualifiedName()) {
+            const what = dSig.type instanceof SVType ? `of type ${dSig.type.qualifiedName()}` : `a plain ${sigWidth(dSig)}-bit signal`
+            throw Error(`addRegister(${io.q.toString()}): ${io.d.toString()} is ${what}, not of ${io.q.toString()}'s type ${qType.qualifiedName()}`)
+          }
+        }
+      } else {
+        switch (qSig.type) {
+          case undefined:
+          case 'wire':
+            qSig.type = 'logic'
+            break
+          case 'reg':
+          case 'logic':
+            break
+          default:
+            throw Error(`${io.q.toString()} is unsupported signal type ${typeText(io.q.toString(), qSig)}`)
+        }
       }
       qName = io.q
     }
@@ -1448,6 +2408,9 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (resetVal !== undefined && typeof resetVal !== 'bigint') {
       throw Error(`addRegister(${qName.toString()}): resetVal must be a bigint constant (SEQ-6: reset values must be constants)`)
     }
+    // A typed q's reset value must be one its type takes: checked here, so the error is the call's
+    const qType = this.findSignal(qName, false)?.type
+    if (qType instanceof SVType && io.reset !== undefined) typedValue(`addRegister(${qName.toString()})`, qType, io.resetVal ?? 0n)
     let resetSensitivity = ''
     let resetCondition = '#NONE#'
     if (io.reset) {
@@ -1617,8 +2580,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (!['rp', 'rm', 'rz', 'rn', 'rna'].includes(roundMode)) throw Error('roundMode not found')
     const inName = io.in.toString()
     const outName = io.out.toString()
-    const inWidth = Number(inSig.width ?? 1)
-    const outWidth = Number(outSig.width ?? 1)
+    const inWidth = sigWidth(inSig)
+    const outWidth = sigWidth(outSig)
     const signed = inSig.isSigned === true
     const shr = signed ? '>>>' : '>>' // WIDTH-5
     const shl = signed ? '<<<' : '<<'
@@ -1640,7 +2603,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
       const rShiftSig = this.findSignal(io.rShift, true, this.addRound, true)
       if (rShiftSig.isSigned) throw Error(`right shift signal ${io.rShift.toString()} must be unsigned`)
       shift = io.rShift.toString()
-      shiftWidth = Number(rShiftSig.width ?? 1)
+      shiftWidth = sigWidth(rShiftSig)
     }
 
     if (roundMode === 'rm' || (roundMode === 'rz' && !signed)) {
@@ -1728,8 +2691,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     if (inSig.isSigned !== outSig.isSigned) throw Error(`sign mode must match ${io.in.toString()}, ${io.out.toString()}`)
     const inName = io.in.toString()
     const outName = io.out.toString()
-    const inWidth = Number(inSig.width ?? 1)
-    const outWidth = Number(outSig.width ?? 1)
+    const inWidth = sigWidth(inSig)
+    const outWidth = sigWidth(outSig)
     // in at out's width: extended (WIDTH-3) or truncated (WIDTH-7)
     const fit = inWidth === outWidth ? inName : `${outWidth}'(${inName})`
     let expr: string
@@ -1777,12 +2740,13 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * @param io.reset the reset; it must carry `isReset`. An asynchronous one joins the event
    * control on its active edge; a synchronous one doesn't, and the body tests it
    * @param io.outputs the signals the block assigns: each must exist, and one that is a `wire` or
-   * untyped becomes `logic`
+   * untyped becomes `logic`. One of an interface's type keeps it
    * @param body the block's statements, usually `begin : <name> ... end`. If it holds
    * `always_ff`, the builder adds no header, and the body's must name the clock edge and the
    * reset edge
    * @throws `<output> signal not found in addSequentialAlways()` for an output the module doesn't have
-   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+   * `wire`, untyped or of an interface's type
    * @throws `<signal> signal not found in addRegister()` for a `clk` or `reset` the module doesn't
    * have (the message names `addRegister`), or `<signal> array signal used as normal signal in addRegister()`
    * @throws `<clk> is not a clock signal` or `<reset> is not a reset signal` for a `clk` without
@@ -1807,6 +2771,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addSequentialAlways)
+      if (thisSig.type instanceof SVType && !isConstant(thisSig)) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -1816,7 +2781,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
       }
     }
     const clkSig = this.findSignal(io.clk, true, this.addRegister, true)
@@ -1856,11 +2821,12 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * @param io.inputs the sensitivity list, each of which must exist: the header is then
    * `always @( <a> or <b> ... )`. Without it, `always_comb`, which needs none
    * @param io.outputs the signals the block assigns: each must exist, and one that is a `wire` or
-   * untyped becomes `logic`
+   * untyped becomes `logic`. One of an interface's type keeps it
    * @param body the block's statements, usually `begin : <name> ... end`. If it holds `always`,
    * the builder adds no header; the body's must then be `always @( ... )` over `inputs`
    * @throws `<signal> signal not found in addCombAlways()` for an input or output the module doesn't have
-   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+   * `wire`, untyped or of an interface's type
    * @throws `Sensitivity mismatch: <list> : <body>` if the body has its own header and it doesn't
    * hold `@( <inputs> )`, or there are no `inputs`
    * @example An AND gate in an always_comb block
@@ -1880,6 +2846,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addCombAlways)
+      if (thisSig.type instanceof SVType && !isConstant(thisSig)) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -1889,7 +2856,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -1915,11 +2882,12 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
    * @param io.inputs the sensitivity list, each of which must exist: the header is then
    * `always @( <a> or <b> ... )`. Without it, `always_latch`
    * @param io.outputs the signals the block assigns: each must exist, and one that is a `wire` or
-   * untyped becomes `logic`
+   * untyped becomes `logic`. One of an interface's type keeps it
    * @param body the block's statements, usually `begin : <name> ... end`. If it holds `always`,
    * the builder adds no header; the body's must then be `always @( ... )` over `inputs`
    * @throws `<signal> signal not found in addLatchAlways()` for an input or output the module doesn't have
-   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+   * `wire`, untyped or of an interface's type
    * @throws `Sensitivity mismatch: <list> : <body>` if the body has its own header and it doesn't
    * hold `@( <inputs> )`, or there are no `inputs`
    * @example A transparent-high latch
@@ -1939,6 +2907,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addLatchAlways)
+      if (thisSig.type instanceof SVType && !isConstant(thisSig)) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -1948,7 +2917,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${thisSig.type}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -2001,7 +2970,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         return { expr: '', literal: x, width, signed: x < 0n, auto }
       }
       const sig = this.findSignal(x, true, this.addOperation, true)
-      return { expr: x.toString(), width: Number(sig.width ?? 1), signed: sig.isSigned === true, auto: x.toString() }
+      return { expr: x.toString(), width: sigWidth(sig), signed: sig.isSigned === true, auto: x.toString() }
     }
     const a = operand(io.a)
     const b = operand(io.b)
@@ -2019,7 +2988,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
         resultSig.isSigned = signed
       }
       if (signed && (!(resultSig.isSigned))) throw Error(`${io.result.toString()} must be signed`)
-      width = Number(resultSig.width ?? 1)
+      width = sigWidth(resultSig)
       if (width < naturalWidth) console.warn(`${io.result.toString()} truncated output`)
       result = io.result
     } else {
@@ -2136,9 +3105,17 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @param value signal literal value. It's declared with a sized literal at the signal's width.
      * @param isSigned whether the signal is signed or not. A negative value is always signed
      * @param width bit width of the resulting signal. Default: the fewest bits that hold `value`
-     * ({@link Module.bitWidth})
+     * ({@link Module.bitWidth}). Or a type of an interface's package, which sets the width
+     * (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const
+     * PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, its value written as the name of the
+     * enum member that has it, and a struct or union constant takes only 0, written `'0`. Without
+     * a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0`
      * @returns the constant's signal
      * @throws `width:<width> is insufficient for value: <value>` for a `width` too narrow for `value`
+     * @throws `addConstSignal(<name>): <value> is no member of <type>; ...` for an enum value no
+     * member has, `addConstSignal(<name>): a signal of type <type> takes only 0, ...` for a
+     * struct or union value that isn't 0, or `addConstSignal(<name>): a constant of type <type>
+     * takes no isSigned` for a typed constant that is signed
      * @example An 8-bit constant
      * {@includeCode ../../doc-examples/core/addConstSignal.ts#example}
      *
@@ -2147,37 +3124,56 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * {@includeCode ../../../doc/examples/core/addConstSignal/ConstSignalExample.sv}
      * @group Signals and ports
      */
-  addConstSignal (name: string | undefined, value: bigint, isSigned: boolean = false, width: number | undefined = undefined): Sig {
+  addConstSignal (name: string | undefined, value: bigint, isSigned: boolean = false, width: number | SVType | undefined = undefined): Sig {
+    if (width instanceof SVType) return this.addTypedConstant(name, value, isSigned, width)
     const minWidth = this.bitWidth(value, isSigned)
     const resolvedWidth = (width === undefined) ? minWidth : width
     if (value < 0) isSigned = true
     if (resolvedWidth < minWidth) throw Error(`width:${resolvedWidth} is insufficient for value: ${value}`)
-    const autoNamed = name === undefined
-    name ??= this.bigintToSigName(value, isSigned, resolvedWidth)
+    const shared = this.sharedConstant(name ?? this.bigintToSigName(value, isSigned, resolvedWidth), name === undefined)
+    if (this.signals[shared] === undefined) {
+      this.signals[shared] = { type: 'const logic', value, isSigned, width: resolvedWidth }
+      this.tagSignal(shared)
+    }
+    return new Sig(shared)
+  }
+
+  // The name a constant is declared by in the current scope. A constant is shared by name; one
+  // declared in a view this scope can't see moves out to this scope if this scope encloses its
+  // view, and is copied, as <name>_v<k>, beside it if it was named automatically
+  private sharedConstant (name: string, autoNamed: boolean): string {
     const scope = this.signalViews.get(name)
     if (this.signals[name] !== undefined && scope !== undefined && !(this.currentView?.isWithin(scope) ?? false)) {
-      // A constant is shared by name, and this one was declared in a view this scope can't see
       if (this.currentView === undefined || scope.isWithin(this.currentView)) {
         // This scope encloses that view: the constant moves out to here, and is used wherever it's compiled
         if (this.currentView === undefined) this.signalViews.delete(name)
         else this.signalViews.set(name, this.currentView)
       } else if (autoNamed) {
         // A view beside it: a copy of its own, which is used wherever it's compiled
-        const base = name
         for (let k = 2; ; k++) {
-          name = `${base}_v${k}`
-          const copy = this.signalViews.get(name)
-          if (this.signals[name] === undefined || (copy !== undefined && (this.currentView?.isWithin(copy) ?? false))) break
+          const copy = `${name}_v${k}`
+          const copyScope = this.signalViews.get(copy)
+          if (this.signals[copy] === undefined || (copyScope !== undefined && (this.currentView?.isWithin(copyScope) ?? false))) return copy
         }
       } else {
         this.checkVisible(`signal ${name}`, scope, 'addConstSignal()')
       }
     }
-    if (this.signals[name] === undefined) {
-      this.signals[name] = { type: 'const logic', value, isSigned, width: resolvedWidth }
-      this.tagSignal(name)
+    return name
+  }
+
+  // A constant of a type of an interface's package, for addConstSignal(): its value is checked
+  // here, and written when the module is
+  private addTypedConstant (name: string | undefined, value: bigint, isSigned: boolean, type: SVType, where = `addConstSignal(${name ?? type.qualifiedName()})`): Sig {
+    if (isSigned) throw Error(`${where}: a constant of type ${type.qualifiedName()} takes no isSigned`)
+    const text = typedValue(where, type, value)
+    const auto = type instanceof Enum ? `const_${type.packageName()}_${text.split('::')[1]}` : `const_${type.packageName()}_${type.name}_0`
+    const shared = this.sharedConstant(name ?? auto, name === undefined)
+    if (this.signals[shared] === undefined) {
+      this.signals[shared] = { type, value }
+      this.tagSignal(shared)
     }
-    return new Sig(name)
+    return new Sig(shared)
   }
 
   /**
@@ -2210,7 +3206,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * add a SystemVerilog continuous assign statement: `assign <out> = <in>;`
      * @param io expression that is the right hand side of the assigment
      * @param io.in the right-hand side, written as given; the core doesn't parse it
-     * @param io.out the left-hand side, an existing `wire`, `logic` or untyped signal or port
+     * @param io.out the left-hand side, an existing `wire`, `logic` or untyped signal or port, one
+     * of an interface's type, or a member select through one, such as `out.word` or `word.head.kind`
      * @returns signal that is the left hand side of the assignment
      * @throws `<out> signal not found in addAssign()` for an `out` the module doesn't have, or
      * `<out> array signal used as normal signal in addAssign()` for an array
@@ -2225,7 +3222,7 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      */
   addAssign (io: { in: Expr, out: string | Sig }): Sig {
     const outSig = this.findSignal(io.out, true, this.addAssign, true)
-    if (outSig.type && (!(outSig.type === 'wire' || outSig.type === 'logic'))) {
+    if (isConstant(outSig) || (outSig.type && !(outSig.type instanceof SVType) && (!(outSig.type === 'wire' || outSig.type === 'logic')))) {
       throw Error(`${io.out.toString()} signal must be either wire or logic in assign statement`)
     }
     this.body += `  assign ${io.out.toString()} = ${io.in.toString()};\n`
@@ -2241,7 +3238,8 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits.
      * A signal input narrower than `out` is extended to it, with the input's signedness; one wider
      * than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input
-     * gives `default`, or all X.
+     * gives `default`, or all X. An `out` of a type of an interface's package keeps it: each signal
+     * input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`.
      *
      * @remarks
      * The mux is an `always_comb` block holding a `unique case` on `sel`, one item per input.
@@ -2250,8 +3248,11 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
      * @throws `<signal> signal not found in addMux()` for a `sel` or `out` signal the module doesn't
      * have, or `<signal> array signal used as normal signal in addMux()` for an array
      * @throws `<sel> signal does not have enough bits as Mux select, ...` for a `sel` signal too narrow
-     * @throws `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`, `wire` or untyped
+     * @throws `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
+     * `wire`, untyped or a type of an interface's package
      * @throws `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
+     * @throws `addMux(<out>): input <in> is <a type or a plain signal>, not of <out>'s type <type>`
+     * for a signal input of a typed `out` that doesn't have its type
      * @example A three-input multiplexer with a default
      * {@includeCode ../../doc-examples/core/addMux.ts#example}
      *
@@ -2266,37 +3267,48 @@ export class Module<P extends TSSVParameters = TSSVParameters, IO extends IOSign
     let selString = io.sel.toString()
     if ((typeof io.sel === 'string') || (io.sel.type === 'Sig')) {
       const selSig = this.findSignal(io.sel, true, this.addMux, true)
-      if ((selSig.width || 1) < selWidth) throw Error(`${io.sel.toString()} signal does not have enough bits as Mux select, select signal width: ${selSig.width} is less than select width ${selWidth}`)
-      if ((selSig.width || 1) > selWidth) {
+      if (sigWidth(selSig) < selWidth) throw Error(`${io.sel.toString()} signal does not have enough bits as Mux select, select signal width: ${selSig.width} is less than select width ${selWidth}`)
+      if (sigWidth(selSig) > selWidth) {
         selString = `${io.sel.toString()}[${selWidth - 1}:0]`
       }
     }
     const outSig = this.findSignal(io.out, true, this.addMux, true)
-    switch (outSig.type) {
-      case undefined:
-      case 'wire':
-        outSig.type = 'logic'
-        break
-      case 'reg':
-      case 'logic':
-        break
-      default:
-        throw Error(`${io.out.toString()} is unsupported signal type ${outSig.type}`)
+    // A typed out keeps its type: its default is all X, cast to the type, since an enum takes no
+    // plain value (types-and-blasted-ports spec §4.4), and each signal input must have the type
+    const outType = outSig.type instanceof SVType && !isConstant(outSig) ? outSig.type : undefined
+    if (outType === undefined) {
+      switch (outSig.type) {
+        case undefined:
+        case 'wire':
+          outSig.type = 'logic'
+          break
+        case 'reg':
+        case 'logic':
+          break
+        default:
+          throw Error(`${io.out.toString()} is unsupported signal type ${typeText(io.out.toString(), outSig)}`)
+      }
     }
-    let defaultString = `{${outSig.width}{1'bx}}`
+    let defaultString = outType !== undefined ? `${outType.qualifiedName()}'('x)` : `{${outSig.width}{1'bx}}`
     if (io.default) {
       defaultString = io.default.toString()
     }
-    const outWidth = Number(outSig.width ?? 1)
+    const outWidth = sigWidth(outSig)
     let caseAssignments = ''
     let selIndex = 0
     for (const input of io.in) {
       let rhExpr = `${input.toString()}`
       // A signal input narrower than out is extended to it (WIDTH-3); a wider one is an error.
       // An Expr input's width isn't known, so it's used as given.
-      if ((typeof input === 'string') || (input.type === 'Sig')) {
+      if (outType !== undefined && ((typeof input === 'string') || (input.type === 'Sig'))) {
+        const inSig = this.findSignal(input, true, this.addMux, true)
+        if (!(inSig.type instanceof SVType) || inSig.type.qualifiedName() !== outType.qualifiedName()) {
+          const what = inSig.type instanceof SVType ? `of type ${inSig.type.qualifiedName()}` : `a plain ${sigWidth(inSig)}-bit signal`
+          throw Error(`addMux(${io.out.toString()}): input ${input.toString()} is ${what}, not of ${io.out.toString()}'s type ${outType.qualifiedName()}`)
+        }
+      } else if ((typeof input === 'string') || (input.type === 'Sig')) {
         const inSig = this.findSignal(input, false)
-        const inWidth = Number(inSig?.width ?? 1)
+        const inWidth = sigWidth(inSig)
         if (inSig !== undefined && inWidth > outWidth) {
           throw Error(`addMux: input ${input.toString()} is ${inWidth} bits, wider than ${io.out.toString()} (${outWidth} bits)`)
         }
@@ -2435,39 +3447,6 @@ ${caseAssignments}
   }
 
   /**
-   * Convert a ParameterValue into a compact, readable string suitable for Verilog comments.
-   * Deterministic ordering for objects/records.
-   * @internal
-   */
-  protected formatParameterValue (v: ParameterValue): string {
-    if (typeof v === 'bigint') return v.toString() + 'n'
-    if (typeof v === 'string' || typeof v === 'number') return String(v)
-
-    if (Array.isArray(v)) {
-      return '[' + v.map((x) => this.formatParameterValue(x as ParameterValue)).join(', ') + ']'
-    }
-
-    if (typeof v === 'object' && v !== null) {
-      const rec = v as Record<string, ParameterValue | undefined>
-      const entries = Object.entries(rec)
-        .filter((entry): entry is [string, ParameterValue] => entry[1] !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-
-      // Nice-ish IntRange formatting if it looks like {min:number,max:number} or similar.
-      const looksNumeric =
-        entries.length > 0 && entries.every(([, val]) => typeof val === 'number')
-
-      if (looksNumeric) {
-        return '{' + entries.map(([k, val]) => `${k}:${val as number}`).join(', ') + '}'
-      }
-
-      return '{ ' + entries.map(([k, val]) => `${k}=${this.formatParameterValue(val)}`).join(', ') + ' }'
-    }
-
-    return String(v)
-  }
-
-  /**
    * Flatten parameters into `// key.path = value` lines.
    * Good for embedding at the top of generated Verilog.
    *
@@ -2482,55 +3461,13 @@ ${caseAssignments}
    * @group Output and utilities
    */
   protected formatParametersForComment (
-    params: TSSVParameters = this.params,
+    params: NamedParameters = this.params,
     opts?: {
       prefix?: string
       skipName?: boolean
     }
   ): string {
-    const lines: string[] = []
-    const prefix = opts?.prefix ?? '// '
-    const skipName = opts?.skipName ?? true
-
-    const walk = (obj: Record<string, ParameterValue | undefined>, path: string[]): void => {
-      const keys = Object.keys(obj).sort()
-      for (const key of keys) {
-        if (skipName && key === 'name') continue
-
-        const val = obj[key]
-        if (val === undefined) continue
-
-        // Avoid recursing into arrays; those format inline.
-        const isPlainObject =
-          typeof val === 'object' && val !== null && !Array.isArray(val)
-
-        if (isPlainObject) {
-          walk(val as Record<string, ParameterValue | undefined>, [...path, key])
-        } else {
-          const fullPath = [...path, key].join('.')
-          lines.push(`   ${prefix}${fullPath} = ${this.formatParameterValue(val)}`)
-        }
-      }
-    }
-
-    walk(params, [])
-    return lines.join('\n')
-  }
-
-  /**
-   * Convenience wrapper that emits a nice comment block.
-   * @internal
-   */
-  protected formatParametersAsVerilogComment (params: TSSVParameters = this.params): string {
-    const body = this.formatParametersForComment(params)
-    if (!body.trim()) return ''
-    return [
-      '\n   // ------------------------------------------------------------------',
-      '   // Parameters',
-      '   // ------------------------------------------------------------------',
-      body,
-      '   // ------------------------------------------------------------------\n'
-    ].join('\n')
+    return parameterCommentLines(params, opts)
   }
 
   /**
@@ -2575,8 +3512,10 @@ ${caseAssignments}
    * for each module and each interface, each defined once.
    *
    * Each file starts with its file header, then sits inside an include guard, `DEF__<name>__` for
-   * what it defines. A module's file includes the files of the interfaces it uses and the modules
-   * it instantiates directly:
+   * what it defines. A module's file includes the files of the interfaces it uses, through an
+   * instance or {@link usePackage}, and the modules it instantiates directly. An interface's file
+   * includes the files of the other interfaces whose types its own types use
+   * ({@link Interface.types}):
    *
    * ```systemverilog
    * // Generated by TSSV. Don't edit this file: change its generator and regenerate.
@@ -2596,8 +3535,8 @@ ${caseAssignments}
    * `endif //!DEF__mid__
    * ```
    *
-   * A module with no interfaces and no submodules, and every interface, has the file header and
-   * the guard only. The guard lets a file be reached more than once, from two parents or from the
+   * A module with no interfaces and no submodules, and an interface whose types use no other
+   * interface's, has the file header and the guard only. The guard lets a file be reached more than once, from two parents or from the
    * command line as well, and still define its module once.
    *
    * The file header traces the file back to the code that built it (`doc/framework/concepts.md`
@@ -2645,7 +3584,10 @@ ${caseAssignments}
    *
    * Generated names must be legal SystemVerilog identifiers, because they name files and macros.
    * No two files' names may differ only in case, because they are one file on macOS and Windows.
-   * Two different modules with the same name are still written as one (#122). Files already in
+   * Each name is written once. Elaboration ({@link addSubmodule}, {@link addInterface}) checks
+   * that two modules, or two interfaces, with one name are one definition: the same class with the
+   * same parameter values. Two `Module` or `Interface` objects built directly, not through a class,
+   * have no parameters that describe them, so here they must also write the same SV. Files already in
    * `outDir` that this call doesn't write are left in place. Every file is generated before
    * any is written, so a call that throws writes nothing.
    *
@@ -2700,10 +3642,24 @@ ${caseAssignments}
    * that isn't a legal identifier, `writeSystemVerilogFiles: ... and ... would be written to ...`
    * for two names that differ only in case, and `writeSystemVerilogFiles: <file> and <file> would
    * both be guarded by <guard>, ...` for two imported files that would share a guard
+   * @throws `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
+   * `interfaces`) for two `Module` or `Interface` objects built directly that share a name but
+   * write different SV, or for two objects whose parameters changed after elaboration's check
    * @throws `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
    * inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
    * modport, and an error naming the declaration for a bad attribute (an illegal name, a string
    * holding a quote, backslash or newline, an unsupported value, or any attribute on an interface signal)
+   * @throws `<module>: parameter <name> ...` for a parameter written as a localparam whose name is a
+   * port's, a signal's, an interface or submodule instance's, or an SV keyword, or one that
+   * {@link Module.localparams} adds that can't be written; and `<package>: parameter <name> ...`
+   * for an interface's constant that clashes with one of its package's types or enum members, or
+   * an SV keyword, or that {@link Interface.localparams} adds and can't be written
+   * @throws `writeSystemVerilogFiles: packages <A> -> <B> -> <A> use each other's types in a
+   * cycle, ...` for interfaces whose types use each other's, since a cycle has no file order
+   * @throws `writeSystemVerilogFiles: module <name> names package <package>, but ...` for a module
+   * whose text names `<package>::` of a package this call writes, without an instance of its
+   * interface or a {@link usePackage} declaration. A package this call doesn't write isn't
+   * checked, and fails in lint instead
    * @throws the formatter's diagnostic, if it fails and `failOnFormatError` is true (the default)
    * @group Output and utilities
    */
@@ -2718,12 +3674,32 @@ ${caseAssignments}
     const omitted = new Set<Module>()
     // A generated module or interface, written to `<name>.sv` inside its DEF guard, or an imported
     // file, named by its path and written under its own name inside its SVIMPORT guard
-    interface Unit { kind: 'module' | 'interface' | 'imported file', name: string, file: string, usedBy?: string, contents: () => string }
+    // An interface's unit says whether its file holds a package (types-and-blasted-ports spec §4.1)
+    interface Unit { kind: 'module' | 'interface' | 'imported file', name: string, file: string, usedBy?: string, contents: () => string, writesPackage?: boolean }
     const units: Unit[] = []
-    const seen = new Set<string>()
+    // The first module and interface met with each name, and where, by `module <name>` or
+    // `interface <name>`. Elaboration checked that one name is one definition (#122). A later
+    // object with the name is checked again here, where it is dropped: a plain Module or Interface
+    // by its SV, which may have changed after elaboration's check, and any other by its parameters
+    const met = new Map<string, { item: Module | Interface, where: string }>()
+    // Whether `item` is the first met with its name; throws if it and the first aren't one definition
+    const meet = (key: string, item: Module | Interface, where: string): boolean => {
+      const earlier = met.get(key)
+      if (earlier === undefined) {
+        met.set(key, { item, where })
+        return true
+      }
+      const clash = earlier.item === item ? undefined : Module.definitionClash(earlier.item, earlier.where, item, where, true)
+      if (clash !== undefined) throw Error(`writeSystemVerilogFiles: ${clash}`)
+      return false
+    }
     // Each imported file's unit and text, by its guard: a file that several imports read is
     // written once, and two different files that would share a guard throw
     const imported = new Map<string, { unit: Unit, text: string }>()
+    // Whether an imported file sets a `timescale. Each interface's package then sits inside a
+    // TIMESCALEMOD waiver: compiled before that file, it has no timescale, and Verilator flags it.
+    // Called once every unit is known, when the files are generated
+    const importsTimescale = (): boolean => [...imported.values()].some(({ text }) => /^\s*`timescale\b/m.test(text))
     // The files of module m's import, each added once; returns their file names, in order
     const importFiles = (m: Module, usedBy: string): string[] => (m.importedFiles ?? []).map(({ path, text }) => {
       const guard = importGuard(path)
@@ -2755,9 +3731,31 @@ ${caseAssignments}
     markLinted(this)
     // The modules with a null view, each of which also gets <nullViewDir>/<name>.sv
     const nullViews: Module[] = []
-    const visit = (m: Module, usedBy?: string): void => {
-      if (seen.has(`module ${m.name}`)) return
-      seen.add(`module ${m.name}`)
+    // The packages whose units are being built, outermost first, for the check that packages
+    // don't use each other's types in a cycle, which has no file order
+    const visiting: string[] = []
+    // Adds the unit of `intf`, met at `where`, after the units of the packages its types use, if
+    // it is the first met with its name; returns its file's name
+    const visitInterface = (intf: Interface, where: string, usedBy: string): string => {
+      const name = intf.interfaceName()
+      if (visiting.includes(name)) {
+        throw Error(`writeSystemVerilogFiles: packages ${[...visiting.slice(visiting.indexOf(name)), name].join(' -> ')} ` +
+          'use each other\'s types in a cycle, which has no file order. Move the types one uses into the other\'s package')
+      }
+      if (meet(`interface ${name}`, intf, where)) {
+        visiting.push(name)
+        const deps = intf.packageDependencies().map(d => visitInterface(d, `${where}, through the types of ${name}`, name))
+        visiting.pop()
+        units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf, importsTimescale())), generatedHeader(name, intf.origin)), writesPackage: writesPackage(intf) })
+      }
+      return `${name}.sv`
+    }
+    // The packages each module may name in its text: those of its interfaces and those it declares
+    // with usePackage(), by module name
+    const allowedPackages = new Map<string, Set<string>>()
+    const visit = (m: Module, where: string, usedBy?: string): void => {
+      m.portsFixed = true
+      if (!meet(`module ${m.name}`, m, where)) return
       if (m.nullView !== undefined) nullViews.push(m)
       const submoduleFiles: string[] = []
       // A file reached only through views is included under the conditions of each view that
@@ -2770,7 +3768,7 @@ ${caseAssignments}
           omitted.add(module)
           if (module.importedFiles !== undefined) files = module.importedFiles.map(({ path }) => basename(path))
         } else if (module.importedFiles === undefined) {
-          visit(module, m.name)
+          visit(module, `${where}.${inst}`, m.name)
         } else {
           files = importFiles(module, m.name)
         }
@@ -2781,16 +3779,25 @@ ${caseAssignments}
           else conditional.set(file, [...(conditional.get(file) ?? []), scope.path()])
         }
       }
-      const interfaceNames: string[] = []
-      for (const intf of Object.values(m.interfaces)) {
-        const name = intf.interfaceName()
-        if (!seen.has(`interface ${name}`)) {
-          seen.add(`interface ${name}`)
-          units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy: m.name, contents: () => guardSVFile(name, [], this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)) })
-        }
-        if (!interfaceNames.includes(name)) interfaceNames.push(name)
+      // The files of the packages the module uses: its interfaces', then those of the types on its
+      // ports and signals, found through each type's link, then those it declares, then those of
+      // the typed inputs it ties off on a blasted child's unbound interface port
+      const interfaceFiles: string[] = []
+      const packages: Array<[Interface, string]> = [
+        ...Object.entries(m.interfaces).map(([inst, intf]): [Interface, string] => [intf, `${where}.${inst}`]),
+        ...Object.entries({ ...m.IOs, ...m.signals }).flatMap(([sig, def]): Array<[Interface, string]> =>
+          def?.type instanceof SVType ? [[typeOwner(def.type, `${m.name}.${sig}`), `${where}.${sig}`]] : []),
+        ...m.usedPackages.map((intf): [Interface, string] => [intf, `${where}.usePackage(${intf.interfaceName()})`]),
+        ...Object.entries(m.submodules).flatMap(([inst, { module, bindings }]) => module.blastedPorts()
+          .filter(b => bindings[b.port] === undefined && b.direction === 'input')
+          .flatMap((b): Array<[Interface, string]> => b.signal.type instanceof SVType ? [[typeOwner(b.signal.type, `${module.name}.${b.name}`), `${where}.${inst}.${b.name}`]] : []))
+      ]
+      for (const [intf, at] of packages) {
+        const file = visitInterface(intf, at, m.name)
+        if (!interfaceFiles.includes(file)) interfaceFiles.push(file)
       }
-      const includes: Array<string | { file: string, under: ViewCondition[] }> = interfaceNames.map(name => `${name}.sv`)
+      allowedPackages.set(m.name, new Set(packages.map(([intf]) => intf.interfaceName())))
+      const includes: Array<string | { file: string, under: ViewCondition[] }> = [...interfaceFiles]
       for (const file of submoduleFiles) {
         if (unconditional.has(file)) includes.push(file)
         else for (const under of conditional.get(file) ?? []) includes.push({ file, under })
@@ -2806,7 +3813,7 @@ ${caseAssignments}
     const manifests: Module[] = []
     // The linted modules with views, each of which gets a <name>.views.json
     const viewManifests: ViewsManifest[] = []
-    visit(this)
+    visit(this, this.name)
     const unreached = [...omit].filter(m => !omitted.has(m)).map(m => m.name)
     if (unreached.length > 0) {
       throw Error(`writeSystemVerilogFiles: ${this.name} can't omit ${unreached.join(', ')}: it doesn't instantiate ` +
@@ -2833,14 +3840,42 @@ ${caseAssignments}
 
     // Generate everything before writing anything, so a failure leaves no partial output
     const files = units.map(u => ({ path: join(outDir, u.file), sv: u.contents() }))
+    // A module's text may name a package this run writes only if the module has an instance of
+    // its interface, uses one of its types on a port or signal, or declares it with usePackage()
+    // (types-and-blasted-ports spec §5.2), and never the package of an interface that writes none
+    // (§4.1). The scan skips comments and strings, and sees only the interfaces this run writes
+    const interfaceUnits = units.filter(u => u.kind === 'interface')
+    const written = new Set(interfaceUnits.filter(u => u.writesPackage === true).map(u => u.name))
+    const unwritten = new Set(interfaceUnits.filter(u => u.writesPackage !== true).map(u => u.name))
+    files.forEach(({ sv }, i) => {
+      const u = units[i]
+      if (u.kind !== 'module') return
+      const code = sv.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, '').replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+      for (const [, pkg] of code.matchAll(/(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_$]*)\s*::/g)) {
+        if (unwritten.has(pkg)) {
+          throw Error(`writeSystemVerilogFiles: module ${u.name} names package ${pkg}, but interface ${pkg} has no constants or ` +
+            'types, so it writes no package (types-and-blasted-ports spec §4.1)')
+        }
+        if (written.has(pkg) && allowedPackages.get(u.name)?.has(pkg) !== true) {
+          throw Error(`writeSystemVerilogFiles: module ${u.name} names package ${pkg}, but neither has an instance of its ` +
+            'interface, uses one of its types on a port or signal, nor declares it with usePackage(), so its file doesn\'t ' +
+            'include the package (types-and-blasted-ports spec §5.2)')
+        }
+      }
+    })
     const contractFiles = manifests.map(m => ({ path: join(outDir, `${m.name}.contracts.json`), json: JSON.stringify(m.contractManifest(), null, 2) + '\n' }))
     const viewFiles = viewManifests.map(v => ({ path: join(outDir, `${v.module}.views.json`), json: JSON.stringify(v, null, 2) + '\n' }))
     const nullViewDir = options.nullViewDir
     const nullFiles = nullViewDir === undefined
       ? []
       : nullViews.map(m => {
-        // The stub includes the files of its interface ports, which are in outDir, as the module's own file does
-        const includes = [...new Set(m.ports().interfaces.map(i => `${i.type}.sv`))]
+        // The stub includes the files of its interface ports, which are in outDir, as the module's own file
+        // does. A port's type is the SV interface, `<name>_intf`, and its file is `<name>.sv`.
+        // It includes the package of each type on a plain port too
+        const includes = [...new Set([
+          ...Object.values(m.interfaces).filter(i => i.role !== undefined).map(i => `${i.interfaceName()}.sv`),
+          ...Object.entries(m.IOs).flatMap(([port, io]) => io.type instanceof SVType ? [`${typeOwner(io.type, `${m.name}.${port}`).interfaceName()}.sv`] : [])
+        ])]
         return { path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, includes, m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }
       })
     mkdirSync(outDir, { recursive: true })
@@ -2860,29 +3895,47 @@ ${caseAssignments}
   private nullViewSystemVerilog (): string {
     const ties = { ...this.nullView?.ties }
     const { plain, interfaces } = this.ports()
+    // With noInterfacePorts, an interface port's members are plain ports, but a tie still names
+    // `<port>.<member>`
+    const blasted = new Map(this.blastedPorts().map(b => [b.name, b]))
     const header = plain.map(({ name }) => {
+      const b = blasted.get(name)
+      if (b !== undefined) return `${b.direction} ${declaredTypeAndRange(`${this.name}.${name}`, b.signal)} ${name}`
       const io = this.IOs[name]
       if (io.isArray) throw Error(`${name}: Array IOs not supported`)
-      const range = (io.width ?? 0) > 1 ? `[${Number(io.width) - 1}:0]` : ''
-      return `${io.direction} ${io.type ?? 'logic'}${io.isSigned ? ' signed' : ''} ${range} ${name}`
+      return `${io.direction} ${declaredTypeAndRange(`${this.name}.${name}`, io)} ${name}`
     })
     for (const { port, type } of interfaces) header.push(`${type}.${this.interfaces[port].role} ${port}`)
-    // Every port signal, by the name the stub uses for it: `<port>` or `<port>.<signal>`
+    // Every port signal, by the name the stub uses for it, `<port>`, `<port>.<signal>` or a
+    // member's plain port `<port>_<member>`, and by the name a tie gives it, `<port>` or
+    // `<port>.<signal>`
+    const tieOf = (name: string): string => {
+      const b = blasted.get(name)
+      return b === undefined ? name : `${b.port}.${b.member}`
+    }
     const signals = [
-      ...plain,
-      ...interfaces.flatMap(({ port, signals }) => signals.map(sig => ({ ...sig, name: `${port}.${sig.name}` })))
+      ...plain.map(sig => ({ ...sig, tie: tieOf(sig.name) })),
+      ...interfaces.flatMap(({ port, signals }) => signals.map(sig => ({ ...sig, name: `${port}.${sig.name}`, tie: `${port}.${sig.name}` })))
     ]
     for (const key of Object.keys(ties)) {
       if (!key.includes('.')) continue
-      if (signals.find(sig => sig.name === key)?.direction !== 'output') {
+      if (signals.find(sig => sig.tie === key)?.direction !== 'output') {
         throw Error(`${this.name}: null view: ${key} is not an output signal of an interface port`)
       }
     }
-    const literal = (sig: { width: number, isSigned: boolean }, value: bigint): string => value === 0n
-      ? "'0"
-      : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
+    // A typed output's tie is a member's name, or '0 (types-and-blasted-ports spec §4.4)
+    const typeOf = (name: string): SVType | undefined => {
+      const [port, member] = name.split('.')
+      const type = member === undefined ? this.IOs[port].type : this.interfaces[port].signals[member]?.type
+      return type instanceof SVType ? type : undefined
+    }
+    const literal = (sig: PortSignal & { tie: string }, value: bigint): string => {
+      const type = typeOf(sig.tie)
+      if (type !== undefined) return typedValue(`${this.name}: null view: ${sig.tie}`, type, value)
+      return value === 0n ? "'0" : `${value < 0n ? '-' : ''}${sig.width}'${sig.isSigned ? 's' : ''}d${value < 0n ? -value : value}`
+    }
     const assigns = signals.filter(sig => sig.direction === 'output')
-      .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.name] ?? 0n)};`)
+      .map(sig => `   assign ${sig.name} = ${literal(sig, ties[sig.tie] ?? 0n)};`)
     const inputs = signals.filter(sig => sig.direction !== 'output').map(sig => sig.name)
     const sink = inputs.length === 0
       ? []
@@ -2927,14 +3980,10 @@ endmodule
     // construct IO definition
     const IOArray: string[] = []
     const signalArray: string[] = []
+    const blasted = this.blastedPorts()
     Object.keys(this.IOs).forEach((key) => {
-      let rangeString = ''
-      const signString = (this.IOs[key].isSigned) ? ' signed' : ''
       if (this.IOs[key].isArray) throw Error(`${key}: Array IOs not supported`)
-      if ((this.IOs[key].width || 0) > 1) {
-        rangeString = `[${Number(this.IOs[key].width) - 1}:0]`
-      }
-      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${this.IOs[key].type || 'logic'}${signString} ${rangeString} ${key}`)
+      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${declaredTypeAndRange(`${this.name}.${key}`, this.IOs[key])} ${key}`)
     })
     Object.keys(this.interfaces).forEach((key) => {
       const thisInterface = this.interfaces[key]
@@ -2954,12 +4003,21 @@ endmodule
                         IOArray.push(`${thisModports[name]} ${thisSignal.type || 'logic'}${signString} ${rangeString} ${name}`)
                     })
                     */
-          IOArray.push(`${thisInterface.interfaceName()}.${thisInterface.role} ${key}`)
+          if (this.blasted) {
+            // noInterfacePorts (types-and-blasted-ports spec §7.2): a plain port per member, and
+            // inside, a local instance with the port's name, which the assigns below connect
+            for (const b of blasted.filter(b => b.port === key)) {
+              IOArray.push(`${b.direction} ${declaredTypeAndRange(`${this.name}.${b.name}`, b.signal)} ${b.name}`)
+            }
+            signalArray.push(`${thisInterface.svInterfaceName()} ${key}()`)
+          } else {
+            IOArray.push(`${thisInterface.svInterfaceName()}.${thisInterface.role} ${key}`)
+          }
         } else {
           throw Error(`${thisInterface.name} has role/modport inconsistency`)
         }
       } else if (!this.interfaceViews.has(key)) {
-        signalArray.push(`${thisInterface.interfaceName()} ${key}()`)
+        signalArray.push(`${thisInterface.svInterfaceName()} ${key}()`)
       }
     })
     const IOString: string = `   ${IOArray.join(',\n   ')}`
@@ -2968,13 +4026,8 @@ endmodule
     const declaration = (key: string): string | undefined => {
       const thisSignal = this.signals[key]
       if (thisSignal) {
-        let rangeString = ''
         let arrayString = ''
         let valueString = ''
-        const signString = (thisSignal.isSigned) ? ' signed' : ''
-        if ((thisSignal.width || 0) > 1) {
-          rangeString = `[${Number(thisSignal.width) - 1}:0]`
-        }
         if (thisSignal.isArray && ((thisSignal.isArray || 0) > 1)) {
           arrayString = ` [0:${(thisSignal.isArray || 0n) - 1n}]`
         }
@@ -2988,7 +4041,13 @@ endmodule
             valueString = ` = ${value.toString()}`
           }
         }
-        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${thisSignal.type || 'logic'}${signString} ${rangeString} ${key}${arrayString}${valueString}`
+        let constPrefix = ''
+        if (thisSignal.type instanceof SVType && typeof thisSignal.value === 'bigint') {
+          // a typed constant (addConstSignal): its value is a member's name, or '0 (spec §4.4)
+          constPrefix = 'const '
+          valueString = ` = ${typedValue(`addConstSignal(${key})`, thisSignal.type, thisSignal.value)}`
+        }
+        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${constPrefix}${declaredTypeAndRange(`${this.name}.${key}`, thisSignal)} ${key}${arrayString}${valueString}`
       }
       return undefined
     }
@@ -2998,6 +4057,11 @@ endmodule
     }
     let signalString: string = `   ${signalArray.join(';\n   ')}`
     if (signalArray.length > 0) signalString += ';'
+    // noInterfacePorts: each member into its local instance, for an input, or out of it
+    if (blasted.length > 0) {
+      signalString += '\n   // noInterfacePorts: each interface port\'s members, into or out of its local instance\n' +
+        blasted.map(b => b.direction === 'input' ? `   assign ${b.port}.${b.member} = ${b.name};` : `   assign ${b.name} = ${b.port}.${b.member};`).join('\n')
+    }
 
     // one always_ff per clock, reset and enable
     const registers = (blocks: typeof this.rootRegisterBlocks): string => {
@@ -3013,13 +4077,16 @@ endmodule
                 const reg = regs[key]
                 // console.log(reg)
                 // '0 for zero; otherwise a literal sized to the register (WIDTH-1). An unsized
-                // literal is a 32-bit integer, so a wider value gets a WIDTH warning.
+                // literal is a 32-bit integer, so a wider value gets a WIDTH warning. A typed
+                // register's is a member's name, or '0 (spec §4.4)
                 const resetVal = reg.resetVal ?? 0n
                 const qSig = this.findSignal(key, false)
                 const sign = qSig?.isSigned === true ? 's' : ''
-                const resetLiteral = resetVal === 0n
-                  ? "'0"
-                  : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
+                const resetLiteral = qSig?.type instanceof SVType
+                  ? typedValue(`addRegister(${key})`, qSig.type, resetVal)
+                  : resetVal === 0n
+                    ? "'0"
+                    : `${resetVal < 0n ? '-' : ''}${qSig?.width ?? 1}'${sign}d${resetVal < 0n ? -resetVal : resetVal}`
                 resetAssignments.push(`           ${key} <= ${resetLiteral};`)
               })
               resetString =
@@ -3058,8 +4125,24 @@ ${functionalAssigments.join('\n')}
       const thisSubmodule = this.submodules[moduleInstance]
       let paramsBind = ''
       const bindingsArray: string[] = []
+      const child = thisSubmodule.module
+      const blasted = child.blastedPorts()
       for (const binding in thisSubmodule.bindings) {
-        bindingsArray.push(`        .${binding}(${thisSubmodule.bindings[binding].toString()})`)
+        const bound = thisSubmodule.bindings[binding].toString()
+        if (child.blasted && child.interfaces[binding]?.role !== undefined) {
+          // An interface port of a child with noInterfacePorts: one connection per member of its
+          // modport, to that member of this module's interface (types-and-blasted-ports spec §7.3)
+          for (const b of blasted) if (b.port === binding) bindingsArray.push(`        .${b.name}(${bound}.${b.member})`)
+          continue
+        }
+        bindingsArray.push(`        .${binding}(${bound})`)
+      }
+      // An interface port of a child with noInterfacePorts that this module leaves unbound: each
+      // input member tied to 0, each output left open, both written (types-and-blasted-ports spec §7.5)
+      for (const b of blasted) {
+        if (thisSubmodule.bindings[b.port] !== undefined) continue
+        const tie = b.signal.type instanceof SVType ? typedValue(`${this.name}: ${moduleInstance}.${b.name}'s tie`, b.signal.type, 0n) : "'0"
+        bindingsArray.push(b.direction === 'input' ? `        .${b.name}(${tie})` : `        .${b.name}()`)
       }
       const vParamsArray: string[] = []
       for (const p in thisSubmodule.module.verilogParams) {
@@ -3097,7 +4180,7 @@ ${bindingsArray.join(',\n')}
       try {
         const own = (views: Map<string, ViewScope>, keys: string[]): string[] => keys.filter(k => views.get(k) === scope)
         const decls = [
-          ...own(this.interfaceViews, Object.keys(this.interfaces)).map(k => `${this.interfaces[k].interfaceName()} ${k}()`),
+          ...own(this.interfaceViews, Object.keys(this.interfaces)).map(k => `${this.interfaces[k].svInterfaceName()} ${k}()`),
           ...own(this.signalViews, Object.keys(this.signals)).flatMap(k => declaration(k) ?? [])
         ]
         return [
@@ -3136,7 +4219,7 @@ ${bindingsArray.join(',\n')}
    (
 ${IOString}
    );
-${opt(this.formatParametersAsVerilogComment(this.params))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
+${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.moduleLocalparams())}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
 ${opt(this.rootBody)}${opt(generatedBody)}${opt(viewText)}
 endmodule
 `
@@ -3145,6 +4228,16 @@ endmodule
     // is checked with no view defined, then once per set in viewSets(), each time seeing only the
     // RTL, instances and waivers that set compiles. Two sets that compile the same RTL here are
     // checked once.
+    // The members of the module's interfaces that are resets (isReset), by `<interface>.<member>`,
+    // so that the checks see `negedge apb.PRESETn` as a reset; an interface port's take its modport's direction
+    const interfaceResets: ModuleTable['signals'] = {}
+    for (const [inst, intf] of Object.entries(this.interfaces)) {
+      for (const [member, sig] of Object.entries(intf.signals)) {
+        if (sig?.isReset === undefined) continue
+        const direction = intf.role === undefined ? undefined : intf.modports?.[intf.role]?.[member]
+        interfaceResets[`${inst}.${member}`] = { direction, isReset: sig.isReset }
+      }
+    }
     const checkWith = (set: ViewSet): void => {
       const defineList = set.defines
       const defines = new Set(defineList)
@@ -3155,13 +4248,21 @@ endmodule
         for (const port in bindings) {
           if (module.IOs[port]?.isReset) resetBindings.push({ instance, port, binding: bindings[port].toString() })
         }
+        // A reset member of a bound interface port of a child with noInterfacePorts, such as an
+        // APB port's PRESETn: its plain port binds that member of this module's interface
+        for (const b of module.blastedPorts()) {
+          const bound = bindings[b.port]
+          if (b.signal.isReset !== undefined && bound !== undefined) resetBindings.push({ instance, port: b.name, binding: `${bound.toString()}.${b.member}` })
+        }
       }
       const src = defineList.map(d => `\`define ${d}\n`).join('') + moduleString
       try {
         checkModule({
           name: this.name,
-          signals: { ...this.IOs, ...this.signals },
+          signals: { ...this.IOs, ...this.signals, ...interfaceResets },
           interfaces: Object.keys(this.interfaces),
+          interfaceTypes: Object.fromEntries(Object.entries(this.interfaces).flatMap(([inst, intf]) =>
+            Object.entries(intf.signals).flatMap(([sig, def]) => def?.type instanceof SVType ? [[`${inst}.${sig}`, def.type]] : []))),
           resetBindings,
           resetWaivers: this.resetWaivers.filter(w => isSelected(this.waiverViews.get(w.register), defines)),
           testbench: moduleString.split('\n').some(line => line.trim() === TESTBENCH_MARKER)
@@ -3185,6 +4286,24 @@ endmodule
     return moduleString
   }
 
+  /**
+   * This module's parameters as localparams, inside their waiver, or '' if it writes none
+   * (types-and-blasted-ports spec §6, {@link Module.localparams}). A parameter may not take the
+   * name of a port, a signal, or an interface or submodule instance; a clash with a name that only
+   * body text declares shows up in lint.
+   */
+  private moduleLocalparams (): string {
+    if (this.importedFiles !== undefined) return ''
+    const taken = new Map<string, string>()
+    for (const name of Object.keys(this.submodules)) taken.set(name, 'a submodule instance')
+    for (const name of Object.keys(this.interfaces)) taken.set(name, 'an interface instance')
+    for (const name of Object.keys(this.signals)) taken.set(name, 'a signal')
+    for (const name of Object.keys(this.IOs)) taken.set(name, 'a port')
+    for (const b of this.blastedPorts()) taken.set(b.name, 'a port')
+    const request = (this.constructor as typeof Module).localparams
+    return localparamBlock(localparams(this.params, request, taken, this.name).map(l => l.declaration))
+  }
+
   // The body text of the module's top level; a view scope keeps its own
   private rootBody = ''
   // The body builders append to the body of the scope they are called in
@@ -3202,6 +4321,25 @@ endmodule
    * @internal
    */
   protected importedFiles?: ReadonlyArray<{ path: string, text: string }>
+  // Set by addSystemVerilogSubmodule() on the module it imports: the real path of the file that
+  // declares the module, which is what the name check compares (#122)
+  private importedFrom?: string
+
+  // The name record of the check that one name is one definition (#122), keyed `module <name>`
+  // or `interface <name>`: for each module and interface name in this module's subtree, this
+  // module included, the first object met with that name and its path from this module
+  private readonly definitions = new Map<string, { item: Module | Interface, path: readonly string[] }>()
+  // Each module that instantiates this one, with the instance's name, so that a name recorded
+  // below this module after it was instantiated reaches their records too
+  private readonly parents: Array<{ module: Module, instance: string }> = []
+  // The interfaces whose packages this module's own text names, declared with usePackage()
+  private readonly usedPackages: Interface[] = []
+  // Set by setNoInterfacePorts(): the module writes its interface ports as plain ports
+  private blasted = false
+  // Set once the module's ports were read, by addSubmodule(), ports() or writeSystemVerilogFiles(),
+  // after which setNoInterfacePorts() throws
+  private portsFixed = false
+
   // The registers of the module's top level; a view scope keeps its own
   private readonly rootRegisterBlocks: Record<string, Record<string, Record<string, Record<string, { d: string, resetVal?: bigint }>>>> = {}
   /** the registers of the scope add* calls go in: registers in different views never share a block @internal */

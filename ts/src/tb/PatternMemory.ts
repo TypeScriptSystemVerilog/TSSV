@@ -88,7 +88,7 @@ export class PatternMemory extends TSSV.Module {
     super({ name: params.name, layout: params.layout, depth: params.depth, mode: params.mode, file: params.file, ...(params.fieldFlops === true ? { fieldFlops: true } : {}) })
     const { layout, depth, mode, file } = params
     const fieldFlops = params.fieldFlops === true
-    const what = params.name ?? 'PatternMemory'
+    const what = 'PatternMemory'
     if (!Number.isInteger(depth) || depth < 2) throw Error(`${what}: depth must be an integer of at least 2, got ${depth}`)
     if (mode === 'preloaded' && file === undefined) throw Error(`${what}: a preloaded memory needs a file`)
     if (mode === 'reloaded' && file !== undefined) throw Error(`${what}: a reloaded memory loads through its load port, not from ${file}`)

@@ -72,6 +72,7 @@ check('an array lists the same files', fromArray.join(' ') === listed.join(' '),
 // ---- Test 2: moduleName -------------------------------------------------------------------
 const byte = { width: 8 }
 class Top extends Module {
+  static takesName = true
   readonly flTop: Module
   readonly flOther: Module
   constructor () {

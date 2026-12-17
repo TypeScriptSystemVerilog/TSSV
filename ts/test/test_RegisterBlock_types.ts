@@ -155,7 +155,7 @@ function testbench (block: RegisterBlock<Record<string, bigint>>, def: Def): str
   for (const [port, intf] of Object.entries(interfaces)) {
     if (intf.role === undefined) continue
     const opts: MemoryModelOptions = { type: (intf.params as { type: MemoryModelOptions['type'] }).type, dataWidth: W as 32 | 64 }
-    decls.push(`  ${intf.interfaceName()} ${port}_bus ();`)
+    decls.push(`  ${intf.svInterfaceName()} ${port}_bus ();`)
     binds.push(`.${port} (${port}_bus)`)
     if (port === 'regs') {
       decls.push(`  ${memoryMasterName(opts)} m (.clk, .bus (regs_bus));`)

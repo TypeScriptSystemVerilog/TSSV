@@ -3,7 +3,7 @@
 // tier 1. Each carries a word of `width` bits; a harness packs a record's fields into it.
 import TSSV, { Expr } from 'tssv/lib/core/TSSV'
 
-export interface StreamSlice_Parameters extends TSSV.TSSVParameters {
+export interface StreamSlice_Parameters extends TSSV.NamedParameters {
   name: string
   /** Bits in a word. */
   width: number
@@ -21,6 +21,8 @@ export interface StreamSlice_Parameters extends TSSV.TSSVParameters {
  * `out_data` out.
  */
 export class StreamSlice extends TSSV.Module {
+  // A test DUT, named by the test that builds it
+  static takesName = true
   constructor (params: StreamSlice_Parameters) {
     const stages = params.stages ?? 2
     super({ name: params.name, width: params.width, stages })
@@ -58,7 +60,7 @@ export class StreamSlice extends TSSV.Module {
   }
 }
 
-export interface StreamMerge_Parameters extends TSSV.TSSVParameters {
+export interface StreamMerge_Parameters extends TSSV.NamedParameters {
   name: string
   /** Bits in a word. */
   width: number
@@ -73,6 +75,8 @@ export interface StreamMerge_Parameters extends TSSV.TSSVParameters {
  * `b_ready`, `out_valid`, `out_data` out.
  */
 export class StreamMerge extends TSSV.Module {
+  // A test DUT, named by the test that builds it
+  static takesName = true
   constructor (params: StreamMerge_Parameters) {
     super({ name: params.name, width: params.width })
     const w = params.width
@@ -109,7 +113,7 @@ export class StreamMerge extends TSSV.Module {
   }
 }
 
-export interface StreamSplit_Parameters extends TSSV.TSSVParameters {
+export interface StreamSplit_Parameters extends TSSV.NamedParameters {
   name: string
   /** Bits in a word. */
   width: number
@@ -126,6 +130,8 @@ export interface StreamSplit_Parameters extends TSSV.TSSVParameters {
  * `b_valid`, `b_data` out. It has no state.
  */
 export class StreamSplit extends TSSV.Module {
+  // A test DUT, named by the test that builds it
+  static takesName = true
   constructor (params: StreamSplit_Parameters) {
     super({ name: params.name, width: params.width, selBit: params.selBit })
     const w = params.width

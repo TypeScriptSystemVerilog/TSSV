@@ -29,6 +29,7 @@ after(() => { rmSync(FIXTURES, { recursive: true, force: true }) })
 
 /** A module that fails -Wall lint, since nothing reads its signal `idle`, and SYN-1, with its `initial` */
 class Printer extends TSSV.Module {
+  static takesName = true
   constructor () {
     super({ name: 'Printer' })
     this.IOs = { value: { direction: 'input' }, bad: { direction: 'output' } }
@@ -41,6 +42,7 @@ class Printer extends TSSV.Module {
 
 /** A module that only wraps a Printer */
 class PrinterWrapper extends TSSV.Module {
+  static takesName = true
   constructor () {
     super({ name: 'PrinterWrapper' })
     this.IOs = { value: { direction: 'input' }, bad: { direction: 'output' } }
@@ -81,6 +83,7 @@ class Wire extends Interface {
 
 /** A DUT with an interface port: its folder and the harness's each have the interface's file */
 class WireDut extends TSSV.Module {
+  static takesName = true
   constructor () {
     super({ name: 'WireDut' })
     this.IOs = { y: { direction: 'output' } }

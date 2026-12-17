@@ -25,8 +25,8 @@ void test('ports() lists the plain ports, then each interface port with its modp
   assert.deepEqual(plain.filter(p => p.name.startsWith('v_')).map(p => `${p.direction} ${p.name} ${p.width}`),
     ['input v_in_valid 2', 'input v_out_ready 2', 'output v_in_ready 2', 'output v_out_valid 2'])
   assert.deepEqual(interfaces.map(i => ({ port: i.port, type: i.type, signals: i.signals.map(s => `${s.direction} ${s.name} ${s.width}`) })), [
-    { port: 's_in', type: 'handshake_8', signals: ['input valid 1', 'input data 8', 'output ready 1'] },
-    { port: 's_out', type: 'handshake_8', signals: ['output valid 1', 'output data 8', 'input ready 1'] }
+    { port: 's_in', type: 'handshake_8_intf', signals: ['input valid 1', 'input data 8', 'output ready 1'] },
+    { port: 's_out', type: 'handshake_8_intf', signals: ['output valid 1', 'output data 8', 'input ready 1'] }
   ])
 })
 
@@ -66,6 +66,7 @@ void test('writeSystemVerilogFiles writes <name>.contracts.json, with an open wr
 
 void test('a module without contracts writes no manifest', () => {
   class Plain extends Module {
+    static takesName = true
     constructor () {
       super({ name: 'plain_no_contracts' }, { a: { direction: 'input' }, y: { direction: 'output' } })
       this.addBody('assign y = a;')

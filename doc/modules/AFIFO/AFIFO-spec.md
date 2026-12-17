@@ -23,13 +23,14 @@ Defined in `AFIFO_Parameters extends TSSVParameters`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | auto-generated | Instance name. If omitted, TSSV derives it from the other parameters, e.g. `AFIFO_514_8_X_false_false_2`, `X` for an unset `fpgaRamStyle` |
 | `dataWidth` | `bigint` (≥ 1) | — | Word width in bits. There is no upper limit. |
 | `depth?` | `bigint` (4, 8, 16 or 32) | `8n` | Number of words. A power of two; see [Implementation Notes](#implementation-notes) for why. [Throughput and depth](#throughput-and-depth) covers choosing it. |
 | `syncStages?` | `bigint` (≥ 2) | `2n` | Flops in each pointer synchronizer. Each extra stage lowers the chance that a metastable value escapes the synchronizer, and adds a cycle of latency in each direction |
 | `inclAlmostFull?` | `boolean` | `false` | Adds the `almost_full_depth` input and `almost_full` output, in the write domain |
 | `inclAlmostEmpty?` | `boolean` | `false` | Adds the `almost_empty_depth` input and `almost_empty` output, in the read domain |
 | `fpgaRamStyle?` | `'distributed' \| 'block'` | unset | Passed to the `TwoClockRegFile`: how Vivado implements the storage. Unset lets Vivado choose. ASIC flows ignore it. See `TwoClockRegFile`'s [Synthesis mapping](../TwoClockRegFile/TwoClockRegFile-spec.md#synthesis-mapping) |
+
+The module takes no `name`: TSSV derives its module name from the other parameters, sorted by parameter name: for example `AFIFO_514_8_X_false_false_2`, with `X` for an unset `fpgaRamStyle` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 Invalid values throw an `Error` that names the module, the parameter and the value: `dataWidth < 1`, a `depth` other than 4, 8, 16 or 32, `syncStages < 2`, or an `fpgaRamStyle` string that isn't listed above. TypeScript catches the last one at compile time, but JavaScript callers don't get that check.
 

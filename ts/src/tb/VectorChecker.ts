@@ -69,6 +69,8 @@ const LOAD_PORTS = ['load_en', 'load_addr', 'load_data', 'records']
  * count, so the generator requires a testcase to give it the player's (ComponentMemory.table).
  */
 export class VectorChecker extends TSSV.Module {
+  /** A checker takes a `name`: its table isn't among the parameters a derived name holds. */
+  static takesName = true
   /** Its pattern memory, for a harness to register (Harness.registerMemories()): `pattern`, with the expected rows. */
   readonly memories: ComponentMemory[] = []
 
@@ -114,7 +116,7 @@ export class VectorChecker extends TSSV.Module {
       memBindings[lane.port] = `expect_${lane.port}`
     }
     this.addSignal('care', { width: lanes.length })
-    this.addSubmodule('pattern', new PatternMemory({ name: `PatternMemory_${name}`, layout, depth, mode, file }), memBindings, false)
+    this.addSubmodule('pattern', new PatternMemory({ layout, depth, mode, file }), memBindings, false)
     this.memories.push({ path: 'pattern', depth, layout, mode, file, records: rows, table: true })
 
     // Whether this cycle is checked: the table is running, on a row from firstRow up to the last

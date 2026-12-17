@@ -115,7 +115,7 @@ export class SliceOrderHarness extends Harness {
     // The standard phases' rates. This harness has no check that holds only at full rate, so no
     // phase raises full_rate. A phase may take 25 cycles a record, far more than its rates need,
     // and far less than SimTop's limit, so a stuck phase fails progress, not the timeout
-    const phases = new TrafficPhases({ name: `TrafficPhases_${build.name}`, phases: STANDARD_PHASES.map(({ fullRate: _, ...p }) => p), recordsPerPhase: n / 6, timeout: 25 * (n / 6) })
+    const phases = new TrafficPhases({ phases: STANDARD_PHASES.map(({ fullRate: _, ...p }) => p), recordsPerPhase: n / 6, timeout: 25 * (n / 6) })
     const throttle = { seed: 0xC0FFEEn }
     const limitWidth = phases.countWidth
 

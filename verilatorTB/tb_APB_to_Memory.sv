@@ -33,7 +33,7 @@ module tb_APB_to_Memory;
   int transfers = 0;
   int requests = 0;
 
-  APB4_32_32 apb ();
+  APB4_32_32_intf apb ();
   assign apb.PCLK    = clk;
   assign apb.PRESETn = rst_b;
 
@@ -45,7 +45,7 @@ module tb_APB_to_Memory;
   logic        STAT_hw_update = 1'b0;
   logic [15:0] STAT_hw_update_val = '0;
   logic        CMD_we;
-  memory_bidi_32_32 mem_bus ();
+  memory_bidi_32_32_intf mem_bus ();
 
   apb_regblock dut (
     .clk, .rst_b,

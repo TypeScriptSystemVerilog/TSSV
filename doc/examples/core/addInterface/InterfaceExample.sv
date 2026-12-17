@@ -8,7 +8,7 @@
 
 module InterfaceExample (
     output logic [31:0] addr,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   assign addr = regs.ADDR;

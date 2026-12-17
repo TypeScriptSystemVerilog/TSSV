@@ -17,7 +17,7 @@
 
 | Parameter | Type | Description |
 |---|---|---|
-| `name` | `string` | Instance name (also used to name the inner generated module) |
+| `name` | `string` | Module name, as given; it also names the inner generated module, `<name>_inner`. The class opts in to `name` ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)) |
 | `masters` | `Array<{ name: string, id: [number, number] }>` | List of master interfaces. `id` is the `[min, max]` AXI ID range for that master. |
 | `beatBytes` | `4 \| 8 \| 16 \| 32 \| 64 \| 128` | Bus data width in bytes (`beatBytes * 8` = data bits) |
 | `addrBits` | `IntRange<16,64>` | Address bus width |

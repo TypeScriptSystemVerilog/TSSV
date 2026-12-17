@@ -189,6 +189,8 @@ function checkDomains (harness: string, domains: ClockDomain[], reportDomain?: s
  * load port, and its ports are as above.
  */
 export class Harness extends TSSV.Module {
+  /** A harness takes a `name`: its testbench's SimTop and the generator's indexes refer to it by name. */
+  static takesName = true
   /** The checks, in `fail` bit order. */
   readonly checks: HarnessCheck[] = []
   /** The clock domains, in the order declared: none for a harness with one `clk` and `rst_b`. */

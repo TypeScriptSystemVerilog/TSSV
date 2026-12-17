@@ -64,10 +64,10 @@ export class CXS_rtl extends Interface {
       role
     )
     this.signals = {
-      CLK: { width: 1 },
+      CLK: { width: 1, isClock: 'posedge' },
       CLKEN: { width: 1 },
       CLKENCHK: { width: 1 },
-      RESETn: { width: 1 },
+      RESETn: { width: 1, isReset: 'lowasync' },
       CXSVALID: { width: 1 },
       CXSDATA: { width: params.DIW || 8 },
       CXSCNTL: { width: params.DIW || 8 },

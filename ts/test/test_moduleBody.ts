@@ -96,7 +96,9 @@ const kind = (items: string): [string, string, Array<[string | undefined, string
   return [b.keyword, b.kind, b.events.map((e) => [e.edge, e.name, e.text])]
 }
 check('always_ff', kind('always_ff @(posedge clk or negedge rst_n) q <= d;'), ['always_ff', 'seq', [['posedge', 'clk', 'clk'], ['negedge', 'rst_n', 'rst_n']]])
-check('always with an edge', kind('always @(posedge clk, posedge bus.clk) q <= d;'), ['always', 'seq', [['posedge', 'clk', 'clk'], ['posedge', undefined, 'bus.clk']]])
+check('always with an edge', kind('always @(posedge clk, posedge bus.clk) q <= d;'), ['always', 'seq', [['posedge', 'clk', 'clk'], ['posedge', 'bus.clk', 'bus.clk']]])
+check('an event term names a signal or an interface member, nothing deeper or selected',
+  kind('always @(posedge a.b.c, posedge clk[0]) q <= d;'), ['always', 'seq', [['posedge', undefined, 'a.b.c'], ['posedge', undefined, 'clk[0]']]])
 check('both edges', kind('always_ff @(edge clk) q <= d;'), ['always_ff', 'seq', [['edge', 'clk', 'clk']]])
 check('always_comb', kind('always_comb y = a;'), ['always_comb', 'comb', []])
 check('always @*', kind('always @* y = a;'), ['always', 'comb', []])
@@ -109,11 +111,12 @@ check('no event control', kind('always #5 clk = ~clk;'), ['always', 'other', []]
 check('header with a label', block('always_ff @( posedge clk )\n  begin : q_reg\n    q <= d;\n  end').header, 'always_ff @( posedge clk ) begin : q_reg')
 check('header without a begin', block('always_ff @(posedge clk)\n  q <= d;').header, 'always_ff @(posedge clk)')
 
-// continuous assignments, and nets declared with a value
-check('assigns', read('assign a = b & c;\nassign {d, e[1]} = ~f;\nwire g = h, k;\nalways_comb y = a;').assigns, [
-  { names: ['a'], rhs: 'b & c' },
-  { names: ['d', 'e'], rhs: '~f' },
-  { names: ['g'], rhs: 'h' }
+// continuous assignments, and nets declared with a value; refs keep a member select
+check('assigns', read('assign a = b & c;\nassign {d, e[1]} = ~f;\nwire g = h, k;\nassign bus.RST = n;\nalways_comb y = a;').assigns, [
+  { names: ['a'], refs: ['a'], rhs: 'b & c' },
+  { names: ['d', 'e'], refs: ['d', 'e'], rhs: '~f' },
+  { names: ['bus'], refs: ['bus.RST'], rhs: 'n' },
+  { names: ['g'], refs: ['g'], rhs: 'h' }
 ])
 
 // module-level declarations: variables, nets and instances, but not constants or procedural locals

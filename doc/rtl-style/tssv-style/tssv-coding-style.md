@@ -34,10 +34,14 @@ guide keeps a *moved* note under each one.
 Before you open a PR that adds or changes a module:
 
 - [ ] Every value that changes the generated SV is a typed parameter, passed to `super()` with its default applied (PARAM-1, PARAM-2)
+- [ ] The class takes a `name` only if something outside TSSV refers to it by name, or it builds a short name itself (PARAM-2)
 - [ ] Widths are computed in TypeScript and appear as numbers in the SV; the module declares no SV `parameter` (PARAM-3, PARAM-4)
 - [ ] Clocks and resets are marked `isClock` / `isReset` where they're declared (MOD-3)
 - [ ] Builders write every `always` header; no `inputs` lists, no `always` keyword in a body string (BUILD-4)
 - [ ] Raw SV goes through `addBody()`, never `this.body +=` (BUILD-7)
+- [ ] Parameter names are ones SV can take as constants; a string or array constant only on request (PARAM-6)
+- [ ] Every type comes from an interface's `types`, and every package the text names is declared with `usePackage()` and written with `ref()` (MOD-7, MOD-8)
+- [ ] `noInterfacePorts` is on only where a flow needs plain ports (MOD-9)
 - [ ] A `ts/test/` script generates every structural configuration of the module (TEST-1, TEST-2)
 - [ ] The generated SV follows the SV guide, including its own quick checklist
 
@@ -50,10 +54,16 @@ module, named after those values (`<Class>_<value>_<value>…`, sorted by parame
 keep that model honest.
 
 **PARAM-1 (MUST): Declare a typed parameters interface.**
-Name it `<Module>_Parameters` and extend `TSSVParameters`. Give each parameter a JSDoc comment
-saying what it controls, and make a parameter optional when it has a default. Restrict values
-in the type where TypeScript can: `IntRange<lo, hi>` for an integer range, a union of literals
-for a fixed set. A bad value then fails to compile instead of producing bad SV.
+Name it `<Module>_Parameters` and extend `TSSVParameters`, or `NamedParameters` for a class that
+takes a name (PARAM-2). Give each parameter a JSDoc comment saying what it controls, and make a
+parameter optional when it has a default. Restrict values in the type where TypeScript can:
+`IntRange<lo, hi>` for an integer range, a union of literals for a fixed set. A bad value then
+fails to compile instead of producing bad SV.
+
+Pass the caller's `name` on to `super()` as `name: params.name`, whether the class takes a name
+or not. The constructor uses it in a class that takes one, and throws in any other, which catches
+a name given past the type
+([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 `IntRange` can't express an upper bound above 999 (TypeScript reports TS2589). For a value that
 can be larger, such as a data width, use a `bigint`. Check its lower bound in the constructor
@@ -119,15 +129,65 @@ const params: Delay_Parameters = { dataWidth: 0 }
 The module's name is built from the values passed to `super()`, and emission keeps only the
 first definition of each name ([concepts.md §2](../../framework/concepts.md#2-parameters-and-the-module-name)).
 So a value that changes the SV but isn't in that call gives two different modules the same
-name, and the second one silently becomes a copy of the first. Nothing catches that yet
-([#122](https://github.com/TypeScriptSystemVerilog/TSSV/issues/122)).
+name, and the second one silently becomes a copy of the first. The name check of
+[#122](https://github.com/TypeScriptSystemVerilog/TSSV/issues/122) doesn't catch that: it
+compares the class and the parameter values, and those are the same
+([concepts.md §2](../../framework/concepts.md#one-name-one-definition)).
 Keep every such value in the parameters object, never in another constructor argument or a
 global. Apply defaults in the `super()` call (`params.stages ?? 1`, as in PARAM-1), so that
 leaving a parameter out and passing its default produce the same module and name. A module that
 reads a file passes the file's contents, not its path, so the name follows the contents.
 
-Set `name` explicitly when something outside TSSV refers to the module by name, such as a
-testbench top or a Makefile. A derived name changes whenever a parameter is added.
+A module takes a `name` only if its class opts in, with `static takesName = true` and
+parameters that extend `NamedParameters` instead of `TSSVParameters`
+([concepts.md §2](../../framework/concepts.md#opting-in-to-name)). Opt in for one of two
+reasons: something outside TSSV refers to the module by name, such as a testbench top or a
+Makefile, or the class builds a short name itself because the derived one is unwieldy. Either
+way, make the name differ for each set of parameter values that the class's instances in one
+design take. Every other module always carries its derived name, so that one name means one set
+of values. A testbench or Makefile that refers to such a module uses its derived name, and the
+module's test asserts it: adding a parameter then breaks a test, not a Makefile.
+
+<!-- ts: dont file tserror TS2322
+-->
+```ts
+import { Module, type TSSVParameters, type IntRange } from 'tssv/lib/core/TSSV'
+
+interface Pipe_Parameters extends TSSVParameters {
+  width: IntRange<1, 64>
+}
+
+class Pipe extends Module {
+  declare params: Pipe_Parameters
+  constructor (params: Pipe_Parameters) {
+    super({ name: params.name, width: params.width })
+  }
+}
+
+// Don't: Pipe takes no name, so this doesn't compile. It is Pipe_8
+const pipe = new Pipe({ name: 'my_pipe', width: 8 })
+```
+
+<!-- ts: do file
+expect(new Tile({ name: 'soc_tile', width: 8 }).name === 'soc_tile', 'the name is not used as given')
+expect(new Tile({ width: 8 }).name === 'Tile_8', 'the derived name changed')
+-->
+```ts
+import { Module, type NamedParameters, type IntRange } from 'tssv/lib/core/TSSV'
+
+interface Tile_Parameters extends NamedParameters {
+  width: IntRange<1, 64>
+}
+
+// Do: a tile that a floorplan script refers to by name opts in
+class Tile extends Module {
+  static takesName = true
+  declare params: Tile_Parameters
+  constructor (params: Tile_Parameters) {
+    super({ name: params.name, width: params.width })
+  }
+}
+```
 
 <!-- ts: dont file throws "both modules are named Invert_4"
 const a = new Invert({ width: 4 }, true)
@@ -291,6 +351,72 @@ class Ring extends Module {
 }
 ```
 
+**PARAM-6 (SHOULD): Name each parameter as SV can take it, and ask for any other constant
+by name.**
+TSSV writes each parameter of a module or an interface whose value is a whole number, a bigint or
+a boolean as a constant, with its TypeScript name: a `localparam` at the top of the module's body,
+or in the interface's package
+([concepts.md §2](../../framework/concepts.md#systemverilog-parameters)). So give a parameter a
+name that SV text can read, and that is not an SV keyword or the name of a port, a signal or an
+instance of the module, or of a type or enum member of the package. Writing the module throws on
+one that is: rename the parameter, or leave it out with `static localparams = { omit: [...] }`.
+A string, an array or a number that isn't whole is written only if the class names it in
+`static localparams = { add: [...] }`; ask only when SV text needs it, since Yosys's own reader
+rejects a string or array constant. A constant names a value and sizes nothing: widths stay
+numbers (PARAM-3).
+
+<!-- ts: dont file throws "parameter signed is an SV keyword"
+emit(new Shift({ width: 8, signed: true }))
+-->
+```ts
+import { Module, Expr, type TSSVParameters, type IntRange } from 'tssv/lib/core/TSSV'
+
+interface Shift_Parameters extends TSSVParameters {
+  width: IntRange<1, 64>
+  /** shift arithmetically */
+  signed?: boolean
+}
+
+// Don't: the constant would be `localparam bit signed = 1'b1;`
+class Shift extends Module {
+  declare params: Shift_Parameters
+  constructor (params: Shift_Parameters) {
+    super({ name: params.name, width: params.width, signed: params.signed ?? false })
+    this.IOs = {
+      a: { direction: 'input', width: params.width, isSigned: this.params.signed },
+      y: { direction: 'output', width: params.width, isSigned: this.params.signed }
+    }
+    this.addAssign({ in: new Expr(this.params.signed === true ? 'a >>> 1' : 'a >> 1'), out: 'y' })
+  }
+}
+```
+
+<!-- ts: do file emits "localparam bit arithmetic = 1'b1;"
+emit(new Shift({ width: 8, arithmetic: true }))
+-->
+```ts
+import { Module, Expr, type TSSVParameters, type IntRange } from 'tssv/lib/core/TSSV'
+
+interface Shift_Parameters extends TSSVParameters {
+  width: IntRange<1, 64>
+  /** shift arithmetically */
+  arithmetic?: boolean
+}
+
+// Do: a name SV can take, which text and testbenches can read as u_shift.arithmetic
+class Shift extends Module {
+  declare params: Shift_Parameters
+  constructor (params: Shift_Parameters) {
+    super({ name: params.name, width: params.width, arithmetic: params.arithmetic ?? false })
+    this.IOs = {
+      a: { direction: 'input', width: params.width, isSigned: this.params.arithmetic },
+      y: { direction: 'output', width: params.width, isSigned: this.params.arithmetic }
+    }
+    this.addAssign({ in: new Expr(this.params.arithmetic === true ? 'a >>> 1' : 'a >> 1'), out: 'y' })
+  }
+}
+```
+
 ## 2. Module structure
 
 **MOD-1 (MUST): Give each module its own folder, file and spec.**
@@ -439,7 +565,7 @@ Linted on its own, a module with an interface port reports some of the interface
 expected, and the example below allows it. Lint the module inside a parent that connects both
 ends.
 
-<!-- ts: do body emits "memory_bidi_32_16.outward mem" allow UNDRIVEN allow UNUSEDSIGNAL
+<!-- ts: do body emits "memory_bidi_32_16_intf.outward mem" allow UNDRIVEN allow UNUSEDSIGNAL
 clk: { direction: 'input', isClock: 'posedge' }
 rst_n: { direction: 'input', isReset: 'lowasync' }
 addr: { direction: 'input', width: 16 }
@@ -475,7 +601,7 @@ import { Module, Expr } from 'tssv/lib/core/TSSV'
 
 class Stage extends Module {
   constructor () {
-    super({ name: 'stage' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       y: { direction: 'output', width: 8 }
     })
@@ -486,7 +612,7 @@ class Stage extends Module {
 // Don't: there is no parent signal named y, so the child's y is left unconnected
 class Top extends Module {
   constructor () {
-    super({ name: 'top' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       out: { direction: 'output', width: 8 }
     })
@@ -505,7 +631,7 @@ import { Module, Expr } from 'tssv/lib/core/TSSV'
 
 class Stage extends Module {
   constructor () {
-    super({ name: 'stage' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       y: { direction: 'output', width: 8 }
     })
@@ -516,7 +642,7 @@ class Stage extends Module {
 // Do
 class Top extends Module {
   constructor () {
-    super({ name: 'top' }, {
+    super({}, {
       a: { direction: 'input', width: 8 },
       out: { direction: 'output', width: 8 }
     })
@@ -525,6 +651,191 @@ class Top extends Module {
     this.addAssign({ in: new Expr('stage_y'), out: 'out' })
   }
 }
+```
+
+**MOD-7 (MUST): Declare every type in an interface's `types`, and use it through that
+interface's object.**
+An enum, packed struct or packed union (`tssv/lib/core/Types`) belongs to the interface whose
+constructor lists it in `this.types`. TSSV writes it in that interface's package, names it
+`<package>::<type>` everywhere else, includes the interface's file wherever it is used, and
+checks bindings by it
+([concepts.md §4](../../framework/concepts.md#typed-signals-and-ports)). A module that needs a
+type makes an object of the interface, with no `addInterface()` if it needs only the types, and
+takes the type from it: `cmd.types.op_e`. A type that no interface lists can't be written, and
+TSSV throws. Don't declare a `typedef` in a module's text either: no other module can name it.
+How an interface declares its types is in
+[adding-an-interface.md](../../interfaces/adding-an-interface.md#types-and-constants).
+
+<!-- ts: dont file throws "belongs to no interface"
+emit(new OpReg())
+-->
+```ts
+import { Module } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
+
+// Don't: op_e belongs to no interface, so no package holds it
+const opE = new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 })
+
+class OpReg extends Module {
+  constructor () {
+    super({}, {
+      clk: { direction: 'input', isClock: 'posedge' },
+      rst_n: { direction: 'input', isReset: 'lowasync' },
+      op: { direction: 'input', type: opE },
+      op_q: { direction: 'output', type: opE }
+    })
+    this.addRegister({ d: 'op', clk: 'clk', reset: 'rst_n', q: 'op_q' })
+  }
+}
+```
+
+<!-- ts: do file emits "input Cmd::op_e op"
+emit(new OpReg())
+-->
+```ts
+import { Interface, Module } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
+
+// An interface used only for its package, Cmd, which holds op_e
+class Cmd extends Interface {
+  static takesName = true
+  constructor () {
+    super('Cmd', { name: 'Cmd' })
+    this.types = { op_e: new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }) }
+  }
+}
+
+// Do: the type comes from the interface's object; the register resets to Cmd::NOP
+class OpReg extends Module {
+  constructor () {
+    const cmd = new Cmd()
+    super({}, {
+      clk: { direction: 'input', isClock: 'posedge' },
+      rst_n: { direction: 'input', isReset: 'lowasync' },
+      op: { direction: 'input', type: cmd.types.op_e },
+      op_q: { direction: 'output', type: cmd.types.op_e }
+    })
+    this.addRegister({ d: 'op', clk: 'clk', reset: 'rst_n', q: 'op_q' })
+  }
+}
+```
+
+**MOD-8 (MUST): Declare each package that the module's text names with `usePackage()`, and write
+its names with `ref()`.**
+TSSV doesn't read the text passed to `addBody()` or an `Expr`. A module whose text names a
+constant, a type or an enum member of an interface's package declares it with
+`usePackage(intf)`, and writes each name with the helper's `ref(name)`, `<package>::<name>`
+([concepts.md §4](../../framework/concepts.md#constants-and-types-in-an-interfaces-package)).
+`ref()` throws on a name the package doesn't hold, and the module's file includes the package.
+Use it even where the module has an instance of the interface or one of its types on a port,
+which include the package already: `ref()` still catches a misspelt name. A package named by
+hand, by a module that neither declares it nor uses it otherwise, fails at
+`writeSystemVerilogFiles()`, when the run writes that package, or in lint.
+
+<!-- ts: dont file throws "names package Cmd"
+emit(new Top())
+-->
+```ts
+import { Interface, Module, Expr } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
+
+class Cmd extends Interface {
+  static takesName = true
+  constructor () {
+    super('Cmd', { name: 'Cmd' })
+    this.types = { op_e: new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }) }
+  }
+}
+
+// Don't: the text names Cmd::WRITE by hand, and the module doesn't declare the package
+class Decode extends Module {
+  constructor () {
+    super({}, { op: { direction: 'input', width: 2 }, is_write: { direction: 'output' } })
+    this.addAssign({ in: new Expr('op == Cmd::WRITE'), out: 'is_write' })
+  }
+}
+
+// Top writes Cmd's package, since its port has Cmd's type
+class Top extends Module {
+  constructor () {
+    const cmd = new Cmd()
+    super({}, { op: { direction: 'input', type: cmd.types.op_e }, is_write: { direction: 'output' } })
+    this.addSignal('op_bits', { width: 2 })
+    this.addAssign({ in: new Expr('op'), out: 'op_bits' })
+    this.addSubmodule('u_decode', new Decode(), { op: 'op_bits', is_write: 'is_write' })
+  }
+}
+```
+
+<!-- ts: do file emits "op == Cmd::WRITE"
+emit(new Decode())
+-->
+```ts
+import { Interface, Module, Expr } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
+
+class Cmd extends Interface {
+  static takesName = true
+  constructor () {
+    super('Cmd', { name: 'Cmd' })
+    this.types = { op_e: new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }) }
+  }
+}
+
+// Do: the module declares the package its text names, and ref() writes the name
+class Decode extends Module {
+  constructor () {
+    const cmd = new Cmd()
+    super({}, { op: { direction: 'input', type: cmd.types.op_e }, is_write: { direction: 'output' } })
+    const p = this.usePackage(cmd)
+    this.addAssign({ in: new Expr(`op == ${p.ref('WRITE')}`), out: 'is_write' })
+  }
+}
+```
+
+**MOD-9 (SHOULD): Turn on `noInterfacePorts` only for a boundary that needs plain ports, before
+anything reads the module's ports.**
+`setNoInterfacePorts()` writes each interface port `<port>` of a module as plain ports,
+`<port>_<member>`, with a local instance of the interface inside
+([concepts.md §4](../../framework/concepts.md#interface-ports-as-plain-ports-nointerfaceports)).
+Use it where a flow can't take an interface port at the module's boundary: a module synthesized
+on its own, a Verilator top, a tool that reads only plain ports. Elsewhere keep the interface
+port (MOD-5). The module's text and its parents' TypeScript stay as they are: the text names
+`<port>.<member>` (SV guide PKG-4), and a parent binds the port as any interface port. A class
+whose every object needs it calls it in its constructor, after adding its interface ports. Code
+that needs it for one object calls it before `addSubmodule()`, `ports()` or
+`writeSystemVerilogFiles()`, which fix the ports; a later call throws. One module name has one
+setting, so two objects of one module that differ in it throw where they meet.
+
+<!-- ts: dont file throws "setNoInterfacePorts() after the module's ports were read"
+-->
+```ts
+import { Module, Expr } from 'tssv/lib/core/TSSV'
+import { Memory } from 'tssv/lib/interfaces/Memory'
+
+const server = new Module({ name: 'server' }, {})
+server.addInterface('mem', new Memory({ type: 'rd_only' }, 'inward'))
+server.addAssign({ in: new Expr('mem.ADDR'), out: 'mem.DATA_RD' })
+server.addAssign({ in: new Expr("1'b1"), out: 'mem.READY' })
+
+const top = new Module({ name: 'top' }, {})
+top.addInterface('bus', new Memory({ type: 'rd_only' }))
+top.addSubmodule('u_server', server, { mem: 'bus' })
+// Don't: addSubmodule() has read the server's ports
+server.setNoInterfacePorts()
+```
+
+<!-- ts: do body emits "input logic [31:0] mem_ADDR"
+clk: { direction: 'input', isClock: 'posedge' }
+rst_n: { direction: 'input', isReset: 'lowasync' }
+-->
+```ts
+// Do: a module that a flow synthesizes on its own, so its boundary has plain ports. Its text
+// names mem.<member>, as without the setting
+this.addInterface('mem', new Memory({ type: 'rd_only' }, 'inward'))
+this.addRegister({ d: 'mem.ADDR', clk: 'clk', reset: 'rst_n', en: 'mem.RE', q: 'mem.DATA_RD' })
+this.addAssign({ in: new Expr("1'b1"), out: 'mem.READY' })
+this.setNoInterfacePorts()
 ```
 
 ## 3. Builder choice

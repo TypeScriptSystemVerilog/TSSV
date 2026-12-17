@@ -146,8 +146,8 @@ end
   return markTestbench(tb)
 }
 
-const preloaded = new PatternMemory({ name: 'pm_preloaded', layout, depth: DEPTH, mode: 'preloaded', file: FILE })
-const reloaded = new PatternMemory({ name: 'pm_reloaded', layout, depth: DEPTH, mode: 'reloaded' })
+const preloaded = new PatternMemory({ layout, depth: DEPTH, mode: 'preloaded', file: FILE })
+const reloaded = new PatternMemory({ layout, depth: DEPTH, mode: 'reloaded' })
 for (const [mode, m] of [['preloaded', preloaded], ['reloaded', reloaded]] as const) {
   const tb = memoryTestbench(mode, m)
   tb.writeSystemVerilogFiles(`${OUT}/${tb.name}`)
@@ -162,16 +162,16 @@ void test('a reloaded memory adds the load port, a whole 40-bit word wide', () =
 })
 
 const refusals: Array<[string, () => unknown, string]> = [
-  ['a preloaded memory without a file', () => new PatternMemory({ name: 'x', layout, depth: 4, mode: 'preloaded' }),
-    'x: a preloaded memory needs a file'],
-  ['a reloaded memory with a file', () => new PatternMemory({ name: 'x', layout, depth: 4, mode: 'reloaded', file: 'a.hex' }),
-    'x: a reloaded memory loads through its load port, not from a.hex'],
-  ['a depth of 1', () => new PatternMemory({ name: 'x', layout, depth: 1, mode: 'reloaded' }),
-    'x: depth must be an integer of at least 2, got 1'],
-  ['a path with a quote', () => new PatternMemory({ name: 'x', layout, depth: 4, mode: 'preloaded', file: 'a".hex' }),
-    'x: the file path "a\\".hex" has a quote, a backslash or a line break'],
-  ['a field named like a port', () => new PatternMemory({ name: 'x', layout: recordLayout([{ name: 'rd_addr', width: 4 }]), depth: 4, mode: 'reloaded' }),
-    'x: field rd_addr has the name of one of the memory\'s own signals']
+  ['a preloaded memory without a file', () => new PatternMemory({ layout, depth: 4, mode: 'preloaded' }),
+    'PatternMemory: a preloaded memory needs a file'],
+  ['a reloaded memory with a file', () => new PatternMemory({ layout, depth: 4, mode: 'reloaded', file: 'a.hex' }),
+    'PatternMemory: a reloaded memory loads through its load port, not from a.hex'],
+  ['a depth of 1', () => new PatternMemory({ layout, depth: 1, mode: 'reloaded' }),
+    'PatternMemory: depth must be an integer of at least 2, got 1'],
+  ['a path with a quote', () => new PatternMemory({ layout, depth: 4, mode: 'preloaded', file: 'a".hex' }),
+    'PatternMemory: the file path "a\\".hex" has a quote, a backslash or a line break'],
+  ['a field named like a port', () => new PatternMemory({ layout: recordLayout([{ name: 'rd_addr', width: 4 }]), depth: 4, mode: 'reloaded' }),
+    'PatternMemory: field rd_addr has the name of one of the memory\'s own signals']
 ]
 for (const [what, f, message] of refusals) {
   void test(`${what} is refused`, () => { assert.throws(f, { message }) })

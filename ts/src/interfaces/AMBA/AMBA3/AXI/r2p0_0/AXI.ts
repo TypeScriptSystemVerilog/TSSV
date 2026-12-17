@@ -18,9 +18,9 @@ export interface AXI_Parameters extends TSSVParameters {
 }
 
 export interface AXI_Signals extends Signals {
-  ACLK: { width: 1 }
+  ACLK: { width: 1, isClock: 'posedge' }
   ACLKEN: { width: 1 }
-  ARESETn: { width: 1 }
+  ARESETn: { width: 1, isReset: 'lowasync' }
   AWID: Signal
   AWADDR: Signal
   AWLEN: { width: 4 }
@@ -103,9 +103,9 @@ export class AXI extends Interface {
       role
     )
     this.signals = {
-      ACLK: { width: 1 },
+      ACLK: { width: 1, isClock: 'posedge' },
       ACLKEN: { width: 1 },
-      ARESETn: { width: 1 },
+      ARESETn: { width: 1, isReset: 'lowasync' },
       AWID: { width: params.ID_WIDTH || 4 },
       AWADDR: { width: params.ADDR_WIDTH || 32 },
       AWLEN: { width: 4 },

@@ -12,7 +12,9 @@
 //   -->
 //
 // The block is wrapped in a module with those ports and declarations, then linted with the common
-// waivers file (section 8).
+// waivers file (section 8). With `file` after the kind (`<!-- lint: do file`), the block is a whole
+// file, such as a package and a module, and is linted as it is, with no declarations. Such a file
+// holds several declarations, where TSSV writes one file per declaration, so DECLFILENAME is off.
 // Exits 0 if every example behaves as annotated, 1 otherwise.
 
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -65,16 +67,23 @@ for (let i = 0; i < lines.length; i++) {
   while (k >= 0 && !lines[k].trim().startsWith('<!-- lint:')) k--
   const header = lines[k].trim().replace(/^<!-- lint:\s*/, '').split(/\s+/)
   const kind = header[0]
+  const wholeFile = header[1] === 'file'
   if (kind !== 'do' && kind !== 'dont') {
     errors.push(`${DOC}:${k + 1}: lint kind must be "do" or "dont", got "${kind}"`)
     i = end
     continue
   }
   const decls = lines.slice(k + 1, j).map((l) => l.trim()).filter((l) => l !== '')
+  if (wholeFile && decls.length > 0) {
+    errors.push(`${DOC}:${k + 1}: a "file" example is linted as it is, so it takes no declarations`)
+    i = end
+    continue
+  }
   examples.push({
     line: i + 1,
     kind,
-    expect: header.slice(1),
+    wholeFile,
+    expect: header.slice(wholeFile ? 2 : 1),
     ports: decls.filter((d) => /^(input|output|inout)\b/.test(d)),
     locals: decls.filter((d) => !/^(input|output|inout)\b/.test(d)),
     code
@@ -87,7 +96,7 @@ let failed = errors.length
 try {
   for (const ex of examples) {
     const name = `example_l${ex.line}`
-    const src = [
+    const src = ex.wholeFile ? `${ex.code}\n` : [
       `module ${name} (`,
       ex.ports.map((p) => `  ${p}`).join(',\n'),
       ');',
@@ -98,7 +107,7 @@ try {
     ].join('\n')
     const file = join(dir, `${name}.sv`)
     writeFileSync(file, src)
-    const run = spawnSync('verilator', ['--lint-only', '-Wall', '-Wno-fatal', COMMON_WAIVERS, file], { encoding: 'utf8' })
+    const run = spawnSync('verilator', ['--lint-only', '-Wall', '-Wno-fatal', ...(ex.wholeFile ? ['-Wno-DECLFILENAME'] : []), COMMON_WAIVERS, file], { encoding: 'utf8' })
     const out = run.stdout + run.stderr
     const warnings = [...new Set([...out.matchAll(/%Warning-([A-Z0-9_]+)/g)].map((m) => m[1]))].sort()
     const hardErrors = out.split('\n').filter((l) => l.startsWith('%Error') && !l.includes('Exiting due to'))

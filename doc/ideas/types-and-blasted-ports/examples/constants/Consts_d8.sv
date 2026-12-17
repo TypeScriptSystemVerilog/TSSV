@@ -6,10 +6,10 @@
 // choice among a few names.
 package Consts_d8;
   /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
-  localparam int unsigned dataWidth = 8;
-  localparam int unsigned depth = 16;
-  localparam bit          bypass = 1'b1;
-  localparam logic [63:0] seed = 64'h0123_4567_89ab_cdef;
+  localparam int unsigned     dataWidth = 8;
+  localparam int unsigned     depth = 16;
+  localparam bit              bypass = 1'b1;
+  localparam longint unsigned seed = 64'h123456789abcdef;
   /* verilator lint_on UNUSEDPARAM */
   typedef enum logic [1:0] { IDLE = 2'd0, READ = 2'd1, WRITE = 2'd2 } mode_e;
 endpackage

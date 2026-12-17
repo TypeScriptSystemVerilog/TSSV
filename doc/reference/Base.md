@@ -141,7 +141,7 @@ new Interface(
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
 | `name` | `string` | `undefined` | the base name of the SV interface type |
-| `params` | [`TSSVParameters`](#tssvparameters) | `{}` | the parameters, whose values are appended to `name` to name the type |
+| `params` | [`NamedParameters`](#namedparameters) | `{}` | the parameters, whose values are appended to `name` to name the type. A class that takes a name ([Interface.takesName](#takesname)) may set the whole name with `params.name` |
 | `role` | `string` \| `undefined` | `undefined` | the modport the module sees; omit it for a local bundle |
 | `signals` | \{ \} | `{}` | the bundle's signals |
 
@@ -149,16 +149,71 @@ new Interface(
 
 [`Interface`](#interface)
 
+###### Throws
+
+`<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+that hasn't opted in to one
+
 #### Properties
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="name-1"></a> `name` | `public` | `string` | the interface's base name; [Interface.interfaceName](#interfacename-1) appends the parameter values |
-| <a id="params-1"></a> `params` | `public` | [`TSSVParameters`](#tssvparameters) | the parameters; their values name the SV interface type |
+| <a id="name-2"></a> `name` | `public` | `string` | the interface's base name; [Interface.interfaceName](#interfacename-1) appends the parameter values |
+| <a id="params-1"></a> `params` | `public` | [`NamedParameters`](#namedparameters) | the parameters; their values, or a `name` among them, name the SV interface type |
 | <a id="signals-1"></a> `signals` | `public` | [`Signals`](#signals) | the bundle's signals, by name |
 | <a id="role"></a> `role?` | `public` | `string` | the modport a module sees, which makes the instance a port of that module. An instance without a role is a local bundle: a signal of the module, not a port |
 | <a id="modports"></a> `modports?` | `public` | `Record`\<`string`, `Record`\<`string`, [`PortDirection`](#portdirection)\>\> | each modport's signals and their directions, by modport name |
 | <a id="spec"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo, for the Spec line in its generated file's file header. Set it as on a module class ([Module.spec](#spec-1)). |
+| <a id="takesname"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then the SV interface's name as given ([Interface.interfaceName](#interfacename-1)). Set it as on a module class ([Module.takesName](#takesname-1)), with parameters that extend [NamedParameters](#namedparameters). A subclass inherits it. `Interface` used directly takes a `name` too. |
+| <a id="localparams"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as constants in its package beyond the default, and those it leaves out, as [Module.localparams](#localparams-1) does for a module's localparams (types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A subclass inherits it. |
+
+#### Accessors
+
+##### types
+
+###### Get Signature
+
+```ts
+get types(): Readonly<Record<string, SVType>>;
+```
+
+The types of the interface's package, by name (types-and-blasted-ports spec §4.4). The
+constructor assigns them, as `this.types = { kind_e: kind, word_t: word }`, and the
+assignment links each type to this interface: TSSV then writes it in this interface's package,
+names it `<package>::<type>` everywhere else, and includes this interface's file wherever it
+is used. The package declares them after its constants, each after the types it uses. A type
+may use a type of another interface's package; that package's file comes first, and this
+one's includes it.
+
+The types are kept outside the object, so a copy of it made with `Object.assign()` has none.
+
+###### Throws
+
+`<interface>: ...` for a key that isn't its type's name, a type that belongs to another
+interface, a type that uses one that belongs to no interface and isn't among them, or two
+types or enum members of one name
+
+###### Returns
+
+`Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\>
+
+###### Set Signature
+
+```ts
+set types(types): void;
+```
+
+links each type to this interface, as the getter describes
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `types` | `Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\> |
+
+###### Returns
+
+`void`
 
 #### Methods
 
@@ -168,15 +223,73 @@ new Interface(
 interfaceName(): string;
 ```
 
-The SV interface type's name: `name`, then each parameter value, joined with `_`. Two
-instances bind only if their names match, so two `Memory` instances with different
-`DATA_WIDTH`s are different types.
+The interface's expanded name: `params.name` if it is set, which only a class that takes a
+name allows ([Interface.takesName](#takesname)); otherwise `name`, then each other parameter value,
+joined with `_`. It names the interface's file, `<name>.sv`, and the package in it, if the
+interface has constants or types to put there ([Interface.packageNames](#packagenames)); the SV
+interface in that file is [Interface.svInterfaceName](#svinterfacename). Two instances bind only if their
+names match, so two `Memory` instances with different `DATA_WIDTH`s are different types. Two
+interfaces in one design may share a name only if they are the same class with the same
+parameter values ([Module.addInterface](#addinterface)).
 
 ###### Returns
 
 `string`
 
-the SV interface type's name, e.g. `memory_bidi_32_32`
+the expanded name, e.g. `memory_bidi_32_32`
+
+##### svInterfaceName()
+
+```ts
+svInterfaceName(): string;
+```
+
+The SV interface's name, [Interface.interfaceName](#interfacename-1) followed by `_intf`. Every place
+TSSV writes the SV interface uses it: an interface port (`memory_bidi_32_32_intf.inward regs`),
+a local bundle (`memory_bidi_32_32_intf w ();`) and the interface's definition. The package
+in the same file, if there is one, keeps the expanded name, so the two names differ, as
+Verilator requires. An interface with no package keeps the `_intf` name too, so the name
+doesn't change when a later parameter or type adds a package.
+
+###### Returns
+
+`string`
+
+the SV interface's name, e.g. `memory_bidi_32_32_intf`
+
+##### packageDependencies()
+
+```ts
+packageDependencies(): Interface[];
+```
+
+The other interfaces whose packages this one's types and signals use, each once: the files
+this interface's file includes, which come before it in the compile order
+
+###### Returns
+
+[`Interface`](#interface)[]
+
+the interfaces, in the order their types are first used
+
+##### packageNames()
+
+```ts
+packageNames(): Set<string>;
+```
+
+The names the interface's package declares: its constants, its types, and their enum members.
+None if the interface has no constants and no types, and then it writes no package
+(types-and-blasted-ports spec §4.1).
+
+###### Returns
+
+`Set`\<`string`\>
+
+###### Throws
+
+`<interface>: parameter <name> ...` for a constant that can't be written
+([Interface.localparams](#localparams))
 
 ***
 
@@ -191,6 +304,9 @@ constructor, then describes its logic with the `add*()` builders below. Each bui
 its arguments and records the result; [Module.writeSystemVerilogFiles](#writesystemverilogfiles) emits the SV
 (`doc/framework/concepts.md` §1).
 
+`P` is the class's parameters type: one that extends [TSSVParameters](#tssvparameters), or
+[NamedParameters](#namedparameters) for a class that takes a name ([Module.takesName](#takesname-1)).
+
 #### Extended by
 
 - [`RegisterBlock`](Registers.md#registerblock)
@@ -199,7 +315,7 @@ its arguments and records the result; [Module.writeSystemVerilogFiles](#writesys
 
 | Type Parameter | Default type |
 | ------ | ------ |
-| `P` *extends* [`TSSVParameters`](#tssvparameters) | [`TSSVParameters`](#tssvparameters) |
+| `P` *extends* [`NamedParameters`](#namedparameters) | [`NamedParameters`](#namedparameters) |
 | `IO` *extends* [`IOSignals`](#iosignals) | [`IOSignals`](#iosignals) |
 
 #### Signals and ports
@@ -228,13 +344,29 @@ the resulting interface for connecting to modules and add* primitives
 ###### Remarks
 
 An instance with a role is an interface port: the module header gets
-`<interfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
-in the module as `<interfaceName()> <instanceName> ()`, for connecting two submodules
+`<svInterfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
+in the module as `<svInterfaceName()> <instanceName> ()`, for connecting two submodules
 (`doc/framework/concepts.md` §4). Logic refers to a member as `<instanceName>.<SIGNAL>`.
 
 ###### Throws
 
 `<instanceName> interface already exists` if the module already has an interface of that name
+
+###### Throws
+
+`<module>.<instanceName>: interface <name> declares no signals, so it has no SV
+interface ...` for an interface with no signals, with a role or without: its file holds no
+`<svInterfaceName()>` to declare (types-and-blasted-ports spec §4.1). A module uses such an
+interface's types and constants through [usePackage](#usepackage)
+
+###### Throws
+
+`two different interfaces are named <name>: ...` if the module, or a module above or
+below it, already has an interface of that SV name that is another class or has other
+parameter values. One name is one definition, so two interfaces in one design may share a
+name only if they are the same class with the same parameter values
+(`doc/framework/concepts.md` §2). The message names both classes, both parameter sets and
+where each sits, as a path of instance names from the module where they meet
 
 ###### Example
 
@@ -260,7 +392,7 @@ The SystemVerilog it emits:
 
 module InterfaceExample (
     output logic [31:0] addr,
-    memory_bidi_32_32.inward regs
+    memory_bidi_32_32_intf.inward regs
 );
 
   assign addr = regs.ADDR;
@@ -269,6 +401,337 @@ endmodule
 
 `endif //!DEF__InterfaceExample__
 ```
+
+##### usePackage()
+
+```ts
+usePackage(intf): PackageRef;
+```
+
+Declares that this module's own text, in [addBody](#addbody) or an [Expr](#expr), names the package
+of `intf`: one of its constants, types or enum members (types-and-blasted-ports spec §5.2).
+TSSV can't read the text it passes on, so the module says which packages it names. Its file
+then includes the interface's file, whether or not the module has an instance of it.
+
+The helper's `ref(name)` writes a name in full, `<package>::<name>`, and throws on a name the
+package doesn't hold, so a misspelt name fails when the module is built. A module that names a
+package without declaring it, or without an instance of it, fails at
+[writeSystemVerilogFiles](#writesystemverilogfiles).
+An interface with no constants and no types writes no package
+([Interface.packageNames](#packagenames)), so there is nothing to name, and the call throws.
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `intf` | [`Interface`](#interface) | an object of the interface whose package the text names |
+
+###### Returns
+
+[`PackageRef`](#packageref)
+
+the helper, whose `ref(name)` returns `<package>::<name>`
+
+###### Throws
+
+`<module>: usePackage(<name>): interface <name> has no constants or types, so it writes
+no package` for an interface that writes none
+
+###### Throws
+
+from `ref(name)`: `<module>: package <package> holds no <name>; ...` for a name that
+isn't one of the package's constants, types or enum members
+
+###### Throws
+
+`two different interfaces are named <name>: ...` as [addInterface](#addinterface) does
+
+###### Example
+
+**An interface's package, used with no instance**
+
+The interface, whose package holds a constant and two types:
+
+```ts
+// A packet bus. Its package, PacketBus_d<dataWidth>, holds dataWidth as a constant, and the types
+// kind_e and head_t
+class PacketBus extends Interface {
+  static takesName = true // it builds its own name, PacketBus_d8, not PacketBus_8
+  constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
+    const dataWidth = params.dataWidth ?? 8
+    super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
+    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1 })
+    const head = new PackedStruct('head_t', [
+      { name: 'kind', type: kind }, // the first field is the most significant
+      { name: 'dest', width: 4 },
+      { name: 'len', width: 6 }
+    ])
+    this.types = { kind_e: kind, head_t: head }
+    this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
+    this.modports = {
+      source: { head: 'output', data: 'output', valid: 'output' },
+      sink: { head: 'input', data: 'input', valid: 'input' }
+    }
+  }
+}
+```
+
+A module that types a port with one of them and names the package in its own text:
+
+```ts
+const bus = new PacketBus({ dataWidth: 8 }) // no addInterface(): only its package is used
+const m = new Module({ name: 'PackageExample' }, {
+  head: { direction: 'input', type: bus.types.head_t }, // input PacketBus_d8::head_t head
+  dest: { direction: 'output', width: 4 },
+  is_write: { direction: 'output' },
+  last: { direction: 'output' }
+})
+// The module's text names the package's enum member and constant, so it declares the package
+const p = m.usePackage(bus)
+m.addAssign({ in: new Expr('head.dest'), out: 'dest' })
+m.addAssign({ in: new Expr(`head.kind == ${p.ref('WRITE')}`), out: 'is_write' })
+m.addAssign({ in: new Expr(`head.len == 6'(${p.ref('dataWidth')} - 1)`), out: 'last' })
+```
+
+The interface's file, PacketBus_d8.sv, with the package and the SV interface:
+
+```sv
+// Generated by TSSV. Don't edit this file: change its generator and regenerate.
+// Generator: PacketBus, tssv ts/doc-examples/core/usePackage.ts
+`ifndef DEF__PacketBus_d8__
+`define DEF__PacketBus_d8__
+
+// ------------------------------------------------------------------
+// Parameters
+// ------------------------------------------------------------------
+// dataWidth = 8
+// ------------------------------------------------------------------
+package PacketBus_d8;
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam int unsigned dataWidth = 8;
+  /* verilator lint_on UNUSEDPARAM */
+
+  typedef enum logic [1:0] {
+    READ  = 2'd0,
+    WRITE = 2'd1
+  } kind_e;
+
+  typedef struct packed {
+    kind_e kind;
+    logic [3:0] dest;
+    logic [5:0] len;
+  } head_t;
+endpackage
+
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface PacketBus_d8_intf;
+
+  PacketBus_d8::head_t head;
+  logic [7:0] data;
+  logic valid;
+
+  modport source(output head, output data, output valid);
+
+  modport sink(input head, input data, input valid);
+
+endinterface
+/* verilator lint_on DECLFILENAME */
+
+`endif //!DEF__PacketBus_d8__
+```
+
+The module's file, PackageExample.sv, which includes it:
+
+```sv
+// Generated by TSSV. Don't edit this file: change its generator and regenerate.
+// Generator: Module, tssv ts/doc-examples/core/usePackage.ts
+`ifndef DEF__PackageExample__
+`define DEF__PackageExample__
+`ifdef USE_INCLUDES
+`include "PacketBus_d8.sv"
+`endif //USE_INCLUDES
+
+module PackageExample (
+    input PacketBus_d8::head_t head,
+    output logic [3:0] dest,
+    output logic is_write,
+    output logic last
+);
+
+  assign dest = head.dest;
+  assign is_write = head.kind == PacketBus_d8::WRITE;
+  assign last = head.len == 6'(PacketBus_d8::dataWidth - 1);
+
+endmodule
+
+`endif //!DEF__PackageExample__
+```
+
+##### setNoInterfacePorts()
+
+```ts
+setNoInterfacePorts(): void;
+```
+
+Writes every interface port of this module as plain ports (types-and-blasted-ports spec §7),
+for a flow that can't take an interface port at a module's boundary: a module synthesized on
+its own, a Verilator top, or a tool that reads only plain ports.
+
+Each interface port `<port>`, with role `r`, becomes one plain port `<port>_<member>` per
+member that `r`'s modport lists, with the member's type and its direction in that modport. A
+member of a type of an interface's package stays one port, of that type. Inside, TSSV declares
+a local instance of the interface named `<port>`, and writes one assign per member: into the
+instance for an input, out of it for an output. So the module's own text, its bindings, its
+reset waivers and its port contracts keep naming `<port>.<member>`. A clock or reset member
+keeps its `isClock` or `isReset`, so the builders and the reset checks treat
+`<port>.<member>` as one.
+
+A class calls it in its constructor, for every object of the class, or the code that builds
+an object calls it for that one object. It must come before anything reads the module's
+ports: [addSubmodule](#addsubmodule) adding the module to a parent, [ports](#ports), or
+[writeSystemVerilogFiles](#writesystemverilogfiles). It can't be turned off.
+
+A parent binds such a port as it binds any interface port, `{ regs: 'bus' }`, and its
+instance writes the binding one connection per member, `.regs_<member>(bus.<member>)`, to
+the members of its interface `bus`: a local instance or its own interface port. The
+parent's own text, and its bindings to modules without the setting, don't change. A parent
+that leaves such a port unbound, with `autoBind` off, writes each input member tied to 0 and
+each output member open, `.<port>_<member>()`, in its instance.
+
+TSSV writes a module once per name, and the setting is not part of the name, so two module
+objects of one name must agree on it: [addSubmodule](#addsubmodule) throws when it joins two that don't.
+
+###### Returns
+
+`void`
+
+###### Throws
+
+`<module>: setNoInterfacePorts() after the module's ports were read ...` once
+something has read them
+
+###### Example
+
+**A memory server with plain ports, in a parent**
+
+```ts
+// A read-only memory bus, seen from the memory's side: ADDR and RE are inputs, DATA_RD and READY
+// outputs. The module's text names mem.<member>, with or without the setting
+const server = new Module({ name: 'PlainPortServer' }, { clk: CLK, rst_b: RST })
+server.addInterface('mem', new Memory({ type: 'rd_only' }, 'inward'))
+server.addRegister({ d: 'mem.ADDR', clk: 'clk', reset: 'rst_b', en: 'mem.RE', q: 'mem.DATA_RD' })
+server.addAssign({ in: new Expr("1'b1"), out: 'mem.READY' })
+// Its ports become mem_ADDR, mem_RE, mem_DATA_RD and mem_READY
+server.setNoInterfacePorts()
+
+// The parent binds mem as any interface port, and its instance connects it member by member
+const top = new Module({ name: 'PlainPortTop' }, {
+  clk: CLK,
+  rst_b: RST,
+  addr: { direction: 'input', width: 32 },
+  re: { direction: 'input' },
+  data: { direction: 'output', width: 32 },
+  ready: { direction: 'output' }
+})
+top.addInterface('bus', new Memory({ type: 'rd_only' }))
+top.addSubmodule('u_server', server, { mem: 'bus' })
+```
+
+The server's file, PlainPortServer.sv, with the plain ports and the local instance:
+
+```sv
+// Generated by TSSV. Don't edit this file: change its generator and regenerate.
+// Generator: Module, tssv ts/doc-examples/core/setNoInterfacePorts.ts
+`ifndef DEF__PlainPortServer__
+`define DEF__PlainPortServer__
+`ifdef USE_INCLUDES
+`include "memory_rd_only_32_32.sv"
+`endif //USE_INCLUDES
+
+module PlainPortServer (
+    input logic clk,
+    input logic rst_b,
+    input logic [31:0] mem_ADDR,
+    output logic [31:0] mem_DATA_RD,
+    input logic mem_RE,
+    output logic mem_READY
+);
+  memory_rd_only_32_32_intf mem ();
+  // noInterfacePorts: each interface port's members, into or out of its local instance
+  assign mem.ADDR = mem_ADDR;
+  assign mem_DATA_RD = mem.DATA_RD;
+  assign mem.RE = mem_RE;
+  assign mem_READY = mem.READY;
+
+  assign mem.READY = 1'b1;
+
+  always_ff @(posedge clk or negedge rst_b)
+    if (!rst_b) begin
+      mem.DATA_RD <= '0;
+    end else if (mem.RE) begin
+      mem.DATA_RD <= mem.ADDR;
+    end
+
+endmodule
+
+`endif //!DEF__PlainPortServer__
+```
+
+The parent's file, PlainPortTop.sv, with the binding member by member:
+
+```sv
+// Generated by TSSV. Don't edit this file: change its generator and regenerate.
+// Generator: Module, tssv ts/doc-examples/core/setNoInterfacePorts.ts
+`ifndef DEF__PlainPortTop__
+`define DEF__PlainPortTop__
+`ifdef USE_INCLUDES
+`include "memory_rd_only_32_32.sv"
+`include "PlainPortServer.sv"
+`endif //USE_INCLUDES
+
+module PlainPortTop (
+    input logic clk,
+    input logic rst_b,
+    input logic [31:0] addr,
+    input logic re,
+    output logic [31:0] data,
+    output logic ready
+);
+  memory_rd_only_32_32_intf bus ();
+
+  assign bus.ADDR = addr;
+  assign bus.RE = re;
+  assign data = bus.DATA_RD;
+  assign ready = bus.READY;
+
+  PlainPortServer u_server (
+      .mem_ADDR(bus.ADDR),
+      .mem_DATA_RD(bus.DATA_RD),
+      .mem_RE(bus.RE),
+      .mem_READY(bus.READY),
+      .clk(clk),
+      .rst_b(rst_b)
+  );
+
+endmodule
+
+`endif //!DEF__PlainPortTop__
+```
+
+##### noInterfacePorts
+
+###### Get Signature
+
+```ts
+get noInterfacePorts(): boolean;
+```
+
+Whether [setNoInterfacePorts](#setnointerfaceports) is on, so that the module writes its interface ports as
+plain ports
+
+###### Returns
+
+`boolean`
 
 ##### ports()
 
@@ -281,15 +744,24 @@ interface port with the signals of its modport, in the modport's order. A local 
 bundle (one without a role) is not a port. Wrappers that bring every port out, such as a
 port contract's and the tests' lint wrappers (`ts/test/models/lintWrapper.ts`), are built from it.
 
+With [setNoInterfacePorts](#setnointerfaceports), each interface port is its plain ports, `<port>_<member>`,
+after the module's own, and `blasted` says which interface port each came from. Reading the
+ports fixes them, so `setNoInterfacePorts()` can't come after it.
+
 ###### Returns
 
 [`ModulePorts`](PortContract.md#moduleports)
 
-the ports, each with its direction, width and signedness
+the ports, each with its direction, width and signedness, and the full name of the
+type of a port or signal of a type of an interface's package
 
 ###### Throws
 
 `<module>.<port>: no modport <role>` if an interface port's role names no modport
+
+###### Throws
+
+as [setNoInterfacePorts](#setnointerfaceports)'s ports do, for a name that clashes
 
 ##### signalWidth()
 
@@ -310,7 +782,7 @@ that reads a signal by hierarchical reference, and so needs a net of its width.
 
 `number`
 
-the width in bits
+the width in bits: a typed signal's is its type's
 
 ###### Throws
 
@@ -505,7 +977,7 @@ add a constant literal signal to the generated SystemVerilog module: `const logi
 | `name` | `string` \| `undefined` | `undefined` | signal name. Without one, `const_w<width><s|u><value>`, with `m` before the magnitude of a negative value. A name that is already a signal is returned as is, and nothing new is declared |
 | `value` | `bigint` | `undefined` | signal literal value. It's declared with a sized literal at the signal's width. |
 | `isSigned` | `boolean` | `false` | whether the signal is signed or not. A negative value is always signed |
-| `width` | `number` \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)) |
+| `width` | `number` \| [`SVType`](Types.md#abstract-svtype) \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)). Or a type of an interface's package, which sets the width (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, its value written as the name of the enum member that has it, and a struct or union constant takes only 0, written `'0`. Without a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0` |
 
 ###### Returns
 
@@ -516,6 +988,13 @@ the constant's signal
 ###### Throws
 
 `width:<width> is insufficient for value: <value>` for a `width` too narrow for `value`
+
+###### Throws
+
+`addConstSignal(<name>): <value> is no member of <type>; ...` for an enum value no
+member has, `addConstSignal(<name>): a signal of type <type> takes only 0, ...` for a
+struct or union value that isn't 0, or `addConstSignal(<name>): a constant of type <type>
+takes no isSigned` for a typed constant that is signed
 
 ###### Example
 
@@ -629,7 +1108,7 @@ reset in the module (RST-2). A register with no `reset`, or a sync one, needs a 
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `io` | [`RegisterIO`](#registerio) | the input/output of the register. With a reset, q resets to `resetVal` (default 0), written as `'0`, or as a literal sized to q |
+| `io` | [`RegisterIO`](#registerio) | the input/output of the register. With a reset, q resets to `resetVal` (default 0), written as `'0`, or as a literal sized to q, or for a typed q as above. Without `q`, the register is `<d>_q`, of `d`'s type or width |
 
 ###### Returns
 
@@ -651,7 +1130,11 @@ control:
 | `'highsync'` | `posedge clk` | `rst` |
 
 The clock's edge comes from its `isClock`. A `q` that is a `wire` or has no type becomes
-`logic`. `doc/framework/concepts.md` §6 has how the blocks are built.
+`logic`. A `q` of a type of an interface's package keeps it (types-and-blasted-ports spec
+§4.4): an enum `q` resets to the member whose value `resetVal` is, written by its full name,
+such as `PacketBus_d8::READ`, and a struct or union `q` resets only to 0. A signal `d` of a
+typed `q` has `q`'s type; a typed `d` into a plain `q` is taken as its bits.
+`doc/framework/concepts.md` §6 has how the blocks are built.
 
 ###### Throws
 
@@ -669,7 +1152,19 @@ expression` if `q` is omitted and `d` is an `Expr`
 
 ###### Throws
 
-`<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire` or untyped
+`<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
+untyped or a type of an interface's package
+
+###### Throws
+
+`addRegister(<q>): <d> is <a type or a plain signal>, not of <q>'s type <type>` for a
+signal `d` of a typed `q` that doesn't have `q`'s type
+
+###### Throws
+
+`addRegister(<q>): <value> is no member of <type>; ...` for an enum `q` whose
+`resetVal` no member has, or `addRegister(<q>): a signal of type <type> takes only 0, ...`
+for a struct or union `q` with a `resetVal` that isn't 0
 
 ###### Throws
 
@@ -839,7 +1334,7 @@ block in the module: COMB-2 and COMB-3 apply to this one.
 | ------ | ------ | ------ |
 | `io` | \{ `inputs?`: (`string` \| [`Sig`](#sig))[]; `outputs`: (`string` \| [`Sig`](#sig))[]; \} | the signals the block assigns, which become `logic`; `inputs` gives a sensitivity list instead of `always_comb` |
 | `io.inputs?` | (`string` \| [`Sig`](#sig))[] | the sensitivity list, each of which must exist: the header is then `always @( <a> or <b> ... )`. Without it, `always_comb`, which needs none |
-| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic` |
+| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic`. One of an interface's type keeps it |
 | `body` | `string` | the block's statements, usually `begin : <name> ... end`. If it holds `always`, the builder adds no header; the body's must then be `always @( ... )` over `inputs` |
 
 ###### Returns
@@ -852,7 +1347,8 @@ block in the module: COMB-2 and COMB-3 apply to this one.
 
 ###### Throws
 
-`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+`wire`, untyped or of an interface's type
 
 ###### Throws
 
@@ -908,7 +1404,7 @@ add a SystemVerilog continuous assign statement: `assign <out> = <in>;`
 | ------ | ------ | ------ |
 | `io` | \{ `in`: [`Expr`](#expr); `out`: `string` \| [`Sig`](#sig); \} | expression that is the right hand side of the assigment |
 | `io.in` | [`Expr`](#expr) | the right-hand side, written as given; the core doesn't parse it |
-| `io.out` | `string` \| [`Sig`](#sig) | the left-hand side, an existing `wire`, `logic` or untyped signal or port |
+| `io.out` | `string` \| [`Sig`](#sig) | the left-hand side, an existing `wire`, `logic` or untyped signal or port, one of an interface's type, or a member select through one, such as `out.word` or `word.head.kind` |
 
 ###### Returns
 
@@ -966,7 +1462,7 @@ add a multiplexer to the TSSV module
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `io` | [`MuxIO`](#muxio) | The input/output signals connected to the multiplexer. `in` needs at least two entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits. A signal input narrower than `out` is extended to it, with the input's signedness; one wider than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input gives `default`, or all X. |
+| `io` | [`MuxIO`](#muxio) | The input/output signals connected to the multiplexer. `in` needs at least two entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits. A signal input narrower than `out` is extended to it, with the input's signedness; one wider than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input gives `default`, or all X. An `out` of a type of an interface's package keeps it: each signal input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`. |
 
 ###### Returns
 
@@ -993,11 +1489,17 @@ have, or `<signal> array signal used as normal signal in addMux()` for an array
 
 ###### Throws
 
-`<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`, `wire` or untyped
+`<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
+`wire`, untyped or a type of an interface's package
 
 ###### Throws
 
 `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
+
+###### Throws
+
+`addMux(<out>): input <in> is <a type or a plain signal>, not of <out>'s type <type>`
+for a signal input of a typed `out` that doesn't have its type
 
 ###### Example
 
@@ -1057,7 +1559,7 @@ block in the module: COMB-2, SEQ-1, SEQ-4, SEQ-5, SEQ-6 and RST-2 apply to this 
 | `io` | \{ `clk`: `string` \| [`Sig`](#sig); `reset?`: `string` \| [`Sig`](#sig); `outputs`: (`string` \| [`Sig`](#sig))[]; \} | the block's clock, its reset if it has one, and the signals it assigns, which become `logic` |
 | `io.clk` | `string` \| [`Sig`](#sig) | the clock; it must carry `isClock`, whose edge the header uses |
 | `io.reset?` | `string` \| [`Sig`](#sig) | the reset; it must carry `isReset`. An asynchronous one joins the event control on its active edge; a synchronous one doesn't, and the body tests it |
-| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic` |
+| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic`. One of an interface's type keeps it |
 | `body` | `string` | the block's statements, usually `begin : <name> ... end`. If it holds `always_ff`, the builder adds no header, and the body's must name the clock edge and the reset edge |
 
 ###### Returns
@@ -1070,7 +1572,8 @@ block in the module: COMB-2, SEQ-1, SEQ-4, SEQ-5, SEQ-6 and RST-2 apply to this 
 
 ###### Throws
 
-`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+`wire`, untyped or of an interface's type
 
 ###### Throws
 
@@ -1141,7 +1644,7 @@ block in the module: COMB-2 applies to this one.
 | ------ | ------ | ------ |
 | `io` | \{ `inputs?`: (`string` \| [`Sig`](#sig))[]; `outputs`: (`string` \| [`Sig`](#sig))[]; \} | the signals the block assigns, which become `logic`; `inputs` gives a sensitivity list instead of `always_latch` |
 | `io.inputs?` | (`string` \| [`Sig`](#sig))[] | the sensitivity list, each of which must exist: the header is then `always @( <a> or <b> ... )`. Without it, `always_latch` |
-| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic` |
+| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic`. One of an interface's type keeps it |
 | `body` | `string` | the block's statements, usually `begin : <name> ... end`. If it holds `always`, the builder adds no header; the body's must then be `always @( ... )` over `inputs` |
 
 ###### Returns
@@ -1154,7 +1657,8 @@ block in the module: COMB-2 applies to this one.
 
 ###### Throws
 
-`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+`wire`, untyped or of an interface's type
 
 ###### Throws
 
@@ -1562,7 +2066,7 @@ instantiate another module as a submodule
 | `submodule` | [`Module`](#module) | `undefined` | the module to instantiate |
 | `bindings` | `Record`\<`string`, `string` \| [`Sig`](#sig) \| `bigint`\> | `undefined` | define the connections of the submodule: a port name to a parent signal, a bigint constant, or a parent interface instance's name |
 | `autoBind` | `boolean` | `true` | find signals in parent with matching name for signals that are not explicitly bound: each unbound port, and each unbound interface port, binds to the parent's port, signal or interface of the same name |
-| `createMissing` | `boolean` | `false` | with `autoBind`, an unbound port that matches nothing in the parent gets a new internal signal of the port's width and metadata, and an unbound interface port a new role-less local bundle. It never adds a parent port: to bring a submodule's bus out, give the parent a port of the same interface type and bind to it |
+| `createMissing` | `boolean` | `false` | with `autoBind`, an unbound port that matches nothing in the parent gets a new internal signal of the port's width and metadata, and an unbound interface port a new local bundle: a copy of the port, of the port's interface class, without its role. It never adds a parent port: to bring a submodule's bus out, give the parent a port of the same interface type and bind to it |
 | `autoWidthExtension` | `boolean` | `false` | extend a signal narrower than the input port it is bound to, instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign extended if it is signed and zero extended if not, binds to the port. Outputs aren't extended |
 
 ###### Returns
@@ -1575,26 +2079,51 @@ returns the resulting submodule instance
 
 Each binding connects a submodule port to a parent signal or port (a string or `Sig`,
 `inst.SIGNAL` included), to a bigint constant, which becomes a `const logic` signal of the
-port's width, or, for an interface port, to a parent interface instance. Every binding is
+port's width, or a constant of a typed port's type ([addConstSignal](#addconstsignal)), or, for an
+interface port, to a parent interface instance. Every binding is
 checked here:
 
 - A signed signal binds only to a signed port. An unsigned signal on a signed port needs
   a port one bit wider than the signal.
 - Widths must match, unless `autoWidthExtension` extends a narrower signal on an input.
 - The signal's `type` must suit the port's direction: an input takes an input, `wire`,
-  `reg`, `const logic`, `logic` or `enum`; an output an output, `wire`, `logic` or `enum`;
-  an inout an inout or `wire`.
+  `reg`, `const logic` or `logic`; an output an output, `wire` or `logic`; an inout an
+  inout or `wire`.
 - An interface port binds to a parent interface of the same SV type
   ([Interface.interfaceName](#interfacename-1)). If the parent's instance has a role (it is a port),
-  the roles must match; a role-less local bundle binds to any role.
+  the roles must match; a role-less local bundle binds to any role. If the submodule has
+  [setNoInterfacePorts](#setnointerfaceports), the instance writes the binding one connection per member,
+  `.<port>_<member>(<interface>.<member>)`.
 
 With `autoBind`, an unbound output that matches nothing in the parent is left unconnected.
 Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has the details.
+
+One name is one definition (`doc/framework/concepts.md` §2). Two modules in one design may
+share a name only if they are the same class with the same parameter values, and so may two
+interfaces. The submodule's names, its own and those of the modules and interfaces below it,
+are checked against this module's and those of every module above it, so the call that
+joins two different definitions of one name throws. Two imported modules are one definition
+if one file declares them, whatever their overrides. Two objects of one module must also
+agree on [setNoInterfacePorts](#setnointerfaceports), which isn't part of the name.
 
 ###### Throws
 
 `submodule with instance name <instanceName> already exists`, which says names are
 unique across a module's views when a view holds either instance
+
+###### Throws
+
+`two different modules are named <name>: ...` or `two different interfaces are
+named <name>: ...` for a name that the submodule, or a module or interface below it, shares
+with another definition in this module or above it. The message names both classes, both
+parameter sets (or the files that declare two imported modules) and where each sits, as a
+path of instance names from the module where they meet
+
+###### Throws
+
+`two modules named <name> differ in noInterfacePorts: ...` for two objects of one
+module, the same class with the same parameter values, of which one has
+[setNoInterfacePorts](#setnointerfaceports) and the other doesn't
 
 ###### Throws
 
@@ -1707,6 +2236,11 @@ a path, written `$NAME` or `${NAME}`, are expanded, and the path must then be ab
 `options.moduleName` names the module to instantiate, which one of the files must declare.
 It is required, and never inferred from the files or their names.
 
+Two imports of one module are one definition if one file, by its real path, declares the
+module, whatever their parameter overrides. The module may share its name with no other
+module in the design: another file's module of that name, or a TSSV module, throws
+([Module.addSubmodule](#addsubmodule)).
+
 The files themselves are emitted untouched. `writeSystemVerilogFiles()` writes each one once,
 to a file of its own name, inside the include guard
 `` `ifndef SVIMPORT__<file name without extension>__ ``, so SV that reaches a file more than
@@ -1762,7 +2296,8 @@ for an `interface` or `ref` port
 
 ###### Throws
 
-whatever [Module.addSubmodule](#addsubmodule) throws for the instance and its bindings
+whatever [Module.addSubmodule](#addsubmodule) throws for the instance and its bindings, such as
+`two different modules are named <name>: ...` when another module in the design has the name
 
 ###### Example
 
@@ -2477,7 +3012,7 @@ the stub includes the interface's file, as the module's own file does.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `options` | \{ `ties?`: `Record`\<`string`, `bigint`\>; \} | `ties`: the value each output is tied to; the default is 0. A key is a port's name, or `<port>.<signal>` for an output signal of an interface port |
+| `options` | \{ `ties?`: `Record`\<`string`, `bigint`\>; \} | `ties`: the value each output is tied to; the default is 0. A key is a port's name, or `<port>.<signal>` for an output signal of an interface port. An enum output is tied to the member whose value it is, by its full name, and a struct or union output takes only 0 (types-and-blasted-ports spec §4.4) |
 | `options.ties?` | `Record`\<`string`, `bigint`\> | - |
 
 ###### Returns
@@ -2486,9 +3021,9 @@ the stub includes the interface's file, as the module's own file does.
 
 ###### Throws
 
-`<module>: null view: ...` for a tie that names no output port. A tie on an
-  interface signal is checked when the null view is written, since the interface may be
-  added after this call
+`<module>: null view: ...` for a tie that names no output port, or a typed output's
+  tie that its type doesn't take. A tie on an interface signal is checked when the null view
+  is written, since the interface may be added after this call
 
 ###### Examples
 
@@ -2550,7 +3085,7 @@ The null view it writes, null/MemoryServer.sv:
 module MemoryServer (
     input logic clk,
     input logic rst_b,
-    memory_rd_only_32_32.inward mem
+    memory_rd_only_32_32_intf.inward mem
 );
   // Null view of MemoryServer: outputs tied off, inputs unused, nothing below it
   logic unused_inputs;
@@ -2833,7 +3368,7 @@ Good for embedding at the top of generated Verilog.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `params` | [`TSSVParameters`](#tssvparameters) | the parameters to list; default the module's |
+| `params` | [`NamedParameters`](#namedparameters) | the parameters to list; default the module's |
 | `opts?` | \{ `prefix?`: `string`; `skipName?`: `boolean`; \} | - |
 | `opts.prefix?` | `string` | the text before each `key = value`; default `// ` |
 | `opts.skipName?` | `boolean` | leave out `name`; default `true` |
@@ -2860,8 +3395,10 @@ Writes this module and everything it reaches one definition per file: `<outDir>/
 for each module and each interface, each defined once.
 
 Each file starts with its file header, then sits inside an include guard, `DEF__<name>__` for
-what it defines. A module's file includes the files of the interfaces it uses and the modules
-it instantiates directly:
+what it defines. A module's file includes the files of the interfaces it uses, through an
+instance or [usePackage](#usepackage), and the modules it instantiates directly. An interface's file
+includes the files of the other interfaces whose types its own types use
+([Interface.types](#types)):
 
 ```systemverilog
 // Generated by TSSV. Don't edit this file: change its generator and regenerate.
@@ -2881,8 +3418,8 @@ endmodule
 `endif //!DEF__mid__
 ```
 
-A module with no interfaces and no submodules, and every interface, has the file header and
-the guard only. The guard lets a file be reached more than once, from two parents or from the
+A module with no interfaces and no submodules, and an interface whose types use no other
+interface's, has the file header and the guard only. The guard lets a file be reached more than once, from two parents or from the
 command line as well, and still define its module once.
 
 The file header traces the file back to the code that built it (`doc/framework/concepts.md`
@@ -2930,7 +3467,10 @@ reads them all.
 
 Generated names must be legal SystemVerilog identifiers, because they name files and macros.
 No two files' names may differ only in case, because they are one file on macOS and Windows.
-Two different modules with the same name are still written as one (#122). Files already in
+Each name is written once. Elaboration ([addSubmodule](#addsubmodule), [addInterface](#addinterface)) checks
+that two modules, or two interfaces, with one name are one definition: the same class with the
+same parameter values. Two `Module` or `Interface` objects built directly, not through a class,
+have no parameters that describe them, so here they must also write the same SV. Files already in
 `outDir` that this call doesn't write are left in place. Every file is generated before
 any is written, so a call that throws writes nothing.
 
@@ -2976,8 +3516,8 @@ are constants. The rules:
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `outDir` | `string` | the directory to write to, created if it doesn't exist |
-| `options` | \{ `omit?`: [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[]; `nullViewDir?`: `string`; \} | `omit`: modules written somewhere else, included but not written here; `nullViewDir`: the folder for the null views ([setNullView](#setnullview)) |
-| `options.omit?` | [`Module`](#module)\<[`TSSVParameters`](#tssvparameters), [`IOSignals`](#iosignals)\>[] | - |
+| `options` | \{ `omit?`: [`Module`](#module)\<[`NamedParameters`](#namedparameters), [`IOSignals`](#iosignals)\>[]; `nullViewDir?`: `string`; \} | `omit`: modules written somewhere else, included but not written here; `nullViewDir`: the folder for the null views ([setNullView](#setnullview)) |
+| `options.omit?` | [`Module`](#module)\<[`NamedParameters`](#namedparameters), [`IOSignals`](#iosignals)\>[] | - |
 | `options.nullViewDir?` | `string` | - |
 
 ###### Returns
@@ -3011,10 +3551,36 @@ both be guarded by <guard>, ...` for two imported files that would share a guard
 
 ###### Throws
 
+`writeSystemVerilogFiles: two different modules are named <name>: ...` (or
+`interfaces`) for two `Module` or `Interface` objects built directly that share a name but
+write different SV, or for two objects whose parameters changed after elaboration's check
+
+###### Throws
+
 `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
 inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
 modport, and an error naming the declaration for a bad attribute (an illegal name, a string
 holding a quote, backslash or newline, an unsupported value, or any attribute on an interface signal)
+
+###### Throws
+
+`<module>: parameter <name> ...` for a parameter written as a localparam whose name is a
+port's, a signal's, an interface or submodule instance's, or an SV keyword, or one that
+[Module.localparams](#localparams-1) adds that can't be written; and `<package>: parameter <name> ...`
+for an interface's constant that clashes with one of its package's types or enum members, or
+an SV keyword, or that [Interface.localparams](#localparams) adds and can't be written
+
+###### Throws
+
+`writeSystemVerilogFiles: packages <A> -> <B> -> <A> use each other's types in a
+cycle, ...` for interfaces whose types use each other's, since a cycle has no file order
+
+###### Throws
+
+`writeSystemVerilogFiles: module <name> names package <package>, but ...` for a module
+whose text names `<package>::` of a package this call writes, without an instance of its
+interface or a [usePackage](#usepackage) declaration. A package this call doesn't write isn't
+checked, and fails in lint instead
 
 ###### Throws
 
@@ -3039,7 +3605,7 @@ base constructor
 
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
-| `params` | `P` | `...` | parameter value bundle. Without a `name`, the module name is `<ClassName>_` followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2) |
+| `params` | `P` | `...` | parameter value bundle. Without a `name`, the module name is `<ClassName>_` followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2). Only a class that takes a name ([Module.takesName](#takesname-1)) may set it. A class passes its caller's `name` on, as `name: params.name`, whether it takes one or not, so that a name given past the type reaches the check |
 | `IOs` | `IO` | `...` | IO port bundle |
 | `signals` | \{ \} | `{}` | signal bundle: internal signals declared up front |
 | `body` | `string` | `''` | SystemVerilog body text, emitted verbatim in the module body |
@@ -3048,27 +3614,35 @@ base constructor
 
 [`Module`](#module)\<`P`, `IO`\>
 
+###### Throws
+
+`<Class>: got name <name>, but the class takes no name` for a `name` given to a class
+that hasn't opted in to one
+
 #### Properties
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="name-2"></a> `name` | `readonly` | `string` | name contains the resulting SystemVerilog module name: `params.name` if it is set, otherwise one derived from the class name and the parameter values (`doc/framework/concepts.md` §2) |
+| <a id="name-3"></a> `name` | `readonly` | `string` | name contains the resulting SystemVerilog module name: `params.name` if it is set, which only a class that takes a name allows ([Module.takesName](#takesname-1)), otherwise one derived from the class name and the parameter values (`doc/framework/concepts.md` §2) |
 | <a id="params-2"></a> `params` | `protected` | `P` | the module's parameters, as passed to the constructor, with `name` set to the module name |
 | <a id="ios"></a> `IOs` | `protected` | `IO` | the module's plain ports, by name. A subclass may assign it in its constructor, after `super()` |
 | <a id="submodules"></a> `submodules` | `protected` | `Record`\<`string`, \{ `module`: [`Module`](#module); `bindings`: `Record`\<`string`, `string` \| [`Sig`](#sig) \| `bigint`\>; \}\> | the submodule instances [Module.addSubmodule](#addsubmodule) added, by instance name |
 | <a id="interfaces-1"></a> `interfaces` | `protected` | [`Interfaces`](#interfaces) | the interface instances [Module.addInterface](#addinterface) added, by instance name: its interface ports and local bundles |
 | <a id="spec-1"></a> `spec?` | `static` | `string` | The path of this class's spec, relative to its repo: the folder of the `package.json` nearest the class's source file. A module class sets it once, as `static spec = 'doc/modules/AFIFO/AFIFO-spec.md'`, and [Module.writeSystemVerilogFiles](#writesystemverilogfiles) names it on the Spec line in the file header of each file the class generates. The spec must exist. A class that only inherits a spec from the class it extends gets no Spec line. |
+| <a id="takesname-1"></a> `takesName?` | `static` | `boolean` | Opts the class in to a `name` in its parameters, which is then its module name as given. A class sets it once, as `static takesName = true`, and its parameters type extends [NamedParameters](#namedparameters) instead of [TSSVParameters](#tssvparameters), so that callers can pass a name. A subclass inherits it. `Module` used directly takes a `name` too. Every other class gets the name derived from its parameters, and its constructor throws on a `name` (`doc/framework/concepts.md` §2). A class opts in when something outside TSSV refers to it by name, such as a testbench top, or when it builds a short name itself because the derived one is unwieldy. Either way the name must differ for each set of parameter values its instances in one design take: the check of [Module.addSubmodule](#addsubmodule) throws on one name with two parameter sets. |
+| <a id="localparams-1"></a> `localparams?` | `static` | [`LocalparamRequest`](#localparamrequest) | The parameters the class writes as localparams beyond the default, and those it leaves out (types-and-blasted-ports spec §6). A module writes its parameters as localparams at the top of its body, below the parameter comment, for its own body text and for hand-written SV such as a testbench, which reads one through the hierarchy, as `u_fifo.depth`. It never writes an SV `parameter`. By default each parameter whose value is a whole number, a bigint or a boolean is written, and no other; `name` never is. A class sets it once, as `static localparams = { add: ['mode'], omit: ['type'] }`, and a subclass inherits it. A module imported with [Module.addSystemVerilogSubmodule](#addsystemverilogsubmodule) writes none. |
 
 ## Interfaces
 
 ### TSSVParameters
 
-A module's parameters, the first argument of [Module](#module)'s constructor. Each module class
-extends it with its own keys.
+A module's or interface's parameters, the first argument of its class's constructor. Each class
+extends it with its own keys. A class whose parameters extend it takes no `name`: its module
+name, or its interface's name, is derived from its parameters (`doc/framework/concepts.md` §2).
+A class that takes a `name` extends [NamedParameters](#namedparameters) instead.
 
 #### Extended by
 
-- [`RegisterBlockParameters`](Registers.md#registerblockparameters)
 - [`Memory_Parameters`](Memory.md#memory_parameters)
 
 #### Indexable
@@ -3081,21 +3655,33 @@ extends it with its own keys.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="name"></a> `name?` | `string` | the SystemVerilog module name. Without it, the name is derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2); the constructor then sets it |
+| <a id="name"></a> `name?` | `undefined` | not taken: the name is derived from the parameters. Passing one fails to compile, and the constructor throws if the type is bypassed. A class opts in to `name` with `static takesName = true` and parameters that extend [NamedParameters](#namedparameters) |
 
 ***
 
-### SVEnum
+### NamedParameters
 
-A SystemVerilog enum type for a signal of type `'enum'`: its type name, width and values
+The parameters of a class that takes a `name`: one that sets `static takesName = true`
+([Module.takesName](#takesname-1), [Interface.takesName](#takesname)). A class opts in when something outside
+TSSV refers to it by name, or when the class builds a short name itself because the derived one
+is unwieldy. Either way the name must differ for each set of parameter values that the class's
+instances in one design take (`doc/framework/concepts.md` §2).
+
+#### Extended by
+
+- [`RegisterBlockParameters`](Registers.md#registerblockparameters)
+
+#### Indexable
+
+```ts
+[name: string]: ParameterValue | undefined
+```
 
 #### Properties
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="typename"></a> `typeName` | `string` | the enum's type name |
-| <a id="width"></a> `width` | `number` | the width of the enum's base type, in bits |
-| <a id="values"></a> `values` | `Record`\<`string`, `bigint`\> | each enumerator's name and value |
+| <a id="name-1"></a> `name?` | `string` | the SystemVerilog module name, or the SV interface's name, as given. Without it, the name is derived from the class name and the other parameters' values (`doc/framework/concepts.md` §2); a module's constructor then sets it |
 
 ***
 
@@ -3112,14 +3698,13 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="type"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` \| `"enum"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) |
-| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` |
+| <a id="type"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) |
+| <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
 | <a id="issigned"></a> `isSigned?` | `boolean` | declares the signal `signed` |
 | <a id="isarray"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays |
 | <a id="description"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it |
-| <a id="enum"></a> `enum?` | [`SVEnum`](#svenum) | the enum type of a signal of type `'enum'`; the core doesn't emit it |
 | <a id="attributes"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. |
 
 ***
@@ -3136,14 +3721,13 @@ defines an IO signal (a.k.a port of the the TSSV module)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-1"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` \| `"enum"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width-1) |
+| <a id="type-1"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-1"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
 | <a id="isarray-1"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays | [`baseSignal`](#basesignal).[`isArray`](#isarray) |
 | <a id="description-1"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it | [`baseSignal`](#basesignal).[`description`](#description) |
-| <a id="enum-1"></a> `enum?` | [`SVEnum`](#svenum) | the enum type of a signal of type `'enum'`; the core doesn't emit it | [`baseSignal`](#basesignal).[`enum`](#enum) |
 | <a id="attributes-1"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. | [`baseSignal`](#basesignal).[`attributes`](#attributes) |
 | <a id="direction"></a> `direction` | [`PortDirection`](#portdirection) | the port's direction, seen from inside the module | - |
 
@@ -3173,14 +3757,13 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-4"></a> `type?` | `"const logic"` \| `"wire"` \| `"reg"` \| `"logic"` \| `"enum"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-3"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width-1) |
+| <a id="type-4"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-2"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
 | <a id="isarray-2"></a> `isArray?` | `bigint` | makes an internal signal an unpacked array of this many entries, `name [0:N-1]`. Ports can't be arrays | [`baseSignal`](#basesignal).[`isArray`](#isarray) |
 | <a id="description-2"></a> `description?` | `string` | a description of the signal for readers and tools; the core doesn't emit it | [`baseSignal`](#basesignal).[`description`](#description) |
-| <a id="enum-2"></a> `enum?` | [`SVEnum`](#svenum) | the enum type of a signal of type `'enum'`; the core doesn't emit it | [`baseSignal`](#basesignal).[`enum`](#enum) |
 | <a id="attributes-2"></a> `attributes?` | [`SVAttributes`](#svattributes) | attributes emitted in front of the declaration, as `(* name = value *)`. Not supported on interface signals. | [`baseSignal`](#basesignal).[`attributes`](#attributes) |
 | <a id="value"></a> `value?` | `bigint` \| `bigint`[] | a constant's value, set by [Module.addConstSignal](#addconstsignal) and [Module.addConstSignals](#addconstsignals) | - |
 
@@ -3245,6 +3828,33 @@ How [Module.writeSystemVerilogFiles](#writesystemverilogfiles) formats the SV it
 | <a id="veribleflags"></a> `veribleFlags?` | `string`[] | extra command-line flags for the formatter |
 | <a id="failonformaterror"></a> `failOnFormatError?` | `boolean` | on a formatter failure (Verible missing, a timeout, a crash, or a syntax error), throw rather than warn and return the text unformatted. It covers only the formatter: a syntax error in a module fails the check `writeSystemVerilogFiles()` runs on that module first, whatever this says. |
 | <a id="formattimeoutms"></a> `formatTimeoutMs?` | `number` | how long the formatter may run on one file, in milliseconds; default 60000 |
+
+***
+
+### LocalparamRequest
+
+What a class asks of its localparams beyond the default, as [Module.localparams](#localparams-1) sets it
+(types-and-blasted-ports spec §4.3). By default each parameter whose value is a whole number, a
+bigint or a boolean is written, and no other.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="add"></a> `add?` | readonly `string`[] | parameters written that aren't by default: a string, an array of numbers or bigints, or a number that isn't whole, which is written as `real` |
+| <a id="omit"></a> `omit?` | readonly `string`[] | parameters left out, such as one whose name clashes with a port's (`omit` wins over `add`) |
+
+***
+
+### PackageRef
+
+What [Module.usePackage](#usepackage) returns: the full names of what a package holds
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="ref"></a> `ref` | (`name`) => `string` | The full name, `<package>::<name>`, of one of the package's constants, types or enum members. Throws on a name the package doesn't hold. |
 
 ***
 

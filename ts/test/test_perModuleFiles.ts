@@ -6,7 +6,8 @@
  * different parents, an interface port on each mid-level module joined by a bundle in the top,
  * and two imported SV modules: one plain, one that already has the include guard.
  *
- * Test 1: each file defines one module or interface, named after the file, and together they
+ * Test 1: each module's file defines that module, named after the file, and each interface's file
+ *         its package, named after the file, and its SV interface, `<name>_intf`; together they
  *         define every module and interface the design reaches
  * Test 2: each file has the include guard under its header, and its includes come before it in
  *         the returned list
@@ -54,13 +55,13 @@ function check (label: string, ok: boolean, detail?: string): void {
   }
 }
 
-/** Every top-level module/interface DEFINED in `sv` - not those merely instantiated. */
+/** Every top-level module, interface and package DEFINED in `sv` - not those merely instantiated. */
 function definitions (sv: string): Set<string> {
   const names = new Set<string>()
   for (const line of sv.split('\n')) {
-    // `module` or `interface` at the start of a line, then the identifier it defines, captured.
+    // `module`, `interface` or `package` at the start of a line, then the identifier it defines, captured.
     // An instantiation is indented and starts with the module's name, so it doesn't match.
-    const m = /^(?:module|interface)\s+([A-Za-z_][A-Za-z0-9_$]*)/.exec(line)
+    const m = /^(?:module|interface|package)\s+([A-Za-z_][A-Za-z0-9_$]*)/.exec(line)
     if (m !== null) names.add(m[1])
   }
   return names
@@ -95,6 +96,7 @@ class Leaf extends Module {
 }
 
 class MidA extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'MidA' })
     this.IOs = {
@@ -114,6 +116,7 @@ class MidA extends Module {
 }
 
 class MidB extends Module {
+  static takesName = true
   constructor () {
     super({ name: 'MidB' })
     this.IOs = {
@@ -138,6 +141,7 @@ class MidB extends Module {
 }
 
 class Top extends Module {
+  static takesName = true
   constructor (a: MidA = new MidA()) {
     super({ name: 'Top' })
     this.IOs = {
@@ -185,13 +189,16 @@ const expected = ['memory_rd_only_32_32', 'Leaf_8', 'Leaf_16', 'MidA', 'plain_im
   'guarded_import', 'Top']
 check('one file per module and interface', sorted(new Set(text.keys())) === sorted(new Set(expected)),
   `files: ${sorted(new Set(text.keys()))}`)
+// The design's one interface, whose file also defines its SV interface
+const INTERFACE = 'memory_rd_only_32_32'
 for (const [name, sv] of text) {
-  check(`${name}.sv defines ${name} and nothing else`, sorted(definitions(sv)) === name,
+  const want = name === INTERFACE ? sorted(new Set([name, `${name}_intf`])) : name
+  check(`${name}.sv defines ${want} and nothing else`, sorted(definitions(sv)) === want,
     `defines: ${sorted(definitions(sv))}`)
 }
 const defined = new Set([...text.values()].flatMap(sv => [...definitions(sv)]))
 check('together the files define every module and interface the design reaches',
-  sorted(defined) === sorted(new Set(expected)), `defined: ${sorted(defined)}`)
+  sorted(defined) === sorted(new Set([...expected, `${INTERFACE}_intf`])), `defined: ${sorted(defined)}`)
 check('the top file is returned last', files[files.length - 1] === `${OUT}/Top.sv`, files.join(', '))
 
 // ---- Test 2: guards, includes and order ---------------------------------------------------
@@ -273,6 +280,7 @@ if (probe.status === 0) {
 
 // ---- Test 7: names that can't be files ----------------------------------------------------
 class Named extends Module {
+  static takesName = true
   constructor (name: string) {
     super({ name })
     this.IOs = { clk: CLK, d: { direction: 'input' }, q: { direction: 'output' } }
@@ -291,6 +299,7 @@ function errorOf (top: Module, dir: string): string {
 }
 
 class Pair extends Module {
+  static takesName = true
   constructor (a: string, b: string) {
     super({ name: 'Pair' })
     this.IOs = { clk: CLK, d: { direction: 'input' }, qa: { direction: 'output' }, qb: { direction: 'output' } }
