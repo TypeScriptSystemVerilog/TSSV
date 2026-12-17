@@ -1,7 +1,7 @@
 # TSSV: packages for interfaces, typed ports, and blasted interface ports
 
 **Status:** implemented by epic #257, "Packages for interfaces, typed ports, and blasted interface
-ports", through its sub-issues #258, #122, #179, #259 and #260 to #267.
+ports", through its sub-issues #258, #122, #179, #259, #260 to #267 and #290.
 [`doc/framework/concepts.md`](../../framework/concepts.md) describes the code: §2 the opt-in
 `name`, the name check and a module's localparams, and §4 an interface's file and package, its
 constants and types, typed signals and ports, `usePackage()` and `noInterfacePorts`. This spec
@@ -11,6 +11,8 @@ describes the design as built. Where the epic differs from spike #255's proposal
   `NamedParameters` (#179, §3.1);
 - the name check runs during elaboration, at the call that joins two definitions, and again at
   emission (§3.2);
+- an interface with no constants and no types writes no package, where the proposal wrote an
+  empty one (#290, §4.1);
 - a number that isn't whole is written as a `real` constant, if the class asks (§4.3);
 - the emission check also accepts a package whose interface the module has an instance of (§5.2);
 - the details §7.5 left to the spike are settled, and the AMBA interface classes mark their
@@ -33,9 +35,10 @@ TSSV gains five things. The first three build on each other; the last two stand 
    modules and interfaces alike. `createMissing` keeps the class of the interface it creates.
 2. **An interface's file holds a package** (§4). Every TSSV interface writes one file, as before.
    The file holds an SV package, named with the interface's expanded name, with the interface's
-   parameters as localparams and its types: packed structs, packed unions and enums. Types nest,
-   also across packages. If the interface declares signals, the file also holds its SV interface,
-   now named `{NAME}_intf`.
+   parameters as localparams and its types: packed structs, packed unions and enums. An interface
+   with neither writes no package. Types nest, also across packages. If the interface declares
+   signals, the file also holds its SV interface, now named `{NAME}_intf`, with or without a
+   package.
 3. **Types and constants in use** (§5). A module uses an interface's types on its signals and
    ports, and its constants and types in its own text, without an instance of the interface. An
    interface types its signals with its own types or another interface's.
@@ -44,9 +47,9 @@ TSSV gains five things. The first three build on each other; the last two stand 
    plain port per member, and every binding to it is written member by member. Inside, the module
    keeps a local interface instance with the port's name, so its own text doesn't change.
 
-What changed in the SV that TSSV writes: every SV interface is renamed `{NAME}_intf`, every
-interface's file gained a package, and every module gained its localparams. `noInterfacePorts` and
-the types change nothing until a design uses them.
+What changed in the SV that TSSV writes: every SV interface is renamed `{NAME}_intf`, the file of
+every interface with constants or types gained a package, and every module gained its localparams.
+`noInterfacePorts` and the types change nothing until a design uses them.
 
 ## 2. Terms
 
@@ -123,15 +126,23 @@ constants. The file holds, in order:
 - **A comment block with the interface's parameter values,** in the format of the Parameters
   block at the top of a module's body: one `<parameter> = <value>` line per parameter, sorted. As in
   a module, `name` is left out, and there is no block if there are no other parameters.
-- **Always, a package named `{NAME}`,** with the interface's constants (§4.3), then its types
-  (§4.4). If the interface has neither, the package is empty.
+- **If the interface has constants or types, a package named `{NAME}`,** with its constants
+  (§4.3), then its types (§4.4). An interface with neither writes no package.
 - **If the interface declares signals, its SV interface, named `{NAME}_intf`,** with its signals
-  and modports. A signal can have one of the package's types, or another interface's.
+  and modports. A signal can have one of the package's types, or another interface's. The name
+  keeps `_intf` when there is no package, so it doesn't change when a later parameter or type
+  adds one.
 
-Each waiver carries its justification, as the SV guide's LINT-3 asks. In a run that imports an SV
-file that sets a `` `timescale ``, the package also sits inside a `TIMESCALEMOD` waiver: a package
-compiled before that file has no timescale, and Verilator flags it, where it didn't flag an
-interface.
+An interface that declares no signals has no SV interface, so `addInterface()` throws on it, as a
+port or as a local bundle: there is no `{NAME}_intf` to declare. A module uses its constants and
+types through `usePackage()` (§5.2). An interface with no signals, no constants and no types can't
+be used at all.
+
+Each waiver carries its justification, as the SV guide's LINT-3 asks. Without a package, the
+`DECLFILENAME` waiver's justification says that the file has the interface's name without `_intf`.
+In a run that imports an SV file that sets a `` `timescale ``, the package also sits inside a
+`TIMESCALEMOD` waiver: a package compiled before that file has no timescale, and Verilator flags
+it, where it didn't flag an interface. A file with no package has no such waiver.
 
 ```systemverilog
 `ifndef DEF__PacketBus_d8__                        // the guard, after the generated header
@@ -141,7 +152,7 @@ interface.
 // ------------------------------------------------------------------
 // dataWidth = 8
 // ------------------------------------------------------------------
-package PacketBus_d8;                              // always: the interface's constants and types
+package PacketBus_d8;                              // only if the interface has constants or types
   /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
   localparam int unsigned dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
@@ -177,8 +188,11 @@ endinterface
   `{NAME}::type_t`, and the interface takes `_intf`.
 - **One file keeps the includes as they are.** Verilator wants each declaration's name to match
   its file's name (`DECLFILENAME`). The package matches, so TSSV wraps the interface in that one
-  waiver.
-- **An empty package is legal,** and passes every tool beside a module.
+  waiver. A file with no package keeps its name and the waiver.
+- **No package when it would be empty.** An empty package carries nothing, and a reviewer reads it
+  as a mistake, so an interface with no constants and no types writes none. Its file then holds
+  its parameter comment and its SV interface, and passes every tool beside a module that
+  instances the SV interface.
 
 With this layout, the file of `PacketBus_d8` passes every tool. So does a module that uses its
 types without an instance, and a module that instances `PacketBus_d8_intf`. In every check, the
@@ -365,12 +379,13 @@ this.addBody(`assign k = ${p.ref('kind_e')}'(raw);`)                // PacketBus
 ```
 
 - **`ref()` throws on a name the package doesn't hold,** so a misspelt name fails when the module
-  is built.
+  is built. `usePackage()` throws on an interface that writes no package (§4.1), naming it.
 - **A type used on a signal or port needs no declaration:** TSSV finds it through the type's link.
 - **At emission, TSSV scans each module's SV for `<package>::`,** without its comments and
   strings, for every package it writes in the run. It throws if the module neither has an
   instance of the interface, used one of its types on a signal or port, nor declared the package.
-  That catches a name typed by hand.
+  It also throws on the package of an interface in the run that writes none, whatever the module
+  declares. That catches a name typed by hand.
 
 A type description also gives TypeScript the bit range of each field, as
 `word.range('head.dest')`, and `pack()` and `unpack()` for tests.
@@ -588,11 +603,11 @@ The spike left these to settle; the epic settled them as follows.
   interfaces; `createMissing` making the child's interface class.
 - **`Interface`** gained its types, each linked to the interface object it belongs to, and writes
   its parameters as localparams (§4.3).
-- **The file layout** (§4.1). `interfaceName()` stays the expanded name, used for the package and
-  the file. `svInterfaceName()` returns `{NAME}_intf` for every place that writes the SV
-  interface's name. The parameter comment comes from the code that writes a module's, which
-  became plain functions in `Base.ts`; `Module.formatParametersForComment()` stays as the hook
-  that `RegisterBlock`, `ROM` and `IpXactComponent` override.
+- **The file layout** (§4.1). `interfaceName()` stays the expanded name, used for the package, if
+  there is one, and the file. `svInterfaceName()` returns `{NAME}_intf` for every place that writes
+  the SV interface's name. The parameter comment comes from the code that writes a module's, which
+  became plain functions in `Base.ts`; `Module.formatParametersForComment()` stays as the hook that
+  `RegisterBlock`, `ROM` and `IpXactComponent` override.
 - **The rename to `{NAME}_intf`.** TSSV's core writes the name, and outside it little did:
   - `PortContract.ts` (one call, in the contract wrapper);
   - four test files, `MemoryModels.ts`, `RegisterBlockTestbench.ts`,

@@ -13,7 +13,8 @@
  *         each includes the packages of its ports' types with no usePackage(), and NestTop's text
  *         names Inner_d16, whose type its port has
  * Test 3: an interface whose signal has another interface's type includes that package's file,
- *         and a module drives the member from a port of the type
+ *         and a module drives the member from a port of the type; with no constants or types of
+ *         its own, it writes no package (#290)
  * Test 4: widths: ports() gives a typed port's width, as does signalWidth() to a typed signal or
  *         port, here or in a submodule, and a builder takes a member select's width, through a
  *         port, a signal or an interface member; a name that isn't a field throws
@@ -359,6 +360,7 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   const sv = text('interface_types', 'FrameBus_d16')
   check('Test 3: FrameBus_d16_intf declares frame with Inner_d16\'s type', squash(sv).includes('interface FrameBus_d16_intf;Inner_d16::frame_t frame;'), sv)
   check('Test 3: FrameBus_d16.sv includes Inner_d16.sv', /`ifdef USE_INCLUDES\s*`include "Inner_d16.sv"\s*`endif/.test(sv))
+  check('Test 3: FrameBus_d16, with no constants or types of its own, writes no package', !/\bpackage\b/.test(sv), sv)
   check('Test 3: the returned order puts Inner_d16.sv first', written.FrameTop.join(' ') === 'Inner_d16.sv FrameBus_d16.sv FrameSink.sv FrameTop.sv', written.FrameTop.join(' '))
   check('Test 3: FrameTop assigns a plain port of the type to the typed member', squash(text('interface_types', 'FrameTop')).includes('assign bus.frame=f;'))
   const frameBus = new FrameBus(new Inner({ dataWidth: 16 }))

@@ -225,7 +225,8 @@ interfaceName(): string;
 
 The interface's expanded name: `params.name` if it is set, which only a class that takes a
 name allows ([Interface.takesName](#takesname)); otherwise `name`, then each other parameter value,
-joined with `_`. It names the interface's file, `<name>.sv`, and the package in it; the SV
+joined with `_`. It names the interface's file, `<name>.sv`, and the package in it, if the
+interface has constants or types to put there ([Interface.packageNames](#packagenames)); the SV
 interface in that file is [Interface.svInterfaceName](#svinterfacename). Two instances bind only if their
 names match, so two `Memory` instances with different `DATA_WIDTH`s are different types. Two
 interfaces in one design may share a name only if they are the same class with the same
@@ -246,7 +247,9 @@ svInterfaceName(): string;
 The SV interface's name, [Interface.interfaceName](#interfacename-1) followed by `_intf`. Every place
 TSSV writes the SV interface uses it: an interface port (`memory_bidi_32_32_intf.inward regs`),
 a local bundle (`memory_bidi_32_32_intf w ();`) and the interface's definition. The package
-in the same file keeps the expanded name, so the two names differ, as Verilator requires.
+in the same file, if there is one, keeps the expanded name, so the two names differ, as
+Verilator requires. An interface with no package keeps the `_intf` name too, so the name
+doesn't change when a later parameter or type adds a package.
 
 ###### Returns
 
@@ -275,7 +278,9 @@ the interfaces, in the order their types are first used
 packageNames(): Set<string>;
 ```
 
-The names the interface's package declares: its constants, its types, and their enum members
+The names the interface's package declares: its constants, its types, and their enum members.
+None if the interface has no constants and no types, and then it writes no package
+(types-and-blasted-ports spec §4.1).
 
 ###### Returns
 
@@ -349,6 +354,13 @@ in the module as `<svInterfaceName()> <instanceName> ()`, for connecting two sub
 
 ###### Throws
 
+`<module>.<instanceName>: interface <name> declares no signals, so it has no SV
+interface ...` for an interface with no signals, with a role or without: its file holds no
+`<svInterfaceName()>` to declare (types-and-blasted-ports spec §4.1). A module uses such an
+interface's types and constants through [usePackage](#usepackage)
+
+###### Throws
+
 `two different interfaces are named <name>: ...` if the module, or a module above or
 below it, already has an interface of that SV name that is another class or has other
 parameter values. One name is one definition, so two interfaces in one design may share a
@@ -405,6 +417,8 @@ The helper's `ref(name)` writes a name in full, `<package>::<name>`, and throws 
 package doesn't hold, so a misspelt name fails when the module is built. A module that names a
 package without declaring it, or without an instance of it, fails at
 [writeSystemVerilogFiles](#writesystemverilogfiles).
+An interface with no constants and no types writes no package
+([Interface.packageNames](#packagenames)), so there is nothing to name, and the call throws.
 
 ###### Parameters
 
@@ -417,6 +431,11 @@ package without declaring it, or without an instance of it, fails at
 [`PackageRef`](#packageref)
 
 the helper, whose `ref(name)` returns `<package>::<name>`
+
+###### Throws
+
+`<module>: usePackage(<name>): interface <name> has no constants or types, so it writes
+no package` for an interface that writes none
 
 ###### Throws
 

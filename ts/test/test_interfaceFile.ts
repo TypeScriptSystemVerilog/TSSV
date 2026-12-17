@@ -2,14 +2,16 @@
  * Self-checking test for an interface's file (#260, types-and-blasted-ports spec §4.1). Under
  * the include guard, the file holds the interface's parameter comment, a package named
  * `interfaceName()` with its constants (#262; test_interfacePackages.ts covers the package's
- * constants and types), and, if the interface declares signals, its SV interface,
- * `svInterfaceName()`, `<interfaceName()>_intf`, which every port and local bundle names.
+ * constants and types) if it has constants or types (#290), and, if the interface declares
+ * signals, its SV interface, `svInterfaceName()`, `<interfaceName()>_intf`, which every port and
+ * local bundle names.
  *
  * Test 1: the file holds, in order, the guard, the parameter comment (sorted, without `name`),
  *         the package with its constants, and the SV interface inside a DECLFILENAME waiver with
  *         its reason
- * Test 2: an interface with no parameter but `name` has no parameter comment
- * Test 3: an interface with no signals has the package and no SV interface
+ * Test 2: an interface with no parameter but `name` has no parameter comment, and no package
+ * Test 3: an interface with no signals, used through usePackage(), has the package and no SV
+ *         interface
  * Test 4: ports and local bundles, one declared in a view among them, name `<NAME>_intf`, and
  *         each module includes `<NAME>.sv`
  * Test 5: in a run that imports an SV file that sets a `timescale, the package sits inside a
@@ -17,8 +19,19 @@
  * Test 6: Verilator lints both designs clean under -Wall, and the file of the interface with no
  *         signals beside a module; with the TIMESCALEMOD waiver taken out, the second design fails
  *         on it
+ * Test 7: an interface with no constants and no types writes no package (#290): with signals,
+ *         only its SV interface, still `<NAME>_intf`, in a DECLFILENAME waiver that names the file
+ *         after the interface; and no TIMESCALEMOD waiver in a run that imports a timescale.
+ *         One with types and no constants writes its package
+ * Test 8: Verilator lints a design with a no-package interface under -Wall, with and without the
+ *         timescaled import
+ * Test 9: an interface that declares no signals has no SV interface, so addInterface() throws on
+ *         it: as a local bundle, in a view, as an interface port, and as an interface port of a
+ *         module with noInterfacePorts, with constants or without. Its constants stay reachable
+ *         through usePackage() (Test 3)
  */
 import { Interface, Module, Expr, TSSV_ROOT, type NamedParameters } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
 import { emittedFiles } from 'tssv/test/models/emitted'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -27,6 +40,16 @@ import { spawnSync } from 'child_process'
 
 let passed = 0
 let failed = 0
+
+// The error a function throws, or '' if it throws none
+function thrown (f: () => unknown): string {
+  try {
+    f()
+  } catch (e) {
+    return (e as Error).message
+  }
+  return ''
+}
 
 function check (label: string, ok: boolean, detail?: string): void {
   if (ok) {
@@ -87,6 +110,25 @@ function top (name: string, timescaled?: string): Module {
   return m
 }
 
+// WiresTop passes its input through a local bundle of an interface with no constants and no types,
+// and with `timescaled` also has an imported submodule from a file that sets a `timescale (#290)
+const wires = (): Interface => new Interface('wires', { name: 'wires' }, undefined, { s: { width: 1 } })
+
+function wiresTop (name: string, timescaled?: string): Module {
+  const m = new Module({ name }, {
+    a: { direction: 'input' },
+    y: { direction: 'output' },
+    ...(timescaled !== undefined ? { d: { direction: 'input', width: 8 }, q: { direction: 'output', width: 8 } } : {})
+  })
+  if (timescaled !== undefined) {
+    m.addSystemVerilogSubmodule('u_buf', timescaled, {}, { d: 'd', q: 'q' }, false, { moduleName: 'ts_buf' })
+  }
+  m.addInterface('w', wires())
+  m.addAssign({ in: new Expr('a'), out: 'w.s' })
+  m.addAssign({ in: new Expr('w.s'), out: 'y' })
+  return m
+}
+
 const scratch = mkdtempSync(join(tmpdir(), 'tssv-interfaceFile-'))
 const timescaled = join(scratch, 'ts_buf.sv')
 writeFileSync(timescaled, '`timescale 1ns / 1ps\nmodule ts_buf (\n  input logic [7:0] d,\n  output logic [7:0] q\n);\n  assign q = d;\nendmodule\n')
@@ -133,14 +175,14 @@ try {
   const plain = new Module({ name: 'Plain' })
   plain.addInterface('f', new Interface('flit', { name: 'my_flit' }, undefined, { data: { width: 8 } }))
   const flit = emittedFiles(plain).get('my_flit.sv') ?? ''
-  check('Test 2: an interface with no parameter but name has no parameter comment',
-    !flit.includes('Parameters') && /^package my_flit;$/m.test(flit) && /^interface my_flit_intf;$/m.test(flit), flit)
+  check('Test 2: an interface with no parameter but name has no parameter comment, and no package',
+    !flit.includes('Parameters') && !/\bpackage\b/.test(flit) && /^interface my_flit_intf;$/m.test(flit), flit)
 
   // ---- Test 3: no signals ------------------------------------------------------------------------
   const holder = new Module({ name: 'Holder' })
-  holder.addInterface('c', new Interface('consts', { width: 8 }))
+  holder.usePackage(new Interface('consts', { width: 8 }))
   const consts = emittedFiles(holder).get('consts_8.sv') ?? ''
-  check('Test 3: an interface with no signals has its package and no SV interface',
+  check('Test 3: an interface with no signals, used through usePackage(), has its package and no SV interface',
     /^package consts_8;$/m.test(consts) && /^endpackage$/m.test(consts) && !/\binterface\b|DECLFILENAME/.test(consts), consts)
 
   // ---- Test 4: ports and local bundles -----------------------------------------------------------
@@ -169,13 +211,13 @@ try {
   check('Test 5: without one, there is no TIMESCALEMOD waiver', !pkt.includes('TIMESCALEMOD'), pkt)
 
   // ---- Test 6: Verilator -------------------------------------------------------------------------
-  const probe = spawnSync('verilator', ['--version'], { encoding: 'utf8' })
-  if (probe.status === 0) {
-    const lint = (dir: string, topName: string, extra: string[] = []): { ok: boolean, out: string } => {
-      const run = spawnSync('verilator', ['--lint-only', '-Wall', `${TSSV_ROOT}/doc/rtl-style/sv-style/common_waivers.vlt`,
-        '--top-module', topName, '+define+USE_INCLUDES', `+incdir+${dir}`, ...extra, join(dir, `${topName}.sv`)], { encoding: 'utf8' })
-      return { ok: run.status === 0, out: `${run.stdout}${run.stderr}` }
-    }
+  const verilator = spawnSync('verilator', ['--version'], { encoding: 'utf8' }).status === 0
+  const lint = (dir: string, topName: string, extra: string[] = []): { ok: boolean, out: string } => {
+    const run = spawnSync('verilator', ['--lint-only', '-Wall', `${TSSV_ROOT}/doc/rtl-style/sv-style/common_waivers.vlt`,
+      '--top-module', topName, '+define+USE_INCLUDES', `+incdir+${dir}`, ...extra, join(dir, `${topName}.sv`)], { encoding: 'utf8' })
+    return { ok: run.status === 0, out: `${run.stdout}${run.stderr}` }
+  }
+  if (verilator) {
     const plainDir = join(scratch, 'plain')
     top('Top').writeSystemVerilogFiles(plainDir)
     const r1 = lint(plainDir, 'Top')
@@ -193,6 +235,62 @@ try {
   } else {
     console.log('SKIP: Verilator lints (verilator not found)')
   }
+
+  // ---- Test 7: no package for an interface with no constants and no types -----------------------
+  const wiresFiles = emittedFiles(wiresTop('WiresTop'))
+  const wiresSV = wiresFiles.get('wires.sv') ?? ''
+  check('Test 7: an interface with no constants and no types writes no package', !/\bpackage\b/.test(wiresSV), wiresSV)
+  const wiresLines = lines(wiresSV)
+  const wiresAt = wiresLines.indexOf('`define DEF__wires__')
+  check('Test 7: its file holds its SV interface, still named wires_intf, in a waiver that names the file after the interface',
+    wiresAt >= 0 && JSON.stringify(wiresLines.slice(wiresAt + 1, wiresAt + 3)) === JSON.stringify([
+      '/* verilator lint_off DECLFILENAME */  // the file has the interface\'s name, without _intf (LINT-3)',
+      'interface wires_intf;'
+    ]) && JSON.stringify(wiresLines.slice(-3)) === JSON.stringify(['endinterface', '/* verilator lint_on DECLFILENAME */', '`endif //!DEF__wires__']), wiresSV)
+  check('Test 7: the file keeps its name, wires.sv, and the module names wires_intf and includes it',
+    [...wiresFiles.keys()].join(' ') === 'wires.sv WiresTop.sv' && /^\s*wires_intf w \(\);/m.test(wiresFiles.get('WiresTop.sv') ?? '') &&
+      (wiresFiles.get('WiresTop.sv') ?? '').includes('`include "wires.sv"'), [...wiresFiles.keys()].join(' '))
+  const typedHolder = new Module({ name: 'TypedHolder' })
+  const typed = new Interface('typed', { name: 'typed' }, undefined, { k: { width: 1 } })
+  typed.types = { kind_e: new Enum('kind_e', 1, { A: 0, B: 1 }) }
+  typedHolder.addInterface('t', typed)
+  const typedSV = emittedFiles(typedHolder).get('typed.sv') ?? ''
+  check('Test 7: an interface with types and no constants writes its package, with the types and no constants',
+    /^package typed;$/m.test(typedSV) && typedSV.includes('typedef enum') && !typedSV.includes('localparam') &&
+      typedSV.includes('// the file is named after the package; the SV interface shares it (LINT-3)'), typedSV)
+  const wiresOut = join(scratch, 'wiresTimescaled')
+  wiresTop('WiresTopT', timescaled).writeSystemVerilogFiles(wiresOut)
+  const wiresT = readFileSync(join(wiresOut, 'wires.sv'), 'utf8')
+  check('Test 7: in a run that imports a timescale, a file with no package has no TIMESCALEMOD waiver',
+    !wiresT.includes('TIMESCALEMOD') && !/\bpackage\b/.test(wiresT), wiresT)
+
+  // ---- Test 8: Verilator, with no package --------------------------------------------------------
+  if (verilator) {
+    const wiresDir = join(scratch, 'wires')
+    wiresTop('WiresTop').writeSystemVerilogFiles(wiresDir)
+    const r1 = lint(wiresDir, 'WiresTop')
+    check('Test 8: a module that instances an interface with no package lints clean', r1.ok, r1.out)
+    const r2 = lint(wiresOut, 'WiresTopT')
+    check('Test 8: so does the design with the timescaled import', r2.ok, r2.out)
+  } else {
+    console.log('SKIP: Verilator lints with no package (verilator not found)')
+  }
+
+  // ---- Test 9: no signals, no SV interface to declare ----------------------------------------------
+  const noSignals = (what: string, add: (m: Module) => void, name: string): void => {
+    const msg = thrown(() => { add(new Module({ name: 'NoSignals' })) })
+    check(`Test 9: addInterface() throws on ${what}`, new RegExp(`^NoSignals\\.\\w+: interface ${name} declares no signals, so it has no SV interface, ` +
+      `${name}_intf, to declare \\(types-and-blasted-ports spec §4\\.1\\)\\. Use usePackage\\(\\) for its types and constants$`).test(msg), msg === '' ? 'did not throw' : msg)
+  }
+  noSignals('a local bundle of an interface with constants and no signals', m => m.addInterface('c', new Interface('consts', { width: 8 })), 'consts_8')
+  noSignals('a local bundle of an interface with neither constants, types nor signals',
+    m => m.addInterface('n', new Interface('nothing', { name: 'nothing', mode: 'fast' })), 'nothing')
+  noSignals('a local bundle declared in a view', m => { m.inView(['TSSV_SIM'], () => { m.addInterface('v', new Interface('consts', { width: 8 })) }) }, 'consts_8')
+  noSignals('an interface port', m => m.addInterface('p', new Interface('consts', { width: 8 }, 'inward')), 'consts_8')
+  noSignals('an interface port of a module with noInterfacePorts', m => {
+    m.setNoInterfacePorts()
+    m.addInterface('p', new Interface('consts', { width: 8 }, 'inward'))
+  }, 'consts_8')
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }
