@@ -64,20 +64,21 @@ export class AXI4 extends Interface {
   }
 
   constructor (params: AXI4_Parameters = {}, role: AXI4_Role = undefined) {
+    // Each default is given once, here. The name, the signals and the modports all use these values
+    const DATA_WIDTH = params.DATA_WIDTH || 32
+    const ADDR_WIDTH = params.ADDR_WIDTH || 32
+    const ID_WIDTH = params.ID_WIDTH || 4
+    const USER_WIDTH = params.USER_WIDTH || 0
+    const QOS = params.QOS || 'withQOS'
+    const REGION = params.REGION || 'noREGION'
     super(
       'AXI4',
-      {
-        DATA_WIDTH: params.DATA_WIDTH || 32,
-        ADDR_WIDTH: params.ADDR_WIDTH || 32,
-        ID_WIDTH: params.ID_WIDTH || 4,
-        USER_WIDTH: params.USER_WIDTH || 0,
-        QOS: params.QOS || 'withQOS',
-        REGION: params.REGION || 'noREGION'
-      },
+      { DATA_WIDTH, ADDR_WIDTH, ID_WIDTH, USER_WIDTH, QOS, REGION },
       role
     )
 ```
 
+The constructor resolves every default first, and nothing after that reads `params` (rule 2 below).
 The first argument to `super()` is the SV name. The second is the **complete, defaulted**
 parameter set; it becomes `this.params`. Together they make the expanded name,
 `AXI4_32_32_4_0_withQOS_noREGION`, which names the interface's file and the package in it, if it
@@ -89,23 +90,24 @@ parameters that extend `NamedParameters`. A class that opts in passes the caller
 `super()`, and it is then the expanded name as given
 ([concepts.md §4](../framework/concepts.md#4-interfaces)). The bundled classes don't opt in.
 
-**The signals**, sized from the parameters, with optional ones added conditionally:
+**The signals**, sized from the resolved parameters, with optional ones added conditionally:
 
 ```typescript
     this.signals = {
-      AWID: { width: params.ID_WIDTH || 4 },
-      AWADDR: { width: params.ADDR_WIDTH || 32 },
+      AWID: { width: ID_WIDTH },
+      AWADDR: { width: ADDR_WIDTH },
       AWLEN: { width: 8 },
       // ...
     }
-    if ((params.USER_WIDTH || 0) > 0) {
-      this.signals.AWUSER = { width: params.USER_WIDTH || 1 }
+    if (USER_WIDTH > 0) {
+      this.signals.AWUSER = { width: USER_WIDTH }
       // ...
     }
 ```
 
 **The modports.** Write the initiator's view (`outward`) by hand and derive the responder's
-(`inward`) by flipping every direction, so the two can't drift apart:
+(`inward`) by flipping every direction, so the two can't drift apart. Add each optional signal under
+the same condition as its declaration, before the flip:
 
 ```typescript
     this.modports = {
@@ -114,6 +116,13 @@ parameters that extend `NamedParameters`. A class that opts in passes the caller
         AWADDR: 'output',
         // ...
         AWREADY: 'input',
+        // ...
+      }
+    }
+    if (USER_WIDTH > 0) {
+      this.modports.outward = {
+        ...this.modports.outward,
+        AWUSER: 'output',
         // ...
       }
     }
@@ -243,8 +252,9 @@ callers should pass the name, the parameters type extends `NamedParameters` inst
 
 ### Rules for a correct interface
 
-The core doesn't check any of these, unlike the type and constant rules above. A mistake shows
-up as SystemVerilog that a linter or simulator rejects.
+The core doesn't check any of these, unlike the type and constant rules above. The test in
+[Checking a new interface](#checking-a-new-interface) checks rules 2 and 3 for the classes in
+`ts/src/interfaces/`.
 
 1. **Every parameter that changes a signal, a width, a type or a constant goes into the
    parameter set passed to `super()`.** That set is the SV type name, and the type name is what
@@ -252,11 +262,10 @@ up as SystemVerilog that a linter or simulator rejects.
    parameter left out of it lets two different bundles pass as the same type.
 2. **Resolve defaults before `super()`, and build signals and modports from the resolved
    values.** Then `new AXI4({})` and `new AXI4({ DATA_WIDTH: 32 })` are the same type with the
-   same signals. `Memory` reads `this.params` after `super()`, which guarantees this. `AXI4`
-   doesn't: it tests the raw `params.QOS`, so with the default (`withQOS`) the signals have no
-   `AWQOS`/`ARQOS`, but the modports list them unconditionally. `new AXI4({}, 'outward')`
-   therefore emits a modport that Verilator rejects (`Modport item not found: 'AWQOS'`). Six
-   other hand-written AMBA classes are broken with default parameters too ([#82](https://github.com/TypeScriptSystemVerilog/TSSV/issues/82)).
+   same signals. `AXI4` does it with one constant per parameter, and `Memory` reads `this.params`
+   after `super()`. A second copy of a default, or a test of the raw `params.QOS`, can disagree with
+   the name: the SV type then says `withQOS` while the bundle has no `AWQOS`, and TSSV binds it to
+   one that has, because the two names match.
 3. **Modports and signals must agree.** Every modport entry must name a signal in `signals`,
    and a signal missing from a modport isn't reachable through a port of that role. When a
    parameter adds a signal, add it to the modport in the same condition.
@@ -272,8 +281,22 @@ up as SystemVerilog that a linter or simulator rejects.
 
 ### Checking a new interface
 
-Emit a module with the interface as a port in each role, with default parameters and with
-every parameter that adds signals, and lint the result:
+`ts/test/test_interfaceClasses.ts` checks every interface class under `ts/src/interfaces/`. It finds
+the classes itself, so a new one needs no change there:
+
+```bash
+npx tsc && node out/test/test_interfaceClasses.js
+```
+
+It builds each class with `{}`, with each value of each parameter that adds or removes signals, and
+with all of those signals on. For each build it checks rules 2 and 3, and lints a module that has the
+interface as a port in each role.
+
+**If your class has a new parameter that adds or removes signals,** add it to `signalParameters` at
+the top of the test, with its values. The test knows `USER_WIDTH`, `QOS`, `REGION` and `Memory`'s
+`type`.
+
+To look at the SystemVerilog, write a module with the interface as a port, and lint it:
 
 ```typescript
 import { Module } from 'tssv/lib/core/TSSV'
@@ -290,9 +313,6 @@ for (const role of ['outward', 'inward'] as const) {
 npx tsc && node out/test/<your test>.js
 verilator --lint-only +define+USE_INCLUDES +incdir+sv-examples/AXI4 sv-examples/AXI4/check_AXI4_outward.sv
 ```
-
-On `main` this check reports the `AWQOS`/`ARQOS` errors from rule 2 for `AXI4`, and nothing for
-`Memory`. [#82](https://github.com/TypeScriptSystemVerilog/TSSV/issues/82) adds this check for every interface class.
 
 ## 2. Where the file goes
 
@@ -357,7 +377,7 @@ The output is a draft. Before committing it:
 - **Make optional signals conditional.** Every port in the XML becomes a signal, including those
   the spec marks optional. Add parameters for them as `AXI4.ts` does, and follow the rules in §1.
 - **Move the file** to its AMBA path (§2) and check that its imports resolve.
-- **Run `npx eslint --fix`** on it, then `npx eslint .` and the lint check from §1.
+- **Run `npx eslint --fix`** on it, then `npx eslint .` and the test from §1, "Checking a new interface".
 
 The tool also has gaps of its own:
 
