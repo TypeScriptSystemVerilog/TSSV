@@ -438,26 +438,149 @@ export class Interface {
   }
 
   /**
-   * The SV interface type's name: `params.name` if it is set, which only a class that takes a
+   * The interface's expanded name: `params.name` if it is set, which only a class that takes a
    * name allows ({@link Interface.takesName}); otherwise `name`, then each other parameter value,
-   * joined with `_`. Two instances bind only if their names match, so two `Memory` instances with
-   * different `DATA_WIDTH`s are different types. Two interfaces in one design may share a name
-   * only if they are the same class with the same parameter values ({@link Module.addInterface}).
-   * @returns the SV interface type's name, e.g. `memory_bidi_32_32`
+   * joined with `_`. It names the interface's file, `<name>.sv`, and the package in it; the SV
+   * interface in that file is {@link Interface.svInterfaceName}. Two instances bind only if their
+   * names match, so two `Memory` instances with different `DATA_WIDTH`s are different types. Two
+   * interfaces in one design may share a name only if they are the same class with the same
+   * parameter values ({@link Module.addInterface}).
+   * @returns the expanded name, e.g. `memory_bidi_32_32`
    */
   interfaceName (): string {
     if (typeof this.params.name === 'string') return this.params.name
     const values = Object.entries(this.params).filter(([key]) => key !== 'name').map(([, value]) => value)
     return `${this.name}_${values.join('_')}`
   }
+
+  /**
+   * The SV interface's name, {@link Interface.interfaceName} followed by `_intf`. Every place
+   * TSSV writes the SV interface uses it: an interface port (`memory_bidi_32_32_intf.inward regs`),
+   * a local bundle (`memory_bidi_32_32_intf w ();`) and the interface's definition. The package
+   * in the same file keeps the expanded name, so the two names differ, as Verilator requires.
+   * @returns the SV interface's name, e.g. `memory_bidi_32_32_intf`
+   */
+  svInterfaceName (): string {
+    return `${this.interfaceName()}_intf`
+  }
 }
 
 /**
- * The definition of `intf`'s interface, `interface <interfaceName()>; ... endinterface`,
- * unformatted. Internal to emission: `Module.writeSystemVerilogFiles()` writes it to the
- * interface's own file.
+ * A parameter value as compact, readable text for a Verilog comment. An object's keys are sorted,
+ * so the text is deterministic.
  */
-function interfaceSystemVerilog (intf: Interface): string {
+function formatParameterValue (v: ParameterValue): string {
+  if (typeof v === 'bigint') return v.toString() + 'n'
+  if (typeof v === 'string' || typeof v === 'number') return String(v)
+
+  if (Array.isArray(v)) {
+    return '[' + v.map((x) => formatParameterValue(x as ParameterValue)).join(', ') + ']'
+  }
+
+  if (typeof v === 'object' && v !== null) {
+    const rec = v as Record<string, ParameterValue | undefined>
+    const entries = Object.entries(rec)
+      .filter((entry): entry is [string, ParameterValue] => entry[1] !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+
+    // Nice-ish IntRange formatting if it looks like {min:number,max:number} or similar.
+    const looksNumeric =
+      entries.length > 0 && entries.every(([, val]) => typeof val === 'number')
+
+    if (looksNumeric) {
+      return '{' + entries.map(([k, val]) => `${k}:${val as number}`).join(', ') + '}'
+    }
+
+    return '{ ' + entries.map(([k, val]) => `${k}=${formatParameterValue(val)}`).join(', ') + ' }'
+  }
+
+  return String(v)
+}
+
+/**
+ * `params` as `// key.path = value` lines, the default of `Module.formatParametersForComment()`
+ * and the lines of an interface's parameter comment. Keys are sorted, a nested object's keys are
+ * joined with `.`, and `undefined` values are left out.
+ * @param params the parameters to list
+ * @param opts.prefix the text before each `key = value`; default `// `
+ * @param opts.skipName leave out `name`; default `true`
+ * @returns one indented line per parameter, joined with newlines
+ */
+function parameterCommentLines (params: NamedParameters, opts?: { prefix?: string, skipName?: boolean }): string {
+  const lines: string[] = []
+  const prefix = opts?.prefix ?? '// '
+  const skipName = opts?.skipName ?? true
+
+  const walk = (obj: Record<string, ParameterValue | undefined>, path: string[]): void => {
+    const keys = Object.keys(obj).sort()
+    for (const key of keys) {
+      if (skipName && key === 'name') continue
+
+      const val = obj[key]
+      if (val === undefined) continue
+
+      // Avoid recursing into arrays; those format inline.
+      const isPlainObject =
+        typeof val === 'object' && val !== null && !Array.isArray(val)
+
+      if (isPlainObject) {
+        walk(val as Record<string, ParameterValue | undefined>, [...path, key])
+      } else {
+        const fullPath = [...path, key].join('.')
+        lines.push(`   ${prefix}${fullPath} = ${formatParameterValue(val)}`)
+      }
+    }
+  }
+
+  walk(params, [])
+  return lines.join('\n')
+}
+
+/**
+ * The Parameters comment block around `lines`, as `Module.formatParametersForComment()` or
+ * {@link parameterCommentLines} writes them, or '' if there are none. It heads a module's body
+ * and an interface's file.
+ */
+function formatParametersAsVerilogComment (lines: string): string {
+  if (!lines.trim()) return ''
+  return [
+    '\n   // ------------------------------------------------------------------',
+    '   // Parameters',
+    '   // ------------------------------------------------------------------',
+    lines,
+    '   // ------------------------------------------------------------------\n'
+  ].join('\n')
+}
+
+/**
+ * The text of `intf`'s file inside its guard, unformatted (types-and-blasted-ports spec §4.1):
+ * - the parameter comment, in the format of a module's Parameters block, or none if `intf` has
+ *   no parameters other than `name`;
+ * - always, the package `<interfaceName()>`, empty for now;
+ * - if `intf` declares signals, its SV interface, `<svInterfaceName()>`, with its signals and
+ *   modports.
+ *
+ * Verilator wants each declaration named as its file, and the package is, so the SV interface
+ * sits inside a `DECLFILENAME` waiver. Internal to emission: `Module.writeSystemVerilogFiles()`
+ * writes it to the interface's own file.
+ * @param waiveTimescale wrap the package in a `TIMESCALEMOD` waiver, for a run that imports an
+ * SV file that sets a `` `timescale ``: Verilator flags a package compiled before that file,
+ * which has no timescale, where it didn't flag an interface
+ */
+function interfaceSystemVerilog (intf: Interface, waiveTimescale = false): string {
+  const name = intf.interfaceName()
+  const paramComment = formatParametersAsVerilogComment(parameterCommentLines(intf.params))
+  const packageText = waiveTimescale
+    ? `/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
+package ${name};
+endpackage
+/* verilator lint_on TIMESCALEMOD */
+`
+    : `package ${name};
+endpackage
+`
+  if (Object.keys(intf.signals).length === 0) return `${paramComment}${packageText}`
+
   const signalArray: string[] = []
   Object.keys(intf.signals).forEach((key) => {
     const thisSignal = intf.signals[key]
@@ -485,21 +608,22 @@ function interfaceSystemVerilog (intf: Interface): string {
     modportsString += `
     modport ${modport} (
 ${modportArray.join(',\n')}
-    );           
+    );
 `
   }
-  const verilog = `
-interface ${intf.interfaceName()};
+  const interfaceText = `
+/* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
+interface ${intf.svInterfaceName()};
 
 ${signalString};
 
 ${modportsString}
 
 endinterface
-        
+/* verilator lint_on DECLFILENAME */
 `
 
-  return verilog
+  return `${paramComment}${packageText}${interfaceText}`
 }
 
 /** A module's interface instances, by instance name */
@@ -880,8 +1004,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      *
      * @remarks
      * An instance with a role is an interface port: the module header gets
-     * `<interfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
-     * in the module as `<interfaceName()> <instanceName> ()`, for connecting two submodules
+     * `<svInterfaceName()>.<role> <instanceName>`. One without a role is a local bundle, declared
+     * in the module as `<svInterfaceName()> <instanceName> ()`, for connecting two submodules
      * (`doc/framework/concepts.md` §4). Logic refers to a member as `<instanceName>.<SIGNAL>`.
      * @param instanceName the name for this instance of the signal bundle
      * @param _interface the type of interface to add
@@ -933,7 +1057,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (modport === undefined) throw Error(`${this.name}.${port}: no modport ${intf.role}`)
       interfaces.push({
         port,
-        type: intf.interfaceName(),
+        type: intf.svInterfaceName(),
         signals: Object.entries(modport).map(([name, direction]) =>
           ({ name, direction, width: Number(intf.signals[name]?.width ?? 1), isSigned: intf.signals[name]?.isSigned === true }))
       })
@@ -2610,39 +2734,6 @@ ${caseAssignments}
   }
 
   /**
-   * Convert a ParameterValue into a compact, readable string suitable for Verilog comments.
-   * Deterministic ordering for objects/records.
-   * @internal
-   */
-  protected formatParameterValue (v: ParameterValue): string {
-    if (typeof v === 'bigint') return v.toString() + 'n'
-    if (typeof v === 'string' || typeof v === 'number') return String(v)
-
-    if (Array.isArray(v)) {
-      return '[' + v.map((x) => this.formatParameterValue(x as ParameterValue)).join(', ') + ']'
-    }
-
-    if (typeof v === 'object' && v !== null) {
-      const rec = v as Record<string, ParameterValue | undefined>
-      const entries = Object.entries(rec)
-        .filter((entry): entry is [string, ParameterValue] => entry[1] !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-
-      // Nice-ish IntRange formatting if it looks like {min:number,max:number} or similar.
-      const looksNumeric =
-        entries.length > 0 && entries.every(([, val]) => typeof val === 'number')
-
-      if (looksNumeric) {
-        return '{' + entries.map(([k, val]) => `${k}:${val as number}`).join(', ') + '}'
-      }
-
-      return '{ ' + entries.map(([k, val]) => `${k}=${this.formatParameterValue(val)}`).join(', ') + ' }'
-    }
-
-    return String(v)
-  }
-
-  /**
    * Flatten parameters into `// key.path = value` lines.
    * Good for embedding at the top of generated Verilog.
    *
@@ -2663,49 +2754,7 @@ ${caseAssignments}
       skipName?: boolean
     }
   ): string {
-    const lines: string[] = []
-    const prefix = opts?.prefix ?? '// '
-    const skipName = opts?.skipName ?? true
-
-    const walk = (obj: Record<string, ParameterValue | undefined>, path: string[]): void => {
-      const keys = Object.keys(obj).sort()
-      for (const key of keys) {
-        if (skipName && key === 'name') continue
-
-        const val = obj[key]
-        if (val === undefined) continue
-
-        // Avoid recursing into arrays; those format inline.
-        const isPlainObject =
-          typeof val === 'object' && val !== null && !Array.isArray(val)
-
-        if (isPlainObject) {
-          walk(val as Record<string, ParameterValue | undefined>, [...path, key])
-        } else {
-          const fullPath = [...path, key].join('.')
-          lines.push(`   ${prefix}${fullPath} = ${this.formatParameterValue(val)}`)
-        }
-      }
-    }
-
-    walk(params, [])
-    return lines.join('\n')
-  }
-
-  /**
-   * Convenience wrapper that emits a nice comment block.
-   * @internal
-   */
-  protected formatParametersAsVerilogComment (params: NamedParameters = this.params): string {
-    const body = this.formatParametersForComment(params)
-    if (!body.trim()) return ''
-    return [
-      '\n   // ------------------------------------------------------------------',
-      '   // Parameters',
-      '   // ------------------------------------------------------------------',
-      body,
-      '   // ------------------------------------------------------------------\n'
-    ].join('\n')
+    return parameterCommentLines(params, opts)
   }
 
   /**
@@ -2920,6 +2969,10 @@ ${caseAssignments}
     // Each imported file's unit and text, by its guard: a file that several imports read is
     // written once, and two different files that would share a guard throw
     const imported = new Map<string, { unit: Unit, text: string }>()
+    // Whether an imported file sets a `timescale. Each interface's package then sits inside a
+    // TIMESCALEMOD waiver: compiled before that file, it has no timescale, and Verilator flags it.
+    // Called once every unit is known, when the files are generated
+    const importsTimescale = (): boolean => [...imported.values()].some(({ text }) => /^\s*`timescale\b/m.test(text))
     // The files of module m's import, each added once; returns their file names, in order
     const importFiles = (m: Module, usedBy: string): string[] => (m.importedFiles ?? []).map(({ path, text }) => {
       const guard = importGuard(path)
@@ -2980,7 +3033,7 @@ ${caseAssignments}
       for (const [inst, intf] of Object.entries(m.interfaces)) {
         const name = intf.interfaceName()
         if (meet(`interface ${name}`, intf, `${where}.${inst}`)) {
-          units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy: m.name, contents: () => guardSVFile(name, [], this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)) })
+          units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy: m.name, contents: () => guardSVFile(name, [], this.applyFormatter(interfaceSystemVerilog(intf, importsTimescale())), generatedHeader(name, intf.origin)) })
         }
         if (!interfaceNames.includes(name)) interfaceNames.push(name)
       }
@@ -3033,8 +3086,9 @@ ${caseAssignments}
     const nullFiles = nullViewDir === undefined
       ? []
       : nullViews.map(m => {
-        // The stub includes the files of its interface ports, which are in outDir, as the module's own file does
-        const includes = [...new Set(m.ports().interfaces.map(i => `${i.type}.sv`))]
+        // The stub includes the files of its interface ports, which are in outDir, as the module's own file
+        // does. A port's type is the SV interface, `<name>_intf`, and its file is named after the package
+        const includes = [...new Set(Object.values(m.interfaces).filter(i => i.role !== undefined).map(i => `${i.interfaceName()}.sv`))]
         return { path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, includes, m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }
       })
     mkdirSync(outDir, { recursive: true })
@@ -3148,12 +3202,12 @@ endmodule
                         IOArray.push(`${thisModports[name]} ${thisSignal.type || 'logic'}${signString} ${rangeString} ${name}`)
                     })
                     */
-          IOArray.push(`${thisInterface.interfaceName()}.${thisInterface.role} ${key}`)
+          IOArray.push(`${thisInterface.svInterfaceName()}.${thisInterface.role} ${key}`)
         } else {
           throw Error(`${thisInterface.name} has role/modport inconsistency`)
         }
       } else if (!this.interfaceViews.has(key)) {
-        signalArray.push(`${thisInterface.interfaceName()} ${key}()`)
+        signalArray.push(`${thisInterface.svInterfaceName()} ${key}()`)
       }
     })
     const IOString: string = `   ${IOArray.join(',\n   ')}`
@@ -3291,7 +3345,7 @@ ${bindingsArray.join(',\n')}
       try {
         const own = (views: Map<string, ViewScope>, keys: string[]): string[] => keys.filter(k => views.get(k) === scope)
         const decls = [
-          ...own(this.interfaceViews, Object.keys(this.interfaces)).map(k => `${this.interfaces[k].interfaceName()} ${k}()`),
+          ...own(this.interfaceViews, Object.keys(this.interfaces)).map(k => `${this.interfaces[k].svInterfaceName()} ${k}()`),
           ...own(this.signalViews, Object.keys(this.signals)).flatMap(k => declaration(k) ?? [])
         ]
         return [
@@ -3330,7 +3384,7 @@ ${bindingsArray.join(',\n')}
    (
 ${IOString}
    );
-${opt(this.formatParametersAsVerilogComment(this.params))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
+${opt(formatParametersAsVerilogComment(this.formatParametersForComment(this.params)))}${opt(this.formatPortContractsAsVerilogComment())}${opt(this.formatResetWaiversAsVerilogComment())}${opt(signalString)}
 ${opt(this.rootBody)}${opt(generatedBody)}${opt(viewText)}
 endmodule
 `

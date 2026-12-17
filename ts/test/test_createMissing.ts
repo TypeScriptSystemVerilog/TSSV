@@ -80,7 +80,7 @@ if (bind('Test 1: createMissing binds a port of a class that overrides interface
     `${String(bundle.role)} ${String(interfacesOf(gen).out.role)}`)
   const files = emittedFiles(top)
   check('Test 1: Top declares the bundle by the class\'s name, and the two share one interface file',
-    /^\s*PacketBus_d8\s+out\s*\(\s*\)\s*;/m.test(files.get('Top.sv') ?? '') &&
+    /^\s*PacketBus_d8_intf\s+out\s*\(\s*\)\s*;/m.test(files.get('Top.sv') ?? '') &&
       [...files.keys()].filter(f => f.startsWith('PacketBus')).join(' ') === 'PacketBus_d8.sv',
     [...files.keys()].join(' '))
 }

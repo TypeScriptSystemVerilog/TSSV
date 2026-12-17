@@ -187,7 +187,7 @@ That writes, to `build/rtl/`, the `APB_16_32` interface, `apb_adder.sv` as is in
 
 ```systemverilog
 module adder_top (
-    APB_16_32.inward apb
+    APB_16_32_intf.inward apb
 );
 
 
@@ -202,7 +202,7 @@ The wrapper module, as the test writes it to `sv-examples/IpXactComponent/dut/ad
 
 ```systemverilog
 module adderComponent (
-    APB_16_32.inward Init0
+    APB_16_32_intf.inward Init0
 );
 
   // ------------------------------------------------------------------

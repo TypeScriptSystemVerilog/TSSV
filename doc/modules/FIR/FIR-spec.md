@@ -46,9 +46,9 @@ The constructor throws, naming the parameter and the value, when:
 
 | Interface | Type | Role | Description |
 |---|---|---|---|
-| `s_axis` | `AXI4Stream_32_4_0_4` | inward (slave) | Input samples: `TDATA[inWidth-1:0]`, signed |
-| `m_axis` | `AXI4Stream_32_4_0_4` | outward (master) | Filtered output: `TDATA` sign-extended to 32 bits |
-| `regs` | `memory_bidi_32_32` | inward (slave) | The coefficient registers (Register Map below) |
+| `s_axis` | `AXI4Stream_32_4_0_4_intf` | inward (slave) | Input samples: `TDATA[inWidth-1:0]`, signed |
+| `m_axis` | `AXI4Stream_32_4_0_4_intf` | outward (master) | Filtered output: `TDATA` sign-extended to 32 bits |
+| `regs` | `memory_bidi_32_32_intf` | inward (slave) | The coefficient registers (Register Map below) |
 
 **`s_axis`:** FIR reads `TVALID` and `TDATA[inWidth-1:0]`, and drives `TREADY`. It ignores the bits of `TDATA` above `inWidth`, `TSTRB`, `TKEEP`, `TLAST`, `TID`, `TDEST` and `TWAKEUP`.
 

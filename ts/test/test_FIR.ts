@@ -102,7 +102,7 @@ function specAccumulatorWidth (p: FIR_Parameters): number {
 
 // The spec's IO tables: two plain ports, and three interface ports with their roles
 const SPEC_PORTS = 'clk rst_b'
-const SPEC_INTERFACES = 'm_axis:AXI4Stream_32_4_0_4.outward regs:memory_bidi_32_32.inward s_axis:AXI4Stream_32_4_0_4.inward'
+const SPEC_INTERFACES = 'm_axis:AXI4Stream_32_4_0_4_intf.outward regs:memory_bidi_32_32_intf.inward s_axis:AXI4Stream_32_4_0_4_intf.inward'
 
 const tbConfigs: string[] = []
 const configList: string[] = []
@@ -113,7 +113,7 @@ for (const c of CONFIGS) {
   const { IOs, interfaces, signals } = internals(fir)
   check(`${c.cfg}: ports match the spec`, Object.keys(IOs).sort().join(' ') === SPEC_PORTS, Object.keys(IOs).join(' '))
   const intfs = Object.entries(interfaces).filter(([, i]) => i.role !== undefined)
-    .map(([port, i]) => `${port}:${i.interfaceName()}.${String(i.role)}`).sort().join(' ')
+    .map(([port, i]) => `${port}:${i.svInterfaceName()}.${String(i.role)}`).sort().join(' ')
   check(`${c.cfg}: interface ports match the spec`, intfs === SPEC_INTERFACES, intfs)
   const accWidth = c.params.accumulatorWidth ?? specAccumulatorWidth(c.params)
   check(`${c.cfg}: sum_q is ${accWidth} bits`, signals.sum_q?.width === accWidth, `sum_q is ${signals.sum_q?.width} bits`)
@@ -129,8 +129,8 @@ for (const c of CONFIGS) {
     `\`${tbConfigs.length === 0 ? 'ifdef' : 'elsif'} CFG_${c.cfg}`,
     `  \`define CFG_NAME "${c.cfg}"`,
     `  \`define FIR_DUT ${fir.name}`,
-    `  \`define AXIS_IF ${interfaces.s_axis?.interfaceName() ?? ''}`,
-    `  \`define REGS_IF ${interfaces.regs?.interfaceName() ?? ''}`,
+    `  \`define AXIS_IF ${interfaces.s_axis?.svInterfaceName() ?? ''}`,
+    `  \`define REGS_IF ${interfaces.regs?.svInterfaceName() ?? ''}`,
     `  \`define NUM_TAPS ${p.numTaps}`,
     `  \`define IN_W ${p.inWidth}`,
     `  \`define OUT_W ${p.outWidth}`,
