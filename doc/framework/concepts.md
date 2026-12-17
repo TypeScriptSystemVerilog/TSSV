@@ -291,18 +291,21 @@ methods accept a plain string wherever they accept a `Sig`. They return `Sig`s s
 can be passed to the next call.
 
 To resolve a name, the core looks in `IOs` first, then in `signals`, then, for a name of the
-form `inst.SIG`, in the signals of the interface instance `inst`. A method that needs the
-signal throws if none of these has it.
+form `inst.SIG`, in the signals of the interface instance `inst`. A name that goes on through a
+signal of an interface's type (§4) is a member select, such as `word.head.kind` or
+`bus.word.head.kind`: it resolves to the field, with the field's width, and its type if it has one,
+so a builder sizes it as it sizes a signal. A method that needs the signal throws if none of these
+has it; for a member select that names no field, the message says why.
 
 The metadata lives in those tables, as the `IOSignal` (ports) and `Signal` (internal) entries:
 
 | Field | Meaning | Used by |
 |---|---|---|
-| `width` | Bit width; `undefined` means 1 | Declarations, binding checks, auto-sized results |
+| `width` | Bit width; `undefined` means 1. A signal of an interface's type takes its type's, and sets none | Declarations, binding checks, auto-sized results |
 | `isSigned` | Declared `signed` | Binding checks, arithmetic sign handling |
 | `isClock` | `'posedge'` or `'negedge'`; the edge flops on this clock use | `addRegister`, `addSequentialAlways` (both reject an unflagged clock) |
 | `isReset` | `'lowasync'`, `'highasync'`, `'lowsync'` or `'highsync'`; polarity, and whether the reset joins the sensitivity list | `addRegister`, `addSequentialAlways` (both reject an unflagged reset) |
-| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic` |
+| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'`; or a type of an interface's package (§4), such as `bus.types.word_t` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic`. `add*Always` and `addAssign` drive a typed signal as it is; `addMux` and `addRegister` refuse one as an output |
 | `isArray` | Unpacked array depth (a bigint); internal signals only | Declarations. A port can't be an array, and most methods refuse an array signal |
 | `value` | The constant of a `'const logic'` signal | `addConstSignal` |
 | `attributes` | SystemVerilog attributes, emitted in front of the declaration as `(* ram_style = "distributed" *)`. A string value is quoted, a number or bigint is bare, and `true` emits the name alone. Not supported on interface signals | Declarations of ports and internal signals |
@@ -418,8 +421,30 @@ this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`) // PacketBus
 
 `writeSystemVerilogFiles()` scans each module's SV, without its comments and strings, for
 `<package>::`. It throws if a package it writes is named by a module that neither has an instance
-of the interface nor declared the package with `usePackage()`. A package that the call doesn't
-write isn't checked; lint finds it.
+of the interface, uses one of its types on a port or signal (below), nor declared the package with
+`usePackage()`. A package that the call doesn't write isn't checked; lint finds it.
+
+### Typed signals and ports
+
+A port or signal of a module, or a signal of an interface, takes a type of an interface's package
+as its `type`. The interface object may be one the module has no instance of, made just for its
+types:
+
+```typescript
+const bus = new PacketBus({ dataWidth: 8 })                        // no addInterface(): no instance
+super({ name: 'PacketParse' }, {
+  word: { direction: 'input', type: bus.types.word_t },            // input PacketBus_d8::word_t word
+  kind_q: { direction: 'output', type: bus.types.kind_e }, ...
+})
+```
+
+- **The type sets the declaration and the width.** TSSV writes the type's full name, with no
+  range, and a typed signal that also sets `width` or `isSigned` throws when it is written.
+- **The module's file includes the type's package,** found through the type's link, with no
+  `usePackage()`. An interface's file includes the packages of its signals' types, as it does
+  those of its types' fields, so an interface can type its signals with another interface's types.
+- **A member select through a typed signal has the field's width** (§3).
+- **Binding checks the type** (§5).
 
 An interface's SV definition is written out the first time a module that has it as a **port**
 is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
@@ -482,6 +507,14 @@ Each binding, explicit or automatic, is checked:
 - **Type.** This checks the parent signal's `type`, with unset counting as `logic`. A child
   input can be driven by a signal of any type. A child output can't drive a `reg` or
   `const logic` signal. A child inout needs a signal declared with `type: 'wire'`.
+- **A type of an interface's package** (§4). If the port or the signal has one, both must have
+  the same type: their package and type names are equal, as an interface binding compares
+  `interfaceName()`. So `.word(bus.word)` binds a `PacketBus_d8::word_t` port to the bundle's
+  `word` of that type, even from another `PacketBus` object of the same parameters, and a member
+  select of the port's type binds too. A plain signal, a constant or a plain port of the same
+  width doesn't bind a typed one: `<port> type mismatch on <child>: ...`. The type sets both
+  widths, so the width and sign checks don't apply. `createMissing` declares the signal with the
+  port's type.
 
 ### Things `addSubmodule` doesn't check
 
@@ -567,9 +600,10 @@ last. It is the only way to emit SV.
 
 Each file starts with its file header, comment lines that trace it back to the code that built
 it (below). Then it sits inside an include guard, `DEF__<name>__` for what it defines. A module's
-file also includes the files of the interfaces it uses, ports, local bundles and packages it
-declares with `usePackage()` (§4), and of the modules it instantiates directly. An interface's
-file includes the files of the other interfaces whose types its types use:
+file also includes the files of the interfaces it uses, ports, local bundles, the packages of the
+types on its ports and signals, and packages it declares with `usePackage()` (§4), and of the
+modules it instantiates directly. An interface's file includes the files of the other interfaces
+whose types its types or its signals use:
 
 ```systemverilog
 // Generated by TSSV. Don't edit this file: change its generator and regenerate.

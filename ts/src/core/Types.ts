@@ -85,6 +85,14 @@ export interface FieldPosition {
   lsb: number
 }
 
+/** What {@link SVType.member} returns: the field a member select names, and where it is */
+export interface SelectedField {
+  /** the field, with its type or its width */
+  field: TypeField
+  /** its bit range, counted from bit 0 of the type the select starts from */
+  range: BitRange
+}
+
 /** A field's bits within its type, `[msb:lsb]` */
 export interface BitRange {
   /** the most significant bit */
@@ -201,13 +209,26 @@ export abstract class SVType {
    * that isn't a field
    */
   range (path: string): BitRange {
+    return this.member(path).range
+  }
+
+  /**
+   * The field that a member select names, such as `'head.kind'`, and its bit range within this
+   * type. A builder takes the width of a member select through a typed signal, such as
+   * `word.head.kind`, from it.
+   * @param path the field's name, or the names down to it, joined with `.`
+   * @returns the field, with its type or its width, and its range, `[msb:lsb]`, counted from bit 0
+   * of this type
+   * @throws as {@link SVType.range} does
+   */
+  member (path: string): SelectedField {
     const [name, ...rest] = path.split('.')
     const at = this.fieldAt(name)
     if (at === undefined) throw Error(`${this.name}: it has no field ${name}`)
-    if (rest.length === 0) return { msb: at.lsb + fieldWidth(at.field) - 1, lsb: at.lsb }
+    if (rest.length === 0) return { field: at.field, range: { msb: at.lsb + fieldWidth(at.field) - 1, lsb: at.lsb } }
     if (at.field.type === undefined) throw Error(`${this.name}: field ${name} is plain, so it has no field ${rest[0]}`)
-    const inner = at.field.type.range(rest.join('.'))
-    return { msb: at.lsb + inner.msb, lsb: at.lsb + inner.lsb }
+    const inner = at.field.type.member(rest.join('.'))
+    return { field: inner.field, range: { msb: at.lsb + inner.range.msb, lsb: at.lsb + inner.range.lsb } }
   }
 
   /**

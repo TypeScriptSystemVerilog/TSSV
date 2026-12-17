@@ -190,6 +190,33 @@ its range, `[msb:lsb]`, counted from bit 0 of this type
 `<type>: it has no field <name>`, or `<type>: field <name> is plain, ...`, for a name
 that isn't a field
 
+##### member()
+
+```ts
+member(path): SelectedField;
+```
+
+The field that a member select names, such as `'head.kind'`, and its bit range within this
+type. A builder takes the width of a member select through a typed signal, such as
+`word.head.kind`, from it.
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `path` | `string` | the field's name, or the names down to it, joined with `.` |
+
+###### Returns
+
+[`SelectedField`](#selectedfield)
+
+the field, with its type or its width, and its range, `[msb:lsb]`, counted from bit 0
+of this type
+
+###### Throws
+
+as [SVType.range](#range-1) does
+
 ##### packageName()
 
 ```ts
@@ -438,7 +465,38 @@ that isn't a field
 
 ###### Inherited from
 
-[`SVType`](#abstract-svtype).[`range`](#range)
+[`SVType`](#abstract-svtype).[`range`](#range-1)
+
+##### member()
+
+```ts
+member(path): SelectedField;
+```
+
+The field that a member select names, such as `'head.kind'`, and its bit range within this
+type. A builder takes the width of a member select through a typed signal, such as
+`word.head.kind`, from it.
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `path` | `string` | the field's name, or the names down to it, joined with `.` |
+
+###### Returns
+
+[`SelectedField`](#selectedfield)
+
+the field, with its type or its width, and its range, `[msb:lsb]`, counted from bit 0
+of this type
+
+###### Throws
+
+as [SVType.range](#range-1) does
+
+###### Inherited from
+
+[`SVType`](#abstract-svtype).[`member`](#member)
 
 ##### packageName()
 
@@ -777,7 +835,38 @@ that isn't a field
 
 ###### Inherited from
 
-[`SVType`](#abstract-svtype).[`range`](#range)
+[`SVType`](#abstract-svtype).[`range`](#range-1)
+
+##### member()
+
+```ts
+member(path): SelectedField;
+```
+
+The field that a member select names, such as `'head.kind'`, and its bit range within this
+type. A builder takes the width of a member select through a typed signal, such as
+`word.head.kind`, from it.
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `path` | `string` | the field's name, or the names down to it, joined with `.` |
+
+###### Returns
+
+[`SelectedField`](#selectedfield)
+
+the field, with its type or its width, and its range, `[msb:lsb]`, counted from bit 0
+of this type
+
+###### Throws
+
+as [SVType.range](#range-1) does
+
+###### Inherited from
+
+[`SVType`](#abstract-svtype).[`member`](#member)
 
 ##### packageName()
 
@@ -1169,7 +1258,38 @@ that isn't a field
 
 ###### Inherited from
 
-[`SVType`](#abstract-svtype).[`range`](#range)
+[`SVType`](#abstract-svtype).[`range`](#range-1)
+
+##### member()
+
+```ts
+member(path): SelectedField;
+```
+
+The field that a member select names, such as `'head.kind'`, and its bit range within this
+type. A builder takes the width of a member select through a typed signal, such as
+`word.head.kind`, from it.
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `path` | `string` | the field's name, or the names down to it, joined with `.` |
+
+###### Returns
+
+[`SelectedField`](#selectedfield)
+
+the field, with its type or its width, and its range, `[msb:lsb]`, counted from bit 0
+of this type
+
+###### Throws
+
+as [SVType.range](#range-1) does
+
+###### Inherited from
+
+[`SVType`](#abstract-svtype).[`member`](#member)
 
 ##### packageName()
 
@@ -1475,6 +1595,19 @@ A field of a struct or union, and where it sits
 | ------ | ------ | ------ |
 | <a id="field"></a> `field` | [`TypeField`](#typefield) | the field |
 | <a id="lsb"></a> `lsb` | `number` | its lowest bit in the struct or union |
+
+***
+
+### SelectedField
+
+What [SVType.member](#member) returns: the field a member select names, and where it is
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="field-1"></a> `field` | [`TypeField`](#typefield) | the field, with its type or its width |
+| <a id="range"></a> `range` | [`BitRange`](#bitrange) | its bit range, counted from bit 0 of the type the select starts from |
 
 ***
 

@@ -88,9 +88,15 @@ export type SVAttributes = Record<string, string | number | bigint | true>
  * signal parameters, shared by {@link Signal} and {@link IOSignal}
  */
 export interface baseSignal {
-  /** the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by {@link Module.addConstSignal} */
-  type?: 'wire' | 'reg' | 'const logic' | 'logic'
-  /** the width in bits; default 1. A width over 1 is declared `[width-1:0]` */
+  /**
+   * the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set
+   * by {@link Module.addConstSignal}. A type of an interface's package, such as
+   * `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the
+   * width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's
+   * file (types-and-blasted-ports spec §5.1)
+   */
+  type?: 'wire' | 'reg' | 'const logic' | 'logic' | SVType
+  /** the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's */
   width?: number
   /**
    * marks a clock and its active edge. {@link Module.addRegister} and
@@ -157,7 +163,38 @@ function declaredType (declName: string, type: baseSignal['type']): string {
     throw Error(`${declName}: a signal can't have type 'enum'; enum types come from an interface's types ` +
       '(TSSV epic #257)')
   }
+  if (type instanceof SVType) return type.qualifiedName()
   return type || 'logic'
+}
+
+/**
+ * A declaration's type, sign and range, as written before its name: `logic signed [7:0]`, or, for
+ * a signal typed with a type of an interface's package, the type's full name, such as
+ * `PacketBus_d8::word_t`, which sets the width
+ * @param declName the declared signal or port, as `<module or interface>.<name>`, for error messages
+ * @param sig the declaration
+ * @returns the text
+ * @throws `<declName>: it has type <type>, which sets its width and sign, so it takes no width or
+ * isSigned` for a typed signal that sets either; and as {@link declaredType} does
+ */
+function declaredTypeAndRange (declName: string, sig: baseSignal): string {
+  if (sig.type instanceof SVType && (sig.width !== undefined || sig.isSigned === true)) {
+    throw Error(`${declName}: it has type ${sig.type.qualifiedName()}, which sets its width and sign, so it takes no width or isSigned`)
+  }
+  const range = (sig.width ?? 0) > 1 ? ` [${Number(sig.width) - 1}:0]` : ''
+  return `${declaredType(declName, sig.type)}${sig.isSigned === true ? ' signed' : ''}${range}`
+}
+
+/**
+ * A signal's width in bits: its type's, if it has a type of an interface's package, else its
+ * `width`, default 1
+ * @param sig the signal; undefined counts as 1 bit
+ * @returns the width
+ */
+function sigWidth (sig: baseSignal | undefined): number {
+  if (sig === undefined) return 1
+  if (sig.type instanceof SVType) return sig.type.width
+  return Number(sig.width ?? 1)
 }
 
 /**
@@ -515,14 +552,15 @@ export class Interface {
   }
 
   /**
-   * The other interfaces whose packages this one's types use, each once: the files this
-   * interface's file includes, which come before it in the compile order
+   * The other interfaces whose packages this one's types and signals use, each once: the files
+   * this interface's file includes, which come before it in the compile order
    * @returns the interfaces, in the order their types are first used
    */
   packageDependencies (): Interface[] {
     const name = this.interfaceName()
     const deps: Interface[] = []
-    for (const t of typeClosure(Object.values(this.types))) {
+    const signalTypes = Object.values(this.signals).flatMap(sig => sig?.type instanceof SVType ? [sig.type] : [])
+    for (const t of typeClosure([...Object.values(this.types), ...signalTypes])) {
       const owner = t.owner
       if (owner instanceof Interface && t.packageName() !== name && !deps.some(d => d.interfaceName() === t.packageName())) deps.push(owner)
     }
@@ -538,6 +576,16 @@ export class Interface {
     const types = packageTypeNames(this.interfaceName(), Object.values(this.types))
     return new Set([...packageConstants(this).map(c => c.name), ...types.keys()])
   }
+}
+
+/**
+ * The interface whose package declares `type`, which a signal or port `where` has
+ * @throws `<where>: type <name> belongs to no interface: ...` if no interface's `types` holds it
+ */
+function typeOwner (type: SVType, where: string): Interface {
+  const owner = type.owner
+  if (!(owner instanceof Interface)) throw Error(`${where}: type ${type.name} belongs to no interface: add it to an interface's types`)
+  return owner
 }
 
 // Each interface object's types. They are kept outside the class, because a private field makes
@@ -833,12 +881,7 @@ ${contents}endpackage
       if (Object.keys(thisSignal.attributes ?? {}).length > 0) {
         throw Error(`${intf.name}.${key}: attributes are not supported on interface signals`)
       }
-      let rangeString = ''
-      const signString = (thisSignal.isSigned) ? ' signed' : ''
-      if ((thisSignal.width || 0) > 1) {
-        rangeString = `[${Number(thisSignal.width) - 1}:0]`
-      }
-      signalArray.push(`${declaredType(`${intf.name}.${key}`, thisSignal.type)}${signString} ${rangeString} ${key}`)
+      signalArray.push(`${declaredTypeAndRange(`${intf.name}.${key}`, thisSignal)} ${key}`)
     }
   })
   const signalString: string = `   ${signalArray.join(';\n   ')}`
@@ -1353,7 +1396,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    */
   ports (): ModulePorts {
     const plain = Object.entries(this.IOs).map(([name, io]) =>
-      ({ name, direction: io.direction, width: Number(io.width ?? 1), isSigned: io.isSigned === true }))
+      ({ name, direction: io.direction, width: sigWidth(io), isSigned: io.isSigned === true }))
     const interfaces: ModulePorts['interfaces'] = []
     for (const [port, intf] of Object.entries(this.interfaces)) {
       if (intf.role === undefined) continue // a local bundle, not a port
@@ -1363,7 +1406,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         port,
         type: intf.svInterfaceName(),
         signals: Object.entries(modport).map(([name, direction]) =>
-          ({ name, direction, width: Number(intf.signals[name]?.width ?? 1), isSigned: intf.signals[name]?.isSigned === true }))
+          ({ name, direction, width: sigWidth(intf.signals[name]), isSigned: intf.signals[name]?.isSigned === true }))
       })
     }
     return { plain, interfaces }
@@ -1374,7 +1417,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * that reads a signal by hierarchical reference, and so needs a net of its width.
    * @param path the signal's name, after the instance names that lead to it: `chk.err_got` is
    * signal `err_got` of submodule `chk`
-   * @returns the width in bits
+   * @returns the width in bits: a typed signal's is its type's
    * @throws `<module>: <path>: <parent> has no submodule <instance>` or `<module>: <path>: <parent>
    * has no signal or port <name>` for a path that leads nowhere, and `<module>: <path> is an array`
    * @group Signals and ports
@@ -1392,7 +1435,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     const signal = at.IOs[name] ?? at.signals[name]
     if (signal === undefined) throw Error(`${this.name}: ${path}: ${at.name} has no signal or port ${name}`)
     if (signal.isArray !== undefined) throw Error(`${this.name}: ${path} is an array`)
-    return Number(signal.width ?? 1)
+    return sigWidth(signal)
   }
 
   /**
@@ -1565,6 +1608,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           } else if (createMissing) {
             const thisIO = submodule.IOs[thisPort]
             this.addSignal(thisPort, {
+              type: thisIO.type instanceof SVType ? thisIO.type : undefined,
               width: thisIO.width,
               isSigned: thisIO.isSigned,
               isClock: thisIO.isClock,
@@ -1606,10 +1650,22 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (thisPort) {
         let thisBinding = bindings[port]
         if (typeof thisBinding === 'bigint') {
-          thisBinding = this.addConstSignal(undefined, thisBinding, (thisBinding < 0n), thisPort.width)
+          thisBinding = this.addConstSignal(undefined, thisBinding, (thisBinding < 0n), thisPort.type instanceof SVType ? sigWidth(thisPort) : thisPort.width)
           bindings[port] = thisBinding
         }
         const thisSig = this.findSignal(thisBinding, true, this.addSubmodule, true)
+        if (thisPort.type instanceof SVType || thisSig.type instanceof SVType) {
+          // A typed port binds only a signal of the same type, and a typed signal only a port of
+          // it: their package and type names are equal, as an interface binding compares
+          // interfaceName() below (types-and-blasted-ports spec §5.1). The type sets both widths
+          const describe = (sig: baseSignal): string => sig.type instanceof SVType ? `of type ${sig.type.qualifiedName()}` : `a plain ${sigWidth(sig)}-bit signal`
+          if (describe(thisPort) !== describe(thisSig)) {
+            throw Error(`${port} type mismatch on ${submodule.name}: the port is ${describe(thisPort)}, and ${thisBinding.toString()}, bound to it, is ${describe(thisSig)}`)
+          }
+          // a typed signal is a variable, which binds as a logic does
+          if (!(this.bindingRules[thisPort.direction].includes('logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
+          continue
+        }
         if (thisSig.isSigned && (thisPort.isSigned !== true)) {
           throw Error(`Error: signed signals can only be connected to signed ports, port: ${port.toString()}, signal: ${thisBinding.toString()}}`)
         }
@@ -1917,6 +1973,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           }
         }
       }
+      const selected = sigParts.length > 1 ? this.memberSelect(sigParts, callerName) : undefined
+      if (selected !== undefined && typeof selected !== 'string') return selected
 
       if (throwOnFalse) {
         let errString = ''
@@ -1925,7 +1983,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         } else if (caller !== null) {
           errString = `${caller.toString()}: ${sig.toString()} signal not found`
         }
-        throw Error(errString)
+        throw Error(selected === undefined ? errString : `${errString}: ${selected}`)
       }
     }
 
@@ -1939,6 +1997,35 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       throw Error(errString)
     }
     return thisSig
+  }
+
+  /**
+   * A member select through a signal of an interface's type: `<signal>.<field>...`, through a port
+   * or signal of the module, or `<interface>.<signal>.<field>...`, through a signal of one of its
+   * interfaces, as `word.head.kind` or `bus.word.head.kind` (types-and-blasted-ports spec §5.1).
+   * @param parts the name, split at its dots
+   * @param callerName the builder that looks it up, for the view check's message
+   * @returns the field as a signal: its type if it has one, else its width and sign; or why the
+   * name, which goes through a typed signal, names no field; or undefined if it goes through none
+   */
+  private memberSelect (parts: string[], callerName: string | undefined): Signal | string | undefined {
+    let base: Signal | IOSignal | undefined = this.IOs[parts[0]] ?? this.signals[parts[0]]
+    let path = parts.slice(1)
+    if (base !== undefined) {
+      if (this.IOs[parts[0]] === undefined) this.checkVisible(`signal ${parts[0]}`, this.signalViews.get(parts[0]), callerName)
+    } else if (parts.length > 2 && this.interfaces[parts[0]]?.signals[parts[1]] !== undefined) {
+      base = this.interfaces[parts[0]].signals[parts[1]]
+      path = parts.slice(2)
+      this.checkVisible(`interface ${parts[0]}`, this.interfaceViews.get(parts[0]), callerName)
+    }
+    if (base === undefined || !(base.type instanceof SVType)) return undefined
+    if (base.isArray !== undefined) return 'a member select through an array is not supported'
+    try {
+      const { field } = base.type.member(path.join('.'))
+      return field.type !== undefined ? { type: field.type } : { width: field.width ?? 1, isSigned: field.isSigned }
+    } catch (e) {
+      return (e as Error).message
+    }
   }
 
   /**
@@ -2021,9 +2108,10 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (io.q === undefined) {
         qName = `${io.d.toString()}_q`
         if (this.signals[qName] || this.IOs[qName]) throw this.duplicateName(`${qName} signal already exists`, this.signalViews.get(qName))
-        // q describes a different net from d, so it doesn't inherit d's attributes
+        // q describes a different net from d, so it doesn't inherit d's attributes. It is a plain
+        // logic, of a typed d's width too
         const { attributes: _dAttributes, ...dDef } = dSig
-        this.signals[qName] = { ...dDef, type: 'logic' }
+        this.signals[qName] = dSig.type instanceof SVType ? { ...dDef, type: 'logic', width: dSig.type.width } : { ...dDef, type: 'logic' }
         this.tagSignal(qName)
       }
     }
@@ -2038,7 +2126,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${io.q.toString()} is unsupported signal type ${qSig.type}`)
+          throw Error(`${io.q.toString()} is unsupported signal type ${declaredType(io.q.toString(), qSig.type)}`)
       }
       qName = io.q
     }
@@ -2222,8 +2310,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (!['rp', 'rm', 'rz', 'rn', 'rna'].includes(roundMode)) throw Error('roundMode not found')
     const inName = io.in.toString()
     const outName = io.out.toString()
-    const inWidth = Number(inSig.width ?? 1)
-    const outWidth = Number(outSig.width ?? 1)
+    const inWidth = sigWidth(inSig)
+    const outWidth = sigWidth(outSig)
     const signed = inSig.isSigned === true
     const shr = signed ? '>>>' : '>>' // WIDTH-5
     const shl = signed ? '<<<' : '<<'
@@ -2245,7 +2333,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       const rShiftSig = this.findSignal(io.rShift, true, this.addRound, true)
       if (rShiftSig.isSigned) throw Error(`right shift signal ${io.rShift.toString()} must be unsigned`)
       shift = io.rShift.toString()
-      shiftWidth = Number(rShiftSig.width ?? 1)
+      shiftWidth = sigWidth(rShiftSig)
     }
 
     if (roundMode === 'rm' || (roundMode === 'rz' && !signed)) {
@@ -2333,8 +2421,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (inSig.isSigned !== outSig.isSigned) throw Error(`sign mode must match ${io.in.toString()}, ${io.out.toString()}`)
     const inName = io.in.toString()
     const outName = io.out.toString()
-    const inWidth = Number(inSig.width ?? 1)
-    const outWidth = Number(outSig.width ?? 1)
+    const inWidth = sigWidth(inSig)
+    const outWidth = sigWidth(outSig)
     // in at out's width: extended (WIDTH-3) or truncated (WIDTH-7)
     const fit = inWidth === outWidth ? inName : `${outWidth}'(${inName})`
     let expr: string
@@ -2382,12 +2470,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * @param io.reset the reset; it must carry `isReset`. An asynchronous one joins the event
    * control on its active edge; a synchronous one doesn't, and the body tests it
    * @param io.outputs the signals the block assigns: each must exist, and one that is a `wire` or
-   * untyped becomes `logic`
+   * untyped becomes `logic`. One of an interface's type keeps it
    * @param body the block's statements, usually `begin : <name> ... end`. If it holds
    * `always_ff`, the builder adds no header, and the body's must name the clock edge and the
    * reset edge
    * @throws `<output> signal not found in addSequentialAlways()` for an output the module doesn't have
-   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+   * `wire`, untyped or of an interface's type
    * @throws `<signal> signal not found in addRegister()` for a `clk` or `reset` the module doesn't
    * have (the message names `addRegister`), or `<signal> array signal used as normal signal in addRegister()`
    * @throws `<clk> is not a clock signal` or `<reset> is not a reset signal` for a `clk` without
@@ -2412,6 +2501,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addSequentialAlways)
+      if (thisSig.type instanceof SVType) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -2461,11 +2551,12 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * @param io.inputs the sensitivity list, each of which must exist: the header is then
    * `always @( <a> or <b> ... )`. Without it, `always_comb`, which needs none
    * @param io.outputs the signals the block assigns: each must exist, and one that is a `wire` or
-   * untyped becomes `logic`
+   * untyped becomes `logic`. One of an interface's type keeps it
    * @param body the block's statements, usually `begin : <name> ... end`. If it holds `always`,
    * the builder adds no header; the body's must then be `always @( ... )` over `inputs`
    * @throws `<signal> signal not found in addCombAlways()` for an input or output the module doesn't have
-   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+   * `wire`, untyped or of an interface's type
    * @throws `Sensitivity mismatch: <list> : <body>` if the body has its own header and it doesn't
    * hold `@( <inputs> )`, or there are no `inputs`
    * @example An AND gate in an always_comb block
@@ -2485,6 +2576,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addCombAlways)
+      if (thisSig.type instanceof SVType) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -2520,11 +2612,12 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * @param io.inputs the sensitivity list, each of which must exist: the header is then
    * `always @( <a> or <b> ... )`. Without it, `always_latch`
    * @param io.outputs the signals the block assigns: each must exist, and one that is a `wire` or
-   * untyped becomes `logic`
+   * untyped becomes `logic`. One of an interface's type keeps it
    * @param body the block's statements, usually `begin : <name> ... end`. If it holds `always`,
    * the builder adds no header; the body's must then be `always @( ... )` over `inputs`
    * @throws `<signal> signal not found in addLatchAlways()` for an input or output the module doesn't have
-   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+   * @throws `<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+   * `wire`, untyped or of an interface's type
    * @throws `Sensitivity mismatch: <list> : <body>` if the body has its own header and it doesn't
    * hold `@( <inputs> )`, or there are no `inputs`
    * @example A transparent-high latch
@@ -2544,6 +2637,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   ): void {
     for (const output of io.outputs) {
       const thisSig = this.findSignal(output, true, this.addLatchAlways)
+      if (thisSig.type instanceof SVType) continue // a typed signal is already a variable
       switch (thisSig.type) {
         case undefined:
         case 'wire':
@@ -2606,7 +2700,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         return { expr: '', literal: x, width, signed: x < 0n, auto }
       }
       const sig = this.findSignal(x, true, this.addOperation, true)
-      return { expr: x.toString(), width: Number(sig.width ?? 1), signed: sig.isSigned === true, auto: x.toString() }
+      return { expr: x.toString(), width: sigWidth(sig), signed: sig.isSigned === true, auto: x.toString() }
     }
     const a = operand(io.a)
     const b = operand(io.b)
@@ -2624,7 +2718,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         resultSig.isSigned = signed
       }
       if (signed && (!(resultSig.isSigned))) throw Error(`${io.result.toString()} must be signed`)
-      width = Number(resultSig.width ?? 1)
+      width = sigWidth(resultSig)
       if (width < naturalWidth) console.warn(`${io.result.toString()} truncated output`)
       result = io.result
     } else {
@@ -2815,7 +2909,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * add a SystemVerilog continuous assign statement: `assign <out> = <in>;`
      * @param io expression that is the right hand side of the assigment
      * @param io.in the right-hand side, written as given; the core doesn't parse it
-     * @param io.out the left-hand side, an existing `wire`, `logic` or untyped signal or port
+     * @param io.out the left-hand side, an existing `wire`, `logic` or untyped signal or port, one
+     * of an interface's type, or a member select through one, such as `out.word` or `word.head.kind`
      * @returns signal that is the left hand side of the assignment
      * @throws `<out> signal not found in addAssign()` for an `out` the module doesn't have, or
      * `<out> array signal used as normal signal in addAssign()` for an array
@@ -2830,7 +2925,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      */
   addAssign (io: { in: Expr, out: string | Sig }): Sig {
     const outSig = this.findSignal(io.out, true, this.addAssign, true)
-    if (outSig.type && (!(outSig.type === 'wire' || outSig.type === 'logic'))) {
+    if (outSig.type && !(outSig.type instanceof SVType) && (!(outSig.type === 'wire' || outSig.type === 'logic'))) {
       throw Error(`${io.out.toString()} signal must be either wire or logic in assign statement`)
     }
     this.body += `  assign ${io.out.toString()} = ${io.in.toString()};\n`
@@ -2871,8 +2966,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     let selString = io.sel.toString()
     if ((typeof io.sel === 'string') || (io.sel.type === 'Sig')) {
       const selSig = this.findSignal(io.sel, true, this.addMux, true)
-      if ((selSig.width || 1) < selWidth) throw Error(`${io.sel.toString()} signal does not have enough bits as Mux select, select signal width: ${selSig.width} is less than select width ${selWidth}`)
-      if ((selSig.width || 1) > selWidth) {
+      if (sigWidth(selSig) < selWidth) throw Error(`${io.sel.toString()} signal does not have enough bits as Mux select, select signal width: ${selSig.width} is less than select width ${selWidth}`)
+      if (sigWidth(selSig) > selWidth) {
         selString = `${io.sel.toString()}[${selWidth - 1}:0]`
       }
     }
@@ -2886,13 +2981,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       case 'logic':
         break
       default:
-        throw Error(`${io.out.toString()} is unsupported signal type ${outSig.type}`)
+        throw Error(`${io.out.toString()} is unsupported signal type ${declaredType(io.out.toString(), outSig.type)}`)
     }
     let defaultString = `{${outSig.width}{1'bx}}`
     if (io.default) {
       defaultString = io.default.toString()
     }
-    const outWidth = Number(outSig.width ?? 1)
+    const outWidth = sigWidth(outSig)
     let caseAssignments = ''
     let selIndex = 0
     for (const input of io.in) {
@@ -2901,7 +2996,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       // An Expr input's width isn't known, so it's used as given.
       if ((typeof input === 'string') || (input.type === 'Sig')) {
         const inSig = this.findSignal(input, false)
-        const inWidth = Number(inSig?.width ?? 1)
+        const inWidth = sigWidth(inSig)
         if (inSig !== undefined && inWidth > outWidth) {
           throw Error(`addMux: input ${input.toString()} is ${inWidth} bits, wider than ${io.out.toString()} (${outWidth} bits)`)
         }
@@ -3370,10 +3465,13 @@ ${caseAssignments}
           else conditional.set(file, [...(conditional.get(file) ?? []), scope.path()])
         }
       }
-      // The files of the packages the module uses: its interfaces', then those it declares
+      // The files of the packages the module uses: its interfaces', then those of the types on its
+      // ports and signals, found through each type's link, then those it declares
       const interfaceFiles: string[] = []
       const packages: Array<[Interface, string]> = [
         ...Object.entries(m.interfaces).map(([inst, intf]): [Interface, string] => [intf, `${where}.${inst}`]),
+        ...Object.entries({ ...m.IOs, ...m.signals }).flatMap(([sig, def]): Array<[Interface, string]> =>
+          def?.type instanceof SVType ? [[typeOwner(def.type, `${m.name}.${sig}`), `${where}.${sig}`]] : []),
         ...m.usedPackages.map((intf): [Interface, string] => [intf, `${where}.usePackage(${intf.interfaceName()})`])
       ]
       for (const [intf, at] of packages) {
@@ -3425,7 +3523,8 @@ ${caseAssignments}
     // Generate everything before writing anything, so a failure leaves no partial output
     const files = units.map(u => ({ path: join(outDir, u.file), sv: u.contents() }))
     // A module's text may name a package this run writes only if the module has an instance of
-    // its interface or declares it with usePackage() (types-and-blasted-ports spec §5.2). The scan
+    // its interface, uses one of its types on a port or signal, or declares it with usePackage()
+    // (types-and-blasted-ports spec §5.2). The scan
     // skips comments and strings, and sees only the packages this run writes
     const written = new Set(units.filter(u => u.kind === 'interface').map(u => u.name))
     files.forEach(({ sv }, i) => {
@@ -3435,7 +3534,8 @@ ${caseAssignments}
       for (const [, pkg] of code.matchAll(/(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_$]*)\s*::/g)) {
         if (written.has(pkg) && allowedPackages.get(u.name)?.has(pkg) !== true) {
           throw Error(`writeSystemVerilogFiles: module ${u.name} names package ${pkg}, but neither has an instance of its ` +
-            'interface nor declares it with usePackage(), so its file doesn\'t include the package (types-and-blasted-ports spec §5.2)')
+            'interface, uses one of its types on a port or signal, nor declares it with usePackage(), so its file doesn\'t ' +
+            'include the package (types-and-blasted-ports spec §5.2)')
         }
       }
     })
@@ -3446,8 +3546,12 @@ ${caseAssignments}
       ? []
       : nullViews.map(m => {
         // The stub includes the files of its interface ports, which are in outDir, as the module's own file
-        // does. A port's type is the SV interface, `<name>_intf`, and its file is named after the package
-        const includes = [...new Set(Object.values(m.interfaces).filter(i => i.role !== undefined).map(i => `${i.interfaceName()}.sv`))]
+        // does. A port's type is the SV interface, `<name>_intf`, and its file is named after the package.
+        // It includes the package of each type on a plain port too
+        const includes = [...new Set([
+          ...Object.values(m.interfaces).filter(i => i.role !== undefined).map(i => `${i.interfaceName()}.sv`),
+          ...Object.entries(m.IOs).flatMap(([port, io]) => io.type instanceof SVType ? [`${typeOwner(io.type, `${m.name}.${port}`).interfaceName()}.sv`] : [])
+        ])]
         return { path: join(nullViewDir, `${m.name}.sv`), sv: guardSVFile(m.name, includes, m.applyFormatter(m.nullViewSystemVerilog()), generatedHeader(m.name, m.origin)) }
       })
     mkdirSync(outDir, { recursive: true })
@@ -3470,8 +3574,7 @@ ${caseAssignments}
     const header = plain.map(({ name }) => {
       const io = this.IOs[name]
       if (io.isArray) throw Error(`${name}: Array IOs not supported`)
-      const range = (io.width ?? 0) > 1 ? `[${Number(io.width) - 1}:0]` : ''
-      return `${io.direction} ${declaredType(`${this.name}.${name}`, io.type)}${io.isSigned ? ' signed' : ''} ${range} ${name}`
+      return `${io.direction} ${declaredTypeAndRange(`${this.name}.${name}`, io)} ${name}`
     })
     for (const { port, type } of interfaces) header.push(`${type}.${this.interfaces[port].role} ${port}`)
     // Every port signal, by the name the stub uses for it: `<port>` or `<port>.<signal>`
@@ -3535,13 +3638,8 @@ endmodule
     const IOArray: string[] = []
     const signalArray: string[] = []
     Object.keys(this.IOs).forEach((key) => {
-      let rangeString = ''
-      const signString = (this.IOs[key].isSigned) ? ' signed' : ''
       if (this.IOs[key].isArray) throw Error(`${key}: Array IOs not supported`)
-      if ((this.IOs[key].width || 0) > 1) {
-        rangeString = `[${Number(this.IOs[key].width) - 1}:0]`
-      }
-      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${declaredType(`${this.name}.${key}`, this.IOs[key].type)}${signString} ${rangeString} ${key}`)
+      IOArray.push(`${attributePrefix(`${this.name}.${key}`, this.IOs[key].attributes)}${this.IOs[key].direction} ${declaredTypeAndRange(`${this.name}.${key}`, this.IOs[key])} ${key}`)
     })
     Object.keys(this.interfaces).forEach((key) => {
       const thisInterface = this.interfaces[key]
@@ -3575,13 +3673,8 @@ endmodule
     const declaration = (key: string): string | undefined => {
       const thisSignal = this.signals[key]
       if (thisSignal) {
-        let rangeString = ''
         let arrayString = ''
         let valueString = ''
-        const signString = (thisSignal.isSigned) ? ' signed' : ''
-        if ((thisSignal.width || 0) > 1) {
-          rangeString = `[${Number(thisSignal.width) - 1}:0]`
-        }
         if (thisSignal.isArray && ((thisSignal.isArray || 0) > 1)) {
           arrayString = ` [0:${(thisSignal.isArray || 0n) - 1n}]`
         }
@@ -3595,7 +3688,7 @@ endmodule
             valueString = ` = ${value.toString()}`
           }
         }
-        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${declaredType(`${this.name}.${key}`, thisSignal.type)}${signString} ${rangeString} ${key}${arrayString}${valueString}`
+        return `${attributePrefix(`${this.name}.${key}`, thisSignal.attributes)}${declaredTypeAndRange(`${this.name}.${key}`, thisSignal)} ${key}${arrayString}${valueString}`
       }
       return undefined
     }

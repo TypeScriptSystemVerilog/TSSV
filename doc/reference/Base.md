@@ -260,8 +260,8 @@ the SV interface's name, e.g. `memory_bidi_32_32_intf`
 packageDependencies(): Interface[];
 ```
 
-The other interfaces whose packages this one's types use, each once: the files this
-interface's file includes, which come before it in the compile order
+The other interfaces whose packages this one's types and signals use, each once: the files
+this interface's file includes, which come before it in the compile order
 
 ###### Returns
 
@@ -475,7 +475,7 @@ that reads a signal by hierarchical reference, and so needs a net of its width.
 
 `number`
 
-the width in bits
+the width in bits: a typed signal's is its type's
 
 ###### Throws
 
@@ -1004,7 +1004,7 @@ block in the module: COMB-2 and COMB-3 apply to this one.
 | ------ | ------ | ------ |
 | `io` | \{ `inputs?`: (`string` \| [`Sig`](#sig))[]; `outputs`: (`string` \| [`Sig`](#sig))[]; \} | the signals the block assigns, which become `logic`; `inputs` gives a sensitivity list instead of `always_comb` |
 | `io.inputs?` | (`string` \| [`Sig`](#sig))[] | the sensitivity list, each of which must exist: the header is then `always @( <a> or <b> ... )`. Without it, `always_comb`, which needs none |
-| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic` |
+| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic`. One of an interface's type keeps it |
 | `body` | `string` | the block's statements, usually `begin : <name> ... end`. If it holds `always`, the builder adds no header; the body's must then be `always @( ... )` over `inputs` |
 
 ###### Returns
@@ -1017,7 +1017,8 @@ block in the module: COMB-2 and COMB-3 apply to this one.
 
 ###### Throws
 
-`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+`wire`, untyped or of an interface's type
 
 ###### Throws
 
@@ -1073,7 +1074,7 @@ add a SystemVerilog continuous assign statement: `assign <out> = <in>;`
 | ------ | ------ | ------ |
 | `io` | \{ `in`: [`Expr`](#expr); `out`: `string` \| [`Sig`](#sig); \} | expression that is the right hand side of the assigment |
 | `io.in` | [`Expr`](#expr) | the right-hand side, written as given; the core doesn't parse it |
-| `io.out` | `string` \| [`Sig`](#sig) | the left-hand side, an existing `wire`, `logic` or untyped signal or port |
+| `io.out` | `string` \| [`Sig`](#sig) | the left-hand side, an existing `wire`, `logic` or untyped signal or port, one of an interface's type, or a member select through one, such as `out.word` or `word.head.kind` |
 
 ###### Returns
 
@@ -1222,7 +1223,7 @@ block in the module: COMB-2, SEQ-1, SEQ-4, SEQ-5, SEQ-6 and RST-2 apply to this 
 | `io` | \{ `clk`: `string` \| [`Sig`](#sig); `reset?`: `string` \| [`Sig`](#sig); `outputs`: (`string` \| [`Sig`](#sig))[]; \} | the block's clock, its reset if it has one, and the signals it assigns, which become `logic` |
 | `io.clk` | `string` \| [`Sig`](#sig) | the clock; it must carry `isClock`, whose edge the header uses |
 | `io.reset?` | `string` \| [`Sig`](#sig) | the reset; it must carry `isReset`. An asynchronous one joins the event control on its active edge; a synchronous one doesn't, and the body tests it |
-| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic` |
+| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic`. One of an interface's type keeps it |
 | `body` | `string` | the block's statements, usually `begin : <name> ... end`. If it holds `always_ff`, the builder adds no header, and the body's must name the clock edge and the reset edge |
 
 ###### Returns
@@ -1235,7 +1236,8 @@ block in the module: COMB-2, SEQ-1, SEQ-4, SEQ-5, SEQ-6 and RST-2 apply to this 
 
 ###### Throws
 
-`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+`wire`, untyped or of an interface's type
 
 ###### Throws
 
@@ -1306,7 +1308,7 @@ block in the module: COMB-2 applies to this one.
 | ------ | ------ | ------ |
 | `io` | \{ `inputs?`: (`string` \| [`Sig`](#sig))[]; `outputs`: (`string` \| [`Sig`](#sig))[]; \} | the signals the block assigns, which become `logic`; `inputs` gives a sensitivity list instead of `always_latch` |
 | `io.inputs?` | (`string` \| [`Sig`](#sig))[] | the sensitivity list, each of which must exist: the header is then `always @( <a> or <b> ... )`. Without it, `always_latch` |
-| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic` |
+| `io.outputs` | (`string` \| [`Sig`](#sig))[] | the signals the block assigns: each must exist, and one that is a `wire` or untyped becomes `logic`. One of an interface's type keeps it |
 | `body` | `string` | the block's statements, usually `begin : <name> ... end`. If it holds `always`, the builder adds no header; the body's must then be `always @( ... )` over `inputs` |
 
 ###### Returns
@@ -1319,7 +1321,8 @@ block in the module: COMB-2 applies to this one.
 
 ###### Throws
 
-`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`, `wire` or untyped
+`<output> is unsupported signal type <type>` for an output that isn't `logic`, `reg`,
+`wire`, untyped or of an interface's type
 
 ###### Throws
 
@@ -3349,8 +3352,8 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="type"></a> `type?` | `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) |
-| <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` |
+| <a id="type"></a> `type?` | \| `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) |
+| <a id="width"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
 | <a id="issigned"></a> `isSigned?` | `boolean` | declares the signal `signed` |
@@ -3372,8 +3375,8 @@ defines an IO signal (a.k.a port of the the TSSV module)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-1"></a> `type?` | `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width) |
+| <a id="type-1"></a> `type?` | \| `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-1"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |
@@ -3408,8 +3411,8 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-4"></a> `type?` | `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal) | [`baseSignal`](#basesignal).[`type`](#type) |
-| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]` | [`baseSignal`](#basesignal).[`width`](#width) |
+| <a id="type-4"></a> `type?` | \| `"const logic"` \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
 | <a id="issigned-2"></a> `isSigned?` | `boolean` | declares the signal `signed` | [`baseSignal`](#basesignal).[`isSigned`](#issigned) |

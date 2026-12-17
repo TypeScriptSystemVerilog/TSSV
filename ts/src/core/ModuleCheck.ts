@@ -26,8 +26,11 @@ export interface ResetWaiver {
 export interface ModuleTable {
   /** the module's name, for error messages */
   name: string
-  /** its ports and signals */
-  signals: Record<string, { direction?: string, type?: string, isReset?: ResetKind }>
+  /**
+   * its ports and signals. Of a `type`, the checks read only whether it is `'const logic'`; a
+   * signal of an interface's type has an object there
+   */
+  signals: Record<string, { direction?: string, type?: string | object, isReset?: ResetKind }>
   /** its interfaces, ports and instances both */
   interfaces: string[]
   /** each submodule port that is a reset (`isReset`), and what the module binds to it */

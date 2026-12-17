@@ -219,15 +219,14 @@ class Consts extends Interface {
   }
 }
 
-// Names the constants and an enum member in its text. The spec's ConstsUse has a Consts_d8::mode_e
-// port, which needs typed ports (#263); this one's mode is plain, and the text casts it
+// Names the constants and an enum member in its text, and has a port of the package's enum type
 class ConstsUse extends Module {
   static takesName = true
   constructor () {
     const consts = new Consts()
     super({ name: 'ConstsUse' }, {
       d: { direction: 'input', width: 8 },
-      mode: { direction: 'input', width: consts.types.mode_e.width },
+      mode: { direction: 'input', type: consts.types.mode_e },
       q: { direction: 'output', width: 8 },
       hit: { direction: 'output' },
       s: { direction: 'output', width: 64 }
@@ -237,7 +236,7 @@ class ConstsUse extends Module {
     this.addBody(`
   assign masked = ${p.ref('bypass')} ? d : '0;
   assign q      = masked;
-  assign hit    = (${p.ref('mode_e')}'(mode) == ${p.ref('WRITE')}) && (${p.ref('depth')} > 2);
+  assign hit    = (mode == ${p.ref('WRITE')}) && (${p.ref('depth')} > 2);
   assign s      = ${p.ref('seed')};`)
   }
 }
@@ -413,6 +412,8 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   samePackage('Test 4: Consts_d8', text('constants', 'Consts_d8'), `${EXAMPLES}/constants/Consts_d8.sv`, 'Consts_d8', seed)
   samePackage('Test 4: ConstsStr', text('constants', 'ConstsStr'), `${EXAMPLES}/constants/ConstsStr.sv`, 'ConstsStr')
   samePackage('Test 4: ConstsArr', text('constants', 'ConstsArr'), `${EXAMPLES}/constants/ConstsArr.sv`, 'ConstsArr')
+  check('Test 4: ConstsUse\'s mode port has the package\'s enum type, as the hand-written file\'s does',
+    /input\s+Consts_d8::mode_e\s+mode\b/.test(text('constants', 'ConstsUse')))
   check('Test 4: ModConsts writes its numbers and boolean, not its string',
     text('constants', 'ModConsts').includes("localparam bit bypass = 1'b0;") && !/localparam[^;]*macroConfig/.test(text('constants', 'ModConsts')))
 }
@@ -449,7 +450,7 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   const undeclared = new Module({ name: 'Undeclared' }, { y: { direction: 'output' } })
   undeclared.addBody('  assign y = Consts_d8::bypass;')
   throws('Test 6: a module that names a package the run writes, without declaring it, throws', () => emittedFiles(withChild(undeclared)),
-    /module Undeclared names package Consts_d8, but neither has an instance of its interface nor declares it with usePackage\(\)/)
+    /module Undeclared names package Consts_d8, but neither has an instance of its interface, uses one of its types on a port or signal, nor declares it with usePackage\(\)/)
   const commented = new Module({ name: 'Commented' }, { y: { direction: 'output' } })
   commented.addBody('  // Consts_d8::bypass is not named here\n  /* nor Consts_d8::depth */\n  assign y = 1\'b0;')
   check('Test 6: a package named only in a comment passes', thrown(() => emittedFiles(withChild(commented))) === '')
