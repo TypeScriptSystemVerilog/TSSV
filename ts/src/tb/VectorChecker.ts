@@ -116,7 +116,7 @@ export class VectorChecker extends TSSV.Module {
       memBindings[lane.port] = `expect_${lane.port}`
     }
     this.addSignal('care', { width: lanes.length })
-    this.addSubmodule('pattern', new PatternMemory({ layout, depth, mode, file }), memBindings, false)
+    this.addSubmodule('pattern', new PatternMemory({ layout, depth, mode, file }, `${this.name}.pattern`), memBindings, false)
     this.memories.push({ path: 'pattern', depth, layout, mode, file, records: rows, table: true })
 
     // Whether this cycle is checked: the table is running, on a row from firstRow up to the last

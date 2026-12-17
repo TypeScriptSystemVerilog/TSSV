@@ -10,9 +10,14 @@
  *         the name
  * Test 3: an Interface built directly: the bundle writes the same SV as the port, so the two share
  *         one interface file, with the port's modports
+ * Test 4: the interface file that a parent writes has the port's modports when the child is in
+ *         `omit`, so that the bundle, not the child's port, is what the file is written from (#311)
  */
 import { Interface, Module, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { emittedFiles } from 'tssv/test/models/emitted'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { basename, join } from 'path'
 
 let passed = 0
 let failed = 0
@@ -123,6 +128,20 @@ if (bind('Test 3: createMissing binds a port built as a plain Interface',
   check('Test 3: they share one interface file, which has the port\'s modports',
     (files.get('flit_8.sv') ?? '').includes('modport inward') && [...files.keys()].filter(f => f.startsWith('flit')).length === 1,
     [...files.keys()].join(' '))
+}
+
+// ---- Test 4: the child in omit ------------------------------------------------------------------
+const omitTop = new Module({ name: 'OmitTop' }, { clk: { direction: 'input', isClock: 'posedge' } })
+const omitted = new Gen()
+omitTop.addSubmodule('u_gen', omitted, {}, true, true)
+const omitDir = mkdtempSync(join(tmpdir(), 'createMissing-'))
+try {
+  const files = omitTop.writeSystemVerilogFiles(omitDir, { omit: [omitted] }).map(f => basename(f))
+  check('Test 4: the child in omit isn\'t written, and its port\'s interface is', files.join(' ') === 'PacketBus_d8.sv OmitTop.sv', files.join(' '))
+  const intf = readFileSync(join(omitDir, 'PacketBus_d8.sv'), 'utf8')
+  check('Test 4: the interface file has the port\'s modports', intf.includes('modport outward') && intf.includes('modport inward'), intf)
+} finally {
+  rmSync(omitDir, { recursive: true, force: true })
 }
 
 console.log(`\n${passed} passed, ${failed} failed`)

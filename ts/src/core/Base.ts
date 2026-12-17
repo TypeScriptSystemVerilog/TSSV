@@ -41,9 +41,11 @@ export type ParameterValue =
  */
 export interface TSSVParameters {
   /**
-   * not taken: the name is derived from the parameters. Passing one fails to compile, and the
-   * constructor throws if the type is bypassed. A class opts in to `name` with
-   * `static takesName = true` and parameters that extend {@link NamedParameters}
+   * not taken: the name is derived from the parameters. Passing one fails to compile. If the type
+   * is bypassed, the constructor throws if the class passes the name on to `super()`, as TSSV's
+   * modules do. TSSV's own interface classes don't pass it on, so for them it has no effect. A
+   * class opts in to `name` with `static takesName = true` and parameters that extend
+   * {@link NamedParameters}
    */
   name?: never
   [name: string]: ParameterValue | undefined
@@ -521,7 +523,7 @@ export class Interface {
    * @throws `<Class>: got name <name>, but the class takes no name` for a `name` given to a class
    * that hasn't opted in to one
    */
-  constructor (name: string, params: NamedParameters = {}, role: string | undefined = undefined, signals = {}) {
+  constructor (name: string, params: NamedParameters = {}, role: string | undefined = undefined, signals: Signals = {}) {
     if (params.name !== undefined && new.target !== Interface && new.target.takesName !== true) {
       throw nameRefused(new.target, 'interface', params.name)
     }
@@ -1128,7 +1130,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `<Class>: got name <name>, but the class takes no name` for a `name` given to a class
      * that hasn't opted in to one
      */
-  constructor (params: P = {} as P, IOs: IO = {} as IO, signals = {}, body = '') {
+  constructor (params: P = {} as P, IOs: IO = {} as IO, signals: Signals = {}, body = '') {
     if (params.name !== undefined && new.target !== Module && new.target.takesName !== true) {
       throw nameRefused(new.target, 'module', params.name)
     }
@@ -1814,7 +1816,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `<port> type mismatch on <submodule>: the port is ..., and <signal>, bound to it, is
      * ...` for a typed port and a signal that isn't of its type, or for a typed signal and a plain
      * port that is signed, has another width, or is an output that would drive an enum
-     * @throws `illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take
+     * @throws `illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take,
+     * or `<module>.<signal>: a signal can't have type 'enum'; ...` for a signal given that type past
+     * the type check
      * @throws `addSubmodule(): <name> is already the name made for <signal>, ...` if
      * `autoWidthExtension` would give the extensions of two signals, such as `bus.len` and
      * `bus_len`, one name
@@ -1909,6 +1913,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           bindings[port] = thisBinding
         }
         const thisSig = this.findSignal(thisBinding, true, this.addSubmodule, true)
+        declaredType(`${this.name}.${thisBinding.toString()}`, thisSig.type) // throws for 'enum'
         if (thisPort.type instanceof SVType || thisSig.type instanceof SVType) {
           // A typed port binds only a signal of the same type: their package and type names are
           // equal, as an interface binding compares interfaceName() below. A plain, unsigned port
@@ -2375,7 +2380,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `addRegister(...) auto q naming only allowed when d is a simple signal, not an
      * expression` if `q` is omitted and `d` is an `Expr`
      * @throws `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
-     * untyped or a type of an interface's package
+     * untyped or a type of an interface's package, or `<module>.<q>: a signal can't have type 'enum';
+     * ...` for one given that type past the type check
      * @throws `addRegister(<q>): <d> is <a type or a plain signal>, not of <q>'s type <type>` for a
      * signal `d` of a typed `q` that doesn't have `q`'s type
      * @throws `addRegister(<q>): <value> is no member of <type>; ...` for an enum `q` whose
@@ -2428,7 +2434,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           case 'logic':
             break
           default:
-            throw Error(`${io.q.toString()} is unsupported signal type ${typeText(io.q.toString(), qSig)}`)
+            throw Error(`${io.q.toString()} is unsupported signal type ${typeText(`${this.name}.${io.q.toString()}`, qSig)}`)
         }
       }
       qName = io.q
@@ -2823,7 +2829,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(`${this.name}.${output.toString()}`, thisSig)}`)
       }
     }
     const clkSig = this.findSignal(io.clk, true, this.addRegister, true)
@@ -2898,7 +2904,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(`${this.name}.${output.toString()}`, thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -2959,7 +2965,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${output.toString()} is unsupported signal type ${typeText(output.toString(), thisSig)}`)
+          throw Error(`${output.toString()} is unsupported signal type ${typeText(`${this.name}.${output.toString()}`, thisSig)}`)
       }
     }
     let sensitivityList: string | null = null
@@ -3225,7 +3231,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     }
     // its declaration, such as `const logic [3:0] k = 5`
     const text = (sig: Signal | IOSignal): string =>
-      `${isConstant(sig) && sig.type instanceof SVType ? 'const ' : ''}${declaredTypeAndRange(name, sig)} ${name}${isConstant(sig) ? ` = ${String((sig as Signal).value)}` : ''}`
+      `${isConstant(sig) && sig.type instanceof SVType ? 'const ' : ''}${declaredTypeAndRange(`${this.name}.${name}`, sig)} ${name}${isConstant(sig) ? ` = ${String((sig as Signal).value)}` : ''}`
     if (text(have) !== text(def)) {
       throw Error(`addConstSignal(${name}): the module already has ${text(have)}, so ${name} can't also be ${text(def)}`)
     }
@@ -3302,7 +3308,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns signal that is the left hand side of the assignment
      * @throws `<out> signal not found in addAssign()` for an `out` the module doesn't have, or
      * `<out> array signal used as normal signal in addAssign()` for an array
-     * @throws `<out> signal must be either wire or logic in assign statement` for an `out` of another type
+     * @throws `<out> signal must be either wire or logic in assign statement` for an `out` of another
+     * type, or `<module>.<out>: a signal can't have type 'enum'; ...` for one given that type past the
+     * type check
      * @example Masking a bus
      * {@includeCode ../../doc-examples/core/addAssign.ts#example}
      *
@@ -3313,6 +3321,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      */
   addAssign (io: { in: Expr, out: string | Sig }): Sig {
     const outSig = this.findSignal(io.out, true, this.addAssign, true)
+    declaredType(`${this.name}.${io.out.toString()}`, outSig.type) // throws for 'enum'
     if (isConstant(outSig) || (outSig.type && !(outSig.type instanceof SVType) && (!(outSig.type === 'wire' || outSig.type === 'logic')))) {
       throw Error(`${io.out.toString()} signal must be either wire or logic in assign statement`)
     }
@@ -3379,7 +3388,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         case 'logic':
           break
         default:
-          throw Error(`${io.out.toString()} is unsupported signal type ${typeText(io.out.toString(), outSig)}`)
+          throw Error(`${io.out.toString()} is unsupported signal type ${typeText(`${this.name}.${io.out.toString()}`, outSig)}`)
       }
     }
     let defaultString = outType !== undefined ? `${outType.qualifiedName()}'('x)` : `{${sigWidth(outSig)}{1'bx}}`
@@ -3742,6 +3751,8 @@ ${caseAssignments}
    * @throws `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
    * `interfaces`) for two `Module` or `Interface` objects built directly that share a name but
    * write different SV, or for two objects whose parameters changed after elaboration's check
+   * @throws `<module or interface>.<signal>: a signal can't have type 'enum'; enum types come from an
+   * interface's types ...` for a port or signal given `type: 'enum'` past the type check
    * @throws `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
    * inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
    * modport, and an error naming the declaration for a bad attribute (an illegal name, a string

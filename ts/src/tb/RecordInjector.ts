@@ -150,7 +150,7 @@ export class RecordInjector extends TSSV.Module {
     if (memory === 'reloaded') Object.assign(memBindings, { load_en: 'load_en', load_addr: 'load_addr', load_data: 'load_data' })
     for (const f of layout.fields) memBindings[f.name] = f.name
     if (lfsr !== undefined) this.addSignal(SEED_FIELD, { width: lfsr.width ?? 64 })
-    this.addSubmodule('pattern', new PatternMemory({ layout, depth, mode: memory, file: params.file }), memBindings, false)
+    this.addSubmodule('pattern', new PatternMemory({ layout, depth, mode: memory, file: params.file }, `${this.name}.pattern`), memBindings, false)
     this.memories.push({ path: 'pattern', depth, layout, mode: memory, file: params.file, records })
 
     // LFSR payloads: the seed restarts the LFSR, 0 continues it, and it steps when a record leaves

@@ -84,11 +84,20 @@ const PLAIN_PATH = /^[^"\\\n]+$/
  */
 export class PatternMemory extends TSSV.Module {
   declare params: PatternMemory_Parameters
-  constructor (params: PatternMemory_Parameters) {
+  /**
+   * @param params the record layout, the depth and the mode
+   * @param owner whose memory it is, for its error messages: the module name of the component that
+   * builds it, then its instance name, such as `RecordInjector_tb_s_in.pattern`. It doesn't change
+   * the module, so it isn't one of the parameters
+   * @throws `PatternMemory: ...`, or `PatternMemory <owner>: ...`, for a depth below 2, a file that
+   * is missing or that a reloaded memory has, a file path that an SV string can't hold, or a field
+   * named like one of the memory's own signals
+   */
+  constructor (params: PatternMemory_Parameters, owner?: string) {
     super({ name: params.name, layout: params.layout, depth: params.depth, mode: params.mode, file: params.file, ...(params.fieldFlops === true ? { fieldFlops: true } : {}) })
     const { layout, depth, mode, file } = params
     const fieldFlops = params.fieldFlops === true
-    const what = 'PatternMemory'
+    const what = owner === undefined ? 'PatternMemory' : `PatternMemory ${owner}`
     if (!Number.isInteger(depth) || depth < 2) throw Error(`${what}: depth must be an integer of at least 2, got ${depth}`)
     if (mode === 'preloaded' && file === undefined) throw Error(`${what}: a preloaded memory needs a file`)
     if (mode === 'reloaded' && file !== undefined) throw Error(`${what}: a reloaded memory loads through its load port, not from ${file}`)

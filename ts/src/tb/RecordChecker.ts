@@ -314,7 +314,7 @@ export class RecordChecker extends TSSV.Module {
         memBindings[f.name] = `want${s}_${f.name}`
       }
       this.addRegister({ d: `idx_nxt${s}`, clk: 'clk', reset: 'rst_b', q: `idx${s}` })
-      this.addSubmodule(`pattern${s}`, new PatternMemory({ layout, depth, mode: memory, file: files?.[k] }), memBindings, false)
+      this.addSubmodule(`pattern${s}`, new PatternMemory({ layout, depth, mode: memory, file: files?.[k] }, `${this.name}.pattern${s}`), memBindings, false)
       this.memories.push({ path: `pattern${s}`, depth, layout, mode: memory, file: files?.[k], records: records?.[k] })
 
       // LFSR payloads: the seed restarts the LFSR, 0 continues it, and it steps with each record

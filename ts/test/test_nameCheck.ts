@@ -104,8 +104,8 @@ expectThrow('Test 2: 8 and \'8\' share a derived name and throw',
   () => derived.addSubmodule('u3', new Leaf({ w: 8 }), {}),
   ['two different modules are named Leaf_8: Leaf {"w":"8"} at derived.u2, and Leaf {"w":8} at derived.u3'])
 
-// The reproducer's derived names: two register maps give two names since #123, and createMissing's
-// bundle, a plain Interface, takes the class of the Memory port it copies
+// The reproducer's derived names: two register maps give two names since #123. createMissing's
+// bundle is a copy of the port, of the port's class, Memory, so both blocks' buses are one definition
 const block = (regs: Record<string, bigint>): RegisterBlock<Record<string, bigint>> =>
   new RegisterBlock({ busAddressWidth: 32 }, { wordSize: 32, addrMap: regs, registers: {} }, new Memory())
 const repro = new Module({ name: 'top' }, {
