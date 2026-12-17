@@ -1411,12 +1411,22 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * @throws from `ref(name)`: `<module>: package <package> holds no <name>; ...` for a name that
    * isn't one of the package's constants, types or enum members
    * @throws `two different interfaces are named <name>: ...` as {@link addInterface} does
-   * @example
-   * ```typescript
-   * const p = this.usePackage(bus)                                       // includes PacketBus_d8.sv
-   * this.addBody(`assign last = (count == ${p.ref('dataWidth')} - 1);`)  // PacketBus_d8::dataWidth
-   * this.addBody(`assign k = ${p.ref('kind_e')}'(raw);`)                 // PacketBus_d8::kind_e'(raw)
-   * ```
+   * @example An interface's package, used with no instance
+   * The interface, whose package holds a constant and two types:
+   *
+   * {@includeCode ../../doc-examples/core/usePackage.ts#interface}
+   *
+   * A module that types a port with one of them and names the package in its own text:
+   *
+   * {@includeCode ../../doc-examples/core/usePackage.ts#example}
+   *
+   * The interface's file, PacketBus_d8.sv, with the package and the SV interface:
+   *
+   * {@includeCode ../../../doc/examples/core/usePackage/PacketBus_d8.sv}
+   *
+   * The module's file, PackageExample.sv, which includes it:
+   *
+   * {@includeCode ../../../doc/examples/core/usePackage/PackageExample.sv}
    * @group Signals and ports
    */
   usePackage (intf: Interface): PackageRef {
@@ -1464,17 +1474,16 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * objects of one name must agree on it: {@link addSubmodule} throws when it joins two that don't.
    * @throws `<module>: setNoInterfacePorts() after the module's ports were read ...` once
    * something has read them
-   * @example
-   * ```typescript
-   * class RegFile extends Module {
-   *   constructor () {
-   *     super({ name: 'RegFile' }, { clk: { direction: 'input', isClock: 'posedge' } })
-   *     this.addInterface('regs', new Memory({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }, 'inward'))
-   *     this.addBody('assign regs.READY = regs.RE || regs.WE;')   // names regs.<member> as before
-   *     this.setNoInterfacePorts()   // ports regs_ADDR, ..., regs_READY; inside, memory_bidi_32_16_intf regs ()
-   *   }
-   * }
-   * ```
+   * @example A memory server with plain ports, in a parent
+   * {@includeCode ../../doc-examples/core/setNoInterfacePorts.ts#example}
+   *
+   * The server's file, PlainPortServer.sv, with the plain ports and the local instance:
+   *
+   * {@includeCode ../../../doc/examples/core/setNoInterfacePorts/PlainPortServer.sv}
+   *
+   * The parent's file, PlainPortTop.sv, with the binding member by member:
+   *
+   * {@includeCode ../../../doc/examples/core/setNoInterfacePorts/PlainPortTop.sv}
    * @group Signals and ports
    */
   setNoInterfacePorts (): void {

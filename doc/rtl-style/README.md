@@ -5,7 +5,7 @@ checks that verify it. A TSSV module follows both.
 
 | Folder | Covers | Rule ID prefixes |
 |---|---|---|
-| [`sv-style/`](sv-style/) | The SystemVerilog a TSSV module emits: [`sv-coding-style.md`](sv-style/sv-coding-style.md) | `COMB`, `SEQ`, `RST`, `LATCH`, `WIDTH`, `NAME`, `SYN`, `LINT` |
+| [`sv-style/`](sv-style/) | The SystemVerilog a TSSV module emits: [`sv-coding-style.md`](sv-style/sv-coding-style.md) | `COMB`, `SEQ`, `RST`, `LATCH`, `WIDTH`, `NAME`, `SYN`, `LINT`, `PKG` |
 | [`tssv-style/`](tssv-style/) | The TypeScript that generates it: parameters and widths, module structure, builder choice, naming, tests: [`tssv-coding-style.md`](tssv-style/tssv-coding-style.md) | `PARAM`, `MOD`, `BUILD`, `IDENT`, `TEST` |
 
 The two guides never share an ID prefix, so a rule ID names one rule in one guide. Some rules

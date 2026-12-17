@@ -76,5 +76,15 @@
   },
   "LINT-1": { "checks": ["generated"] },
   "LINT-2": { "movedTo": "TEST-1" },
-  "LINT-3": { "checks": ["lint", "generated"] }
+  "LINT-3": { "checks": ["lint", "generated"] },
+  "PKG-1": { "checks": ["lint", "generated"] },
+  "PKG-2": { "checks": ["lint", "generated"] },
+  "PKG-3": {
+    "checks": ["lint", "review"],
+    "reason": "TSSV writes these waivers itself, and lint of the generated SV (LINT-1) and LINT-3's scan check them. Whether a waiver in raw SV repeats one of them, or a module's own localparam hides in one, is review."
+  },
+  "PKG-4": {
+    "checks": ["lint", "review"],
+    "reason": "Verilator doesn't flag text that drives a plain port <port>_<member> that TSSV's assign drives too; review catches text that names one."
+  }
 }

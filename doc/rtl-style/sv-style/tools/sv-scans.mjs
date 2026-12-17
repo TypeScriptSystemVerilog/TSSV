@@ -30,7 +30,12 @@ export const SCANS = {
       if (!/\/\/\s*\S/.test(l) && !/\/\/\s*\S/.test(lines[i - 1] ?? '')) found.push(`waiver "lint_off ${off[1]}" has no justification comment`)
     })
     return found
-  }
+  },
+  // A package's names are written in full; an import, in a header, a body or a package, is a finding
+  'PKG-1': (sv) => [...withoutComments(sv).matchAll(/\bimport\s+(\w+)::/g)].map((m) => `import of package "${m[1]}"`),
+  // Every SV interface is {NAME}_intf, apart from its package {NAME}
+  'PKG-2': (sv) => [...withoutComments(sv).matchAll(/^\s*interface\s+(\w+)/gm)]
+    .filter((m) => !m[1].endsWith('_intf')).map((m) => `SV interface "${m[1]}" isn't named {NAME}_intf`)
 }
 
 // Rules whose "generated" check is these scans plus lint of the generated SV.

@@ -83,12 +83,11 @@ function packageStatements (sv: string, name: string): { constants: string[], re
   }
 }
 
-// Whether package `name` in `ours` declares what the hand-written file `theirs` does. `known` maps
-// a hand-written constant to the one TSSV writes for it by the spec's rules
-function samePackage (label: string, ours: string, theirs: string, name: string, known: Record<string, string> = {}): void {
+// Whether package `name` in `ours` declares what the hand-written file `theirs` does
+function samePackage (label: string, ours: string, theirs: string, name: string): void {
   const a = packageStatements(ours, name)
   const b = packageStatements(readFileSync(theirs, 'utf8'), name)
-  const expected = b.constants.map(c => known[c] ?? c).sort()
+  const expected = [...b.constants].sort()
   check(`${label}: its constants match the hand-written file's`, JSON.stringify(a.constants) === JSON.stringify(expected),
     `TSSV: ${a.constants.join('; ')}\n  hand-written: ${expected.join('; ')}`)
   check(`${label}: its types match the hand-written file's, in order`, JSON.stringify(a.rest) === JSON.stringify(b.rest),
@@ -406,17 +405,13 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
 }
 
 // ---- Test 4: the constants example -----------------------------------------------------------
-{
-  // The spec's §4.3 writes a value past 32 bits as longint unsigned; the hand-written file is older
-  const seed: Record<string, string> = { "localparam logic[63:0]seed=64'h0123_4567_89ab_cdef": "localparam longint unsigned seed=64'h123456789abcdef" }
-  samePackage('Test 4: Consts_d8', text('constants', 'Consts_d8'), `${EXAMPLES}/constants/Consts_d8.sv`, 'Consts_d8', seed)
-  samePackage('Test 4: ConstsStr', text('constants', 'ConstsStr'), `${EXAMPLES}/constants/ConstsStr.sv`, 'ConstsStr')
-  samePackage('Test 4: ConstsArr', text('constants', 'ConstsArr'), `${EXAMPLES}/constants/ConstsArr.sv`, 'ConstsArr')
-  check('Test 4: ConstsUse\'s mode port has the package\'s enum type, as the hand-written file\'s does',
-    /input\s+Consts_d8::mode_e\s+mode\b/.test(text('constants', 'ConstsUse')))
-  check('Test 4: ModConsts writes its numbers and boolean, not its string',
-    text('constants', 'ModConsts').includes("localparam bit bypass = 1'b0;") && !/localparam[^;]*macroConfig/.test(text('constants', 'ModConsts')))
-}
+samePackage('Test 4: Consts_d8', text('constants', 'Consts_d8'), `${EXAMPLES}/constants/Consts_d8.sv`, 'Consts_d8')
+samePackage('Test 4: ConstsStr', text('constants', 'ConstsStr'), `${EXAMPLES}/constants/ConstsStr.sv`, 'ConstsStr')
+samePackage('Test 4: ConstsArr', text('constants', 'ConstsArr'), `${EXAMPLES}/constants/ConstsArr.sv`, 'ConstsArr')
+check('Test 4: ConstsUse\'s mode port has the package\'s enum type, as the hand-written file\'s does',
+  /input\s+Consts_d8::mode_e\s+mode\b/.test(text('constants', 'ConstsUse')))
+check('Test 4: ModConsts writes its numbers and boolean, not its string',
+  text('constants', 'ModConsts').includes("localparam bit bypass = 1'b0;") && !/localparam[^;]*macroConfig/.test(text('constants', 'ModConsts')))
 
 // ---- Test 5: usePackage() and ref() ----------------------------------------------------------
 {

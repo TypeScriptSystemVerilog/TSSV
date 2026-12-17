@@ -336,6 +336,36 @@ equal. The expanded name names the interface's file and a package in it. The SV 
 file is named by `svInterfaceName()`: the expanded name followed by `_intf`, such as
 `memory_bidi_32_32_intf`.
 
+An interface gives a design more than a bundle of wires. Its file holds a package beside the SV
+interface, and a module can use the package with no instance of the interface:
+
+- **The file and its package** (end of [Binding checks](#binding-checks)): `<interfaceName()>.sv`
+  holds the package `<interfaceName()>` and, if the interface declares signals, the SV interface
+  `<svInterfaceName()>`.
+- **Constants** ([below](#constants-and-types-in-an-interfaces-package)): the interface's
+  parameters, as localparams in its package, by the rules of a module's own localparams (§2).
+- **Types** (the same section): enums, packed structs and packed unions, which may use another
+  interface's types.
+- **Typed signals and ports** ([below](#typed-signals-and-ports)): a module's ports and signals,
+  and an interface's signals, take one of those types, with or without an instance.
+- **`usePackage()`** (with the constants): a module whose own text names a constant, a type or
+  an enum member declares the package, and writes the name with `ref()`.
+- **`noInterfacePorts`** ([below](#interface-ports-as-plain-ports-nointerfaceports)): a module
+  writes its interface ports as plain ports, for a flow that can't take an interface port at a
+  boundary. Its own text and its parents' TypeScript don't change.
+
+The design, with the tool results it was checked against, is the
+[types-and-blasted-ports spec](../ideas/types-and-blasted-ports/types-and-blasted-ports-spec.md).
+A design with types may need Yosys's slang front end
+([below](#which-yosys-front-end-a-design-needs)). The style rules are PARAM-6 and MOD-7 to MOD-9
+of the [TSSV guide](../rtl-style/tssv-style/tssv-coding-style.md), and PKG-1 to PKG-4 of the
+[SV guide](../rtl-style/sv-style/sv-coding-style.md#9-packages-and-interfaces).
+
+The interface classes live in `tssv/lib/interfaces/`: `Memory`, `TileLink`, and the AMBA 2 to 5
+families (AHB, APB, AXI, ACE, ATB and their variants) under `AMBA/`. How to write a new interface
+class, its types and its constants included, is in
+[adding-an-interface.md](../interfaces/adding-an-interface.md).
+
 An interface class opts in to a `name` in its parameters as a module class does (§2): with
 `static takesName = true` and parameters that extend `NamedParameters`. Its `name` is then the
 expanded name as given, so a class can build a short one, such as `PacketBus_d8` for a
@@ -383,6 +413,10 @@ with the interface's constants and types (below), then, if the interface declare
 interface `<svInterfaceName()>`. Verilator wants each declaration named as its file, so the SV
 interface sits inside a `DECLFILENAME` waiver. In a run that imports an SV file that sets a
 `` `timescale ``, the package sits inside a `TIMESCALEMOD` waiver too.
+
+`writeSystemVerilogFiles()` writes an interface's file once, for every module that uses the
+interface: through a port, a local bundle, a type on a port or signal, `usePackage()`, or a typed
+input it ties off on a blasted child's unbound port (below). Each such module's file includes it.
 
 ### Constants and types in an interface's package
 
@@ -518,14 +552,24 @@ this.setNoInterfacePorts()
 - **A null view** of such a module writes the same plain ports, and a tie names
   `<port>.<member>` (§9).
 
-An interface's SV definition is written out the first time a module that has it as a **port**
-is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
-some child always has the matching port, but a module that only declares a local bundle emits
-a reference to an undefined interface.
+### Which Yosys front end a design needs
 
-The interface classes live in `tssv/lib/interfaces/`: `Memory`, `TileLink`, and the AMBA 2 to 5
-families (AHB, APB, AXI, ACE, ATB and their variants) under `AMBA/`. How to write a new interface
-class is in [adding-an-interface.md](../interfaces/adding-an-interface.md).
+Yosys reads SystemVerilog with its own reader, `read_verilog -sv`, or with the slang plugin,
+`read_slang`. `read_slang` takes every design with these features that the spec's examples and
+TSSV's tests hold, as Verilator and Verible do. Yosys's own reader fails on three things
+(types-and-blasted-ports spec §9):
+
+- **A type that uses another interface's type,** such as a field of type `Inner_d16::frame_t`. It
+  stops: `Unknown identifier '\Inner_d16::frame_t' used as type name`.
+- **A field selected through an interface member of a struct or union type,** such as
+  `in.frame.valid`. It stops (`Failed to resolve identifier \in.frame.valid`), or, in another
+  design, reads the field as an undriven wire and warns only, which gives a wrong netlist.
+- **A string or array constant,** which a class writes only on request (§2): a syntax error.
+
+So a design with types needs `read_slang`, unless its types use only plain fields and their own
+package's types, and its text selects no field through an interface member. A typed port, with
+fields selected through it, and a typed interface member read or written whole, pass both
+readers. So does a blasted module's boundary: its plain ports are the same to both.
 
 ## 5. Submodules
 
@@ -1211,6 +1255,8 @@ in `dir`. The stub has the file header of §7.
   they are in `dir`. So such a stub can't be linted on its own: lint it through a build that
   reads it, with `dir` on the include path. `ts/test/test_views.ts` writes a filelist for CI
   that does (`writeLintFilelist()`, `ts/test/models/lintFilelist.ts`).
+- **No parameters.** The stub has no parameter comment and no localparams (§2): it stands for a
+  module that isn't there.
 - **Typed outputs.** A tie on an output of a type of an interface's package is a value its type
   takes (§4): an enum output is tied to a member's full name, and a struct or union output only
   to `'0`. Another tie throws, from `setNullView()` for a port and when the stub is written for

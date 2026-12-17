@@ -29,7 +29,7 @@ doc/rtl-style/sv-style/
     check-width-examples.mjs    width examples: lint and exact arithmetic at 5 widths
     check-builder-examples.mjs  builder and module checks for both guides, and the SV they generate
     check-builder-widths.mjs    the expression builders' SV: lint with only the common waivers, exact arithmetic
-    sv-scans.mjs                text checks on generated SV (SYN-1, LINT-3)
+    sv-scans.mjs                text checks on generated SV (SYN-1, LINT-3, PKG-1, PKG-2)
     check-generated-sv.mjs      -Wall lint and the scans on all of sv-examples/
 doc/rtl-style/tools/
   check-rtl-style.mjs   runs every check of both guides
@@ -89,7 +89,7 @@ Other fields:
 
 `npm run check:generated-sv` (`tools/check-generated-sv.mjs`) runs the `generated` checks on
 everything the test scripts write under `sv-examples/`: `verilator --lint-only -Wall`
-(LINT-1) and the scans in `tools/sv-scans.mjs` (SYN-1, LINT-3). Run it after
+(LINT-1) and the scans in `tools/sv-scans.mjs` (SYN-1, LINT-3, PKG-1, PKG-2). Run it after
 `bash runAllTests.sh` and before `npm run check:rtl-style`, as CI does: the TSSV guide's TEST-1
 example writes an SFIFO configuration of its own into `sv-examples/`. Nothing cleans
 `sv-examples/`, so the check also sees what an older version of a test, or another script,
