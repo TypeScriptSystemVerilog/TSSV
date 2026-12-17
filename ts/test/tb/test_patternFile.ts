@@ -13,11 +13,13 @@
  *   - readManifest reads a manifest back, and refuses one that breaks the format: a missing or
  *     unknown key, a testcase that isn't snake_case, no files, a path outside the manifest's
  *     folder, a memory with two files, a bad radix or record count (TSSV#200);
+ *   - a signal of a type of an interface's package is a field of its type's width (#310);
  *   - readPatternWords reads a file's records as $readmem does, and refuses an @ line, a block
  *     comment, two words on a line, and a digit the radix doesn't have.
  */
 import { Interface } from 'tssv/lib/core/TSSV'
-import { recordFields, recordLayout, unpackRecord, type PatternRecord, type RecordLayout } from 'tssv/lib/tb/patternRecord'
+import { PackedStruct } from 'tssv/lib/core/Types'
+import { packRecord, recordFields, recordLayout, unpackRecord, type PatternRecord, type RecordLayout } from 'tssv/lib/tb/patternRecord'
 import { formatPatternFile, parseManifest, readManifest, readPatternWords, writeManifest, writePatternFile, type Manifest, type PatternFileContent } from 'tssv/lib/tb/patternFile'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { test } from 'node:test'
@@ -132,6 +134,18 @@ void test('a record with a value for no field is refused', () => {
 })
 void test('a name the interface doesn\'t have is refused', () => {
   assert.throws(() => recordFields(flitStream, ['head', 'last']), { message: 'recordFields: interface flit_stream has no signal last' })
+})
+
+void test('a typed signal is a field of its type\'s width, and packs', () => {
+  const typed = new Interface('typed_stream', {})
+  const flitT = new PackedStruct('flit_t', [{ name: 'dest', width: 4 }, { name: 'data', width: 12 }])
+  typed.types = { flit_t: flitT }
+  typed.signals = { flit: { type: flitT }, last: {} }
+  assert.deepEqual(recordFields(typed), [{ name: 'flit', width: 16 }, { name: 'last', width: 1 }])
+  const layout = recordLayout(recordFields(typed))
+  const record = { flit: flitT.pack({ dest: 1, data: 0x234 }), last: 1n }
+  assert.equal(packRecord(layout, record), 0x12341n)
+  assert.deepEqual(unpackRecord(layout, 0x12341n), record)
 })
 
 void test('writePatternFile writes the text and returns the record count; the manifest reads back as written', () => {

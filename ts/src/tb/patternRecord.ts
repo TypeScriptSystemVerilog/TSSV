@@ -8,6 +8,7 @@
 // digits and every underscore in the file falls between two fields. In a $readmemb layout every
 // slot is the field's exact width.
 import { type Interface } from 'tssv/lib/core/TSSV'
+import { SVType } from 'tssv/lib/core/Types'
 
 /** One field of a record: its name, and its width in bits. */
 export interface RecordField {
@@ -44,11 +45,12 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
  * The fields of a record carried by `intf`: its signals in the order the interface declares them,
- * each with its width (1 when it has none). `names` keeps only those signals, in the interface's
+ * each with its width: its type's, for a signal of a type of an interface's package, else its
+ * `width`, or 1 when it has none. `names` keeps only those signals, in the interface's
  * order, to leave out the ones a record doesn't carry, such as `valid` and `ready`.
  */
 export function recordFields (intf: Interface, names?: string[]): RecordField[] {
-  const signals = Object.entries(intf.signals).flatMap(([name, s]) => s === undefined ? [] : [{ name, width: s.width ?? 1 }])
+  const signals = Object.entries(intf.signals).flatMap(([name, s]) => s === undefined ? [] : [{ name, width: s.type instanceof SVType ? s.type.width : s.width ?? 1 }])
   if (names === undefined) return signals
   for (const n of names) {
     if (!signals.some(s => s.name === n)) throw Error(`recordFields: interface ${intf.name} has no signal ${n}`)
