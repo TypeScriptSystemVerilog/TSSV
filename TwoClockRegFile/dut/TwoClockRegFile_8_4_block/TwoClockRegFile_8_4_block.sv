@@ -23,8 +23,8 @@ module TwoClockRegFile_8_4_block (
   // fpgaRamStyle = block
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
-  localparam int unsigned depth = 4;
+  localparam longint dataWidth = 8;
+  localparam longint depth = 4;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

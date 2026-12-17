@@ -18,8 +18,8 @@ module shift_256_unsigned_left_256 (
   // shift_val = 256
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 256;
-  localparam int unsigned shift_val = 256;
+  localparam longint dataWidth = 256;
+  localparam longint shift_val = 256;
   /* verilator lint_on UNUSEDPARAM */
 
   assign data_out = {data_in, {256{1'b0}}};

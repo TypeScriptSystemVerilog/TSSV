@@ -37,8 +37,8 @@ module AXI4Lite_to_Memory_40_64 (
   // DATA_WIDTH = 64
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned ADDR_WIDTH = 40;
-  localparam int unsigned DATA_WIDTH = 64;
+  localparam longint ADDR_WIDTH = 40;
+  localparam longint DATA_WIDTH = 64;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

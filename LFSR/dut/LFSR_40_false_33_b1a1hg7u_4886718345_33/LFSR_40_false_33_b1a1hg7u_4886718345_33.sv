@@ -18,15 +18,15 @@ module LFSR_40_false_33_b1a1hg7u_4886718345_33 (
   // loadable = false
   // outWidth = 33n
   // polynomial = x^33 + x^20 + 1
-  // seed = 4886718345n
+  // seed = 33'h123456789
   // width = 33n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned advance = 40;
+  localparam longint advance = 40;
   localparam bit loadable = 1'b0;
-  localparam int unsigned outWidth = 33;
-  localparam longint unsigned seed = 64'h123456789;
-  localparam int unsigned width = 33;
+  localparam longint outWidth = 33;
+  localparam logic [32:0] seed = 33'h123456789;
+  localparam longint width = 33;
   /* verilator lint_on UNUSEDPARAM */
   logic [32:0] state_q;
   logic [32:0] state_nxt;

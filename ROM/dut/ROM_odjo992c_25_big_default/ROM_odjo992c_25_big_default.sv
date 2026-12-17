@@ -20,7 +20,7 @@ module ROM_odjo992c_25_big_default (
   // macroConfig = default
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 25;
+  localparam longint dataWidth = 25;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

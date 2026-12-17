@@ -23,7 +23,7 @@ module FIR_4_h4xnf0ed_2_1_2_2_1_coeffRegs (
   // regDefs = 2 registers, hash p4xry972
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned busAddressWidth = 32;
+  localparam longint busAddressWidth = 32;
   /* verilator lint_on UNUSEDPARAM */
   logic COEFF_0_matchExpr;
   logic COEFF_0_rd_hit;

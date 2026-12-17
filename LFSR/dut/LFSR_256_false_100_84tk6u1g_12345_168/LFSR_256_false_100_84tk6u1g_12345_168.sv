@@ -18,15 +18,15 @@ module LFSR_256_false_100_84tk6u1g_12345_168 (
   // loadable = false
   // outWidth = 100n
   // polynomial = x^168 + x^166 + x^153 + x^151 + 1
-  // seed = 12345n
+  // seed = 168'h3039
   // width = 168n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned advance = 256;
+  localparam longint advance = 256;
   localparam bit loadable = 1'b0;
-  localparam int unsigned outWidth = 100;
-  localparam int unsigned seed = 12345;
-  localparam int unsigned width = 168;
+  localparam longint outWidth = 100;
+  localparam logic [167:0] seed = 168'h3039;
+  localparam longint width = 168;
   /* verilator lint_on UNUSEDPARAM */
   logic [167:0] state_q;
   logic [167:0] state_nxt;

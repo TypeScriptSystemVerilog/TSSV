@@ -27,9 +27,9 @@ module SRAM_32_4_default_1024_1r_1w_readBeforeWrite_byte (
   // writeEnableMask = byte
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 32;
-  localparam int unsigned depth = 4;
-  localparam int unsigned minMacroBits = 1024;
+  localparam longint dataWidth = 32;
+  localparam longint depth = 4;
+  localparam longint minMacroBits = 1024;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

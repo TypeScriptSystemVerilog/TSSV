@@ -29,12 +29,12 @@ module FIR_10_3mcw6l3z_6_6_5_6_3 (
   // rShift = 3
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned accumulatorWidth = 10;
-  localparam int unsigned coefficientsWidth = 6;
-  localparam int unsigned inWidth = 6;
-  localparam int unsigned numTaps = 5;
-  localparam int unsigned outWidth = 6;
-  localparam int unsigned rShift = 3;
+  localparam longint accumulatorWidth = 10;
+  localparam longint coefficientsWidth = 6;
+  localparam longint inWidth = 6;
+  localparam longint numTaps = 5;
+  localparam longint outWidth = 6;
+  localparam longint rShift = 3;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
