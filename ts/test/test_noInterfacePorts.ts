@@ -1,9 +1,10 @@
 /**
- * Self-checking test for noInterfacePorts, the module side (#265, types-and-blasted-ports spec
- * §7.1, §7.2 and §7.5). A module with setNoInterfacePorts() writes each interface port as one
- * plain port per member of its modport, `<port>_<member>`, and inside, a local instance of the
- * interface named `<port>`, with one assign per member; its own text keeps naming
- * `<port>.<member>`.
+ * Self-checking test for noInterfacePorts: the module side (#265, types-and-blasted-ports spec
+ * §7.1, §7.2 and §7.5) and the parent side (#266, spec §7.3 and §7.4). A module with
+ * setNoInterfacePorts() writes each interface port as one plain port per member of its modport,
+ * `<port>_<member>`, and inside, a local instance of the interface named `<port>`, with one assign
+ * per member; its own text keeps naming `<port>.<member>`. A parent writes its binding to such a
+ * port one connection per member, `.<port>_<member>(<interface>.<member>)`.
  *
  * Test 1: the spec's RegFile writes its Memory port as plain ports, with the local instance and
  *         its assigns, while its own text names regs.<member>; ports() gives the plain ports
@@ -11,15 +12,23 @@
  *         addSubmodule(), ports() or writeSystemVerilogFiles(), it throws
  * Test 3: a member of a type of an interface's package stays one port, of its type
  * Test 4: a parent that leaves a blasted port unbound ties each input member to 0, a typed one to
- *         its type's 0 value, and writes each output member open; binding one throws until #266
+ *         its type's 0 value, and writes each output member open
  * Test 5: a port contract that names <port>.<member>, declared before the setting, maps to the
  *         plain ports: check-port-contracts passes the kept contract and finds the broken one
  * Test 6: a plain port's name that clashes with a port, a signal or an interface instance throws
  * Test 7: clocks and resets inside an interface: the AMBA classes mark them, a blasted APB port's
  *         PCLK and PRESETn clock and reset registers, and the reset checks see apb.PRESETn
  * Test 8: a null view of a blasted module writes the plain ports, and a tie names <port>.<member>
- * Test 9: Verilator lints each module written here under -Wall as its own top: RegFile, the
- *         typed and APB modules, and the null view
+ * Test 9: the spec's MemTop binds RegFile member by member to its local bundle, and MemMaster as
+ *         today; its own text is as without the setting, and the spec's tb_blasting.sv passes on it
+ * Test 10: a parent binds a blasted module member by member from its own interface port, whether
+ *          or not the parent has the setting too
+ * Test 11: a reset member of a blasted module's bound port is a reset binding to RST-4: a member of
+ *          the parent's bundle generated in logic fails, logic on its other members doesn't
+ * Test 12: two module objects of one name that differ in the setting throw where they meet: of a
+ *          class, of a class with a derived name, built directly, and joined from below
+ * Test 13: Verilator lints each module written here under -Wall as its own top: RegFile, the
+ *          typed and APB modules, MemTop, the two wrappers of Test 10, and the null view
  */
 import { Interface, Module, Expr, TSSV_ROOT, type IOSignals, type Signals } from 'tssv/lib/core/TSSV'
 import { Enum, PackedStruct } from 'tssv/lib/core/Types'
@@ -33,6 +42,7 @@ import { spawnSync } from 'child_process'
 
 const OUT = 'sv-examples/test_noInterfacePorts'
 const WAIVERS = `${TSSV_ROOT}/doc/rtl-style/sv-style/common_waivers.vlt`
+const EXAMPLES = `${TSSV_ROOT}/doc/ideas/types-and-blasted-ports/examples`
 rmSync(OUT, { recursive: true, force: true })
 const verilator = spawnSync('verilator', ['--version'], { encoding: 'utf8' }).status === 0
 
@@ -74,7 +84,7 @@ function squash (sv: string): string {
 }
 const own = (m: Module): string => squash(emittedFiles(m).get(`${m.name}.sv`) ?? '')
 
-// The modules Test 9 lints as their own tops: each is written to its own folder under OUT
+// The modules Test 13 lints as their own tops: each is written to its own folder under OUT
 const toLint: Module[] = []
 
 const memParams = { DATA_WIDTH: 32, ADDR_WIDTH: 16 } as const
@@ -223,12 +233,6 @@ class Unbound extends Module {
     check('Test 4: the parent\'s ties lint under -Wall, but for PINCONNECTEMPTY on the open outputs', run.status === 0, run.stderr)
     rmSync(dir, { recursive: true, force: true })
   }
-  throws('Test 4: binding a blasted port throws until the parent side is built (#266)', () => {
-    const top = new Module({ name: 'Bound' }, clk())
-    top.addInterface('bus', new Memory(memParams))
-    top.addSubmodule('u_regs', new RegFile(), { regs: 'bus' })
-    return emittedFiles(top)
-  }, /^Bound: u_regs binds regs, an interface port of RegFile, which has noInterfacePorts; binding it member by member is not built yet/)
 }
 
 // ---- Test 5: contracts at the boundary -------------------------------------------------------
@@ -376,7 +380,180 @@ null/RegFile.sv
   }, /^RegFile: null view: regs\.WE is not an output signal of an interface port$/)
 }
 
-// ---- Test 9: lint ----------------------------------------------------------------------------
+// ---- Test 9: the spec's MemTop ---------------------------------------------------------------
+// examples/blasting/: MemMaster writes one word through its Memory port and reads it back. MemTop
+// binds it and RegFile to its local bundle bus; RegFile has the setting, MemMaster doesn't.
+class MemMaster extends Module {
+  static takesName = true
+  constructor () {
+    super({ name: 'MemMaster' }, { ...clkRst(), rdata: { direction: 'output', width: 32 } })
+    this.addInterface('mem', new Memory(memParams, 'outward'))
+    this.addSignal('step', { width: 2 })
+    this.addSignal('step_nxt', { width: 2 })
+    this.addSignal('advance', {})
+    this.addSignal('take', {})
+    this.addBody(`
+  assign advance     = (step != 2'd2);
+  assign step_nxt    = step + 2'd1;
+  assign mem.ADDR    = 16'h0004;
+  assign mem.DATA_WR = 32'hA5A5_0001;
+  assign mem.WSTRB   = 4'hF;
+  assign mem.WE      = (step == 2'd0);
+  assign mem.RE      = (step == 2'd1);
+  assign take        = mem.RE && mem.READY;`)
+    this.addRegister({ d: 'step_nxt', q: 'step', clk: 'clk', reset: 'rst_n', en: 'advance' })
+    this.addRegister({ d: 'mem.DATA_RD', q: 'rdata', clk: 'clk', reset: 'rst_n', en: 'take' })
+  }
+}
+class MemTop extends Module {
+  static takesName = true
+  constructor (blast = true) {
+    super({ name: 'MemTop' }, { ...clkRst(), rdata: { direction: 'output', width: 32 } })
+    this.addInterface('bus', new Memory(memParams))
+    this.addSubmodule('u_master', new MemMaster(), { mem: 'bus' })
+    this.addSubmodule('u_regs', new RegFile(blast), { regs: 'bus' })
+  }
+}
+{
+  const top = new MemTop()
+  const sv = own(top)
+  check('Test 9: MemTop binds RegFile\'s Memory port one connection per member, to the members of bus',
+    sv.includes('RegFile u_regs(.regs_ADDR(bus.ADDR),.regs_DATA_WR(bus.DATA_WR),.regs_DATA_RD(bus.DATA_RD),.regs_WE(bus.WE),' +
+      '.regs_RE(bus.RE),.regs_READY(bus.READY),.regs_WSTRB(bus.WSTRB),.clk(clk));'), sv)
+  check('Test 9: MemMaster, without the setting, is bound as today', sv.includes('MemMaster u_master(.mem(bus),.clk(clk),.rst_n(rst_n),.rdata(rdata));'), sv)
+  // The parent's own text: everything but RegFile's instance, as without the setting
+  const plain = own(new MemTop(false))
+  const others = (text: string): string => text.replace(/RegFile u_regs\(.*?\);/, '')
+  check('Test 9: without the setting, the binding is .regs(bus)', plain.includes('RegFile u_regs(.regs(bus),.clk(clk));'), plain)
+  check('Test 9: MemTop\'s own text and its binding to MemMaster are as without the setting', others(sv) === others(plain), `${others(sv)}\n  ${others(plain)}`)
+  const files = top.writeSystemVerilogFiles(`${OUT}/MemTop`)
+  toLint.push(top)
+  // The spec's hand-written testbench, on TSSV's MemTop: it reads RegFile's local instance too
+  if (verilator) {
+    const obj = mkdtempSync(join(tmpdir(), 'tssv-noInterfacePorts-'))
+    try {
+      const build = spawnSync('verilator', ['--binary', '--timing', '-Wall', WAIVERS, '-Mdir', obj, '--top-module', 'tb_blasting',
+        ...files, `${EXAMPLES}/blasting/tb_blasting.sv`], { encoding: 'utf8' })
+      check('Test 9: the spec\'s tb_blasting.sv builds with TSSV\'s MemTop under -Wall', build.status === 0, `${build.stdout}${build.stderr}`.slice(-2000))
+      if (build.status === 0) {
+        const run = spawnSync(join(obj, 'Vtb_blasting'), [], { encoding: 'utf8' })
+        check('Test 9: tb_blasting passes: MemMaster reads back, through RegFile\'s plain ports, the word it wrote',
+          run.status === 0 && /^PASS$/m.test(run.stdout) && !run.stdout.includes('FAIL'), `${run.stdout}${run.stderr}`)
+      }
+    } finally {
+      rmSync(obj, { recursive: true, force: true })
+    }
+  } else {
+    console.log('SKIP: Test 9: the simulation (verilator not found)')
+  }
+}
+
+// ---- Test 10: from the parent's own interface port -------------------------------------------
+// A wrapper that passes its own Memory port regs to RegFile. With the setting on the wrapper too,
+// its regs is a local instance, carried from its own plain ports
+class MemWrap extends Module {
+  static takesName = true
+  constructor (blast: boolean) {
+    super({ name: blast ? 'MemWrapPlain' : 'MemWrap' }, clk())
+    this.addInterface('regs', new Memory(memParams, 'inward'))
+    this.addSubmodule('u_regs', new RegFile(), { regs: 'regs' })
+    if (blast) this.setNoInterfacePorts()
+  }
+}
+{
+  const binding = 'RegFile u_regs(.regs_ADDR(regs.ADDR),.regs_DATA_WR(regs.DATA_WR),.regs_DATA_RD(regs.DATA_RD),.regs_WE(regs.WE),' +
+    '.regs_RE(regs.RE),.regs_READY(regs.READY),.regs_WSTRB(regs.WSTRB),.clk(clk));'
+  const wrap = new MemWrap(false)
+  const sv = own(wrap)
+  check('Test 10: a wrapper binds RegFile member by member to the members of its own interface port',
+    sv.includes('module MemWrap(input logic clk,memory_bidi_32_16_intf.inward regs);') && sv.includes(binding), sv)
+  const blasted = new MemWrap(true)
+  const svB = own(blasted)
+  check('Test 10: with the setting on the wrapper too, it binds the members of its local instance, as before',
+    svB.includes(squash('module MemWrapPlain(input logic clk,input logic [15:0] regs_ADDR,')) && svB.includes('memory_bidi_32_16_intf regs();') && svB.includes(binding), svB)
+  toLint.push(wrap, blasted)
+}
+
+// ---- Test 11: a reset member in a parent -----------------------------------------------------
+// A parent of Test 7's ApbRegs with an APB bundle of its own. It drives the bundle's PRESETn from
+// rst_n, or, gated, from logic; its PADDR is logic, which RST-4 doesn't count against PRESETn
+class ApbTop extends Module {
+  static takesName = true
+  constructor (gated: boolean) {
+    super({ name: gated ? 'ApbTopGated' : 'ApbTop' }, { ...clkRst(), test_mode: { direction: 'input' }, irq: { direction: 'output' } })
+    this.addInterface('bus', new APB({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }))
+    this.addBody(`
+  assign bus.PCLK    = clk;
+  assign bus.PRESETn = ${gated ? 'rst_n & ~test_mode' : 'rst_n'};
+  assign bus.PADDR   = {15'd0, test_mode} + 16'h4;`)
+    this.addSubmodule('u_apb', new ApbRegs(), { apb: 'bus' })
+  }
+}
+{
+  const sv = squash(emittedFiles(new ApbTop(false)).get('ApbTop.sv') ?? '')
+  check('Test 11: a blasted APB port\'s reset member binds the member of the parent\'s bundle, and logic on its PADDR passes RST-4',
+    sv.includes('.apb_PCLK(bus.PCLK),.apb_PRESETn(bus.PRESETn),'), sv)
+  throws('Test 11: the bundle\'s PRESETn, which the blasted module takes as its reset, generated in logic fails RST-4', () => emittedFiles(new ApbTop(true)),
+    /^ApbTopGated: reset bus\.PRESETn is generated in logic: bus\.PRESETn is assigned rst_n & ~test_mode \(RST-4/)
+}
+
+// ---- Test 12: one setting per module name ----------------------------------------------------
+// A parent with two Memory bundles, a and b, to bind two modules to
+const twoBundles = (name: string): Module => {
+  const top = new Module({ name }, clk())
+  top.addInterface('a', new Memory(memParams))
+  top.addInterface('b', new Memory(memParams))
+  return top
+}
+// A memory slave whose name is derived from its parameters
+class Scratch extends Module {
+  constructor (params: { DEPTH: number }) {
+    super(params, clk())
+    this.addInterface('regs', new Memory(memParams, 'inward'))
+  }
+}
+{
+  throws('Test 12: two RegFile objects that differ in the setting throw at the addSubmodule() that joins them', () => {
+    const top = twoBundles('TwoRegFiles')
+    top.addSubmodule('u_a', new RegFile(true), { regs: 'a' })
+    top.addSubmodule('u_b', new RegFile(false), { regs: 'b' })
+  }, /^two modules named RegFile differ in noInterfacePorts: the one at TwoRegFiles\.u_a has it and the one at TwoRegFiles\.u_b doesn't\. TSSV writes a module once per name, and the setting is not part of the name, so a module has it everywhere or nowhere \(types-and-blasted-ports spec §7\.4\)$/)
+  const on = new Scratch({ DEPTH: 4 })
+  on.setNoInterfacePorts()
+  const off = new Scratch({ DEPTH: 4 })
+  check('Test 12: the setting is not part of a derived name', on.name === off.name && on.name === 'Scratch_4', `${on.name} ${off.name}`)
+  throws('Test 12: two objects of a class with a derived name, one set by the code that builds it, throw', () => {
+    const top = twoBundles('TwoScratches')
+    top.addSubmodule('u_a', off, { regs: 'a' })
+    top.addSubmodule('u_b', on, { regs: 'b' })
+  }, /^two modules named Scratch_4 differ in noInterfacePorts: the one at TwoScratches\.u_b has it and the one at TwoScratches\.u_a doesn't/)
+  throws('Test 12: two Module objects built directly throw too', () => {
+    const leaf = (blast: boolean): Module => {
+      const m = new Module({ name: 'Leaf' }, clk())
+      m.addInterface('regs', new Memory(memParams, 'inward'))
+      if (blast) m.setNoInterfacePorts()
+      return m
+    }
+    const top = twoBundles('TwoLeaves')
+    top.addSubmodule('u_a', leaf(true), { regs: 'a' })
+    top.addSubmodule('u_b', leaf(false), { regs: 'b' })
+  }, /^two modules named Leaf differ in noInterfacePorts: the one at TwoLeaves\.u_a has it and the one at TwoLeaves\.u_b doesn't/)
+  throws('Test 12: a module with the setting joined from below throws at the call that joins it, with its path', () => {
+    const mid = new Module({ name: 'Mid' }, clk())
+    mid.addInterface('bus', new Memory(memParams))
+    mid.addSubmodule('u_regs', new RegFile(true), { regs: 'bus' })
+    const top = twoBundles('Joined')
+    top.addSubmodule('u_regs', new RegFile(false), { regs: 'a' })
+    top.addSubmodule('u_mid', mid, {})
+  }, /^two modules named RegFile differ in noInterfacePorts: the one at Joined\.u_mid\.u_regs has it and the one at Joined\.u_regs doesn't/)
+  const both = twoBundles('BothBlasted')
+  both.addSubmodule('u_a', new RegFile(true), { regs: 'a' })
+  both.addSubmodule('u_b', new RegFile(true), { regs: 'b' })
+  check('Test 12: two objects with the setting both are one module, written once',
+    [...emittedFiles(both).keys()].filter(f => f === 'RegFile.sv').length === 1 && own(both).includes('.regs_ADDR(b.ADDR)'))
+}
+
+// ---- Test 13: lint ---------------------------------------------------------------------------
 if (verilator) {
   const lint = (label: string, top: string, args: string[]): void => {
     const run = spawnSync('verilator', ['--lint-only', '-Wall', WAIVERS, '--top-module', top, ...args], { encoding: 'utf8' })
@@ -385,11 +562,11 @@ if (verilator) {
   for (const m of toLint) {
     const dir = `${OUT}/${m.name}`
     m.writeSystemVerilogFiles(dir)
-    lint(`Test 9: ${m.name} lints under -Wall as its own top`, m.name, ['+define+USE_INCLUDES', `+incdir+${dir}`, `${dir}/${m.name}.sv`])
+    lint(`Test 13: ${m.name} lints under -Wall as its own top`, m.name, ['+define+USE_INCLUDES', `+incdir+${dir}`, `${dir}/${m.name}.sv`])
   }
-  lint('Test 9: RegFile\'s null view lints under -Wall as its own top', 'RegFile', ['+define+USE_INCLUDES', `+incdir+${GEN_DIR}`, `${NULL_DIR}/RegFile.sv`])
+  lint('Test 13: RegFile\'s null view lints under -Wall as its own top', 'RegFile', ['+define+USE_INCLUDES', `+incdir+${GEN_DIR}`, `${NULL_DIR}/RegFile.sv`])
 } else {
-  console.log('SKIP: Test 9: lint (verilator not found)')
+  console.log('SKIP: Test 13: lint (verilator not found)')
 }
 
 console.log(`\n${passed} passed, ${failed} failed`)

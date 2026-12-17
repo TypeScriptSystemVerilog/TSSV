@@ -1453,8 +1453,15 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * ports: {@link addSubmodule} adding the module to a parent, {@link ports}, or
    * {@link writeSystemVerilogFiles}. It can't be turned off.
    *
-   * A parent that leaves such a port unbound, with `autoBind` off, writes each input member tied
-   * to 0 and each output member open, `.<port>_<member>()`, in its instance.
+   * A parent binds such a port as it binds any interface port, `{ regs: 'bus' }`, and its
+   * instance writes the binding one connection per member, `.regs_<member>(bus.<member>)`, to
+   * the members of its interface `bus`: a local instance or its own interface port. The
+   * parent's own text, and its bindings to modules without the setting, don't change. A parent
+   * that leaves such a port unbound, with `autoBind` off, writes each input member tied to 0 and
+   * each output member open, `.<port>_<member>()`, in its instance.
+   *
+   * TSSV writes a module once per name, and the setting is not part of the name, so two module
+   * objects of one name must agree on it: {@link addSubmodule} throws when it joins two that don't.
    * @throws `<module>: setNoInterfacePorts() after the module's ports were read ...` once
    * something has read them
    * @example
@@ -1689,7 +1696,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      *   inout or `wire`.
      * - An interface port binds to a parent interface of the same SV type
      *   ({@link Interface.interfaceName}). If the parent's instance has a role (it is a port),
-     *   the roles must match; a role-less local bundle binds to any role.
+     *   the roles must match; a role-less local bundle binds to any role. If the submodule has
+     *   {@link setNoInterfacePorts}, the instance writes the binding one connection per member,
+     *   `.<port>_<member>(<interface>.<member>)`.
      *
      * With `autoBind`, an unbound output that matches nothing in the parent is left unconnected.
      * Without it, unbound ports aren't looked at. `doc/framework/concepts.md` §5 has the details.
@@ -1699,7 +1708,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * interfaces. The submodule's names, its own and those of the modules and interfaces below it,
      * are checked against this module's and those of every module above it, so the call that
      * joins two different definitions of one name throws. Two imported modules are one definition
-     * if one file declares them, whatever their overrides.
+     * if one file declares them, whatever their overrides. Two objects of one module must also
+     * agree on {@link setNoInterfacePorts}, which isn't part of the name.
      * @param instanceName sets the instance name
      * @param submodule the module to instantiate
      * @param bindings define the connections of the submodule: a port name to a parent signal,
@@ -1723,6 +1733,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * with another definition in this module or above it. The message names both classes, both
      * parameter sets (or the files that declare two imported modules) and where each sits, as a
      * path of instance names from the module where they meet
+     * @throws `two modules named <name> differ in noInterfacePorts: ...` for two objects of one
+     * module, the same class with the same parameter values, of which one has
+     * {@link setNoInterfacePorts} and the other doesn't
      * @throws `unbound input on <submodule>: <port>` or `unbound interface on <submodule>: <port>`
      * when `autoBind` finds no match and `createMissing` is false
      * @throws `<port> not found on module <submodule>` for a binding to a port the submodule doesn't have
@@ -2081,6 +2094,15 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     const da = Module.definitionOf(a)
     const db = Module.definitionOf(b)
     if (da.cls === db.cls && da.key === db.key) {
+      // One name is written once, so it has noInterfacePorts everywhere or nowhere. The setting
+      // isn't part of the name, and each object's is fixed once its ports are read, as
+      // addSubmodule() does, so the check at elaboration is final
+      if (a instanceof Module && b instanceof Module && a.blasted !== b.blasted) {
+        const [on, off] = a.blasted ? [aWhere, bWhere] : [bWhere, aWhere]
+        return `two modules named ${name} differ in noInterfacePorts: the one at ${on} has it and the one at ${off} doesn't. ` +
+          'TSSV writes a module once per name, and the setting is not part of the name, so a module has it everywhere or nowhere ' +
+          '(types-and-blasted-ports spec §7.4)'
+      }
       if (!emitted) return undefined
       if (a instanceof Module && b instanceof Module) {
         if (da.cls !== Module || a.importedFrom !== undefined || a.moduleSystemVerilog(false) === b.moduleSystemVerilog(false)) return undefined
@@ -4044,16 +4066,20 @@ ${functionalAssigments.join('\n')}
       let paramsBind = ''
       const bindingsArray: string[] = []
       const child = thisSubmodule.module
+      const blasted = child.blastedPorts()
       for (const binding in thisSubmodule.bindings) {
+        const bound = thisSubmodule.bindings[binding].toString()
         if (child.blasted && child.interfaces[binding]?.role !== undefined) {
-          throw Error(`${this.name}: ${moduleInstance} binds ${binding}, an interface port of ${child.name}, which has noInterfacePorts; ` +
-            'binding it member by member is not built yet (TSSV #266)')
+          // An interface port of a child with noInterfacePorts: one connection per member of its
+          // modport, to that member of this module's interface (types-and-blasted-ports spec §7.3)
+          for (const b of blasted) if (b.port === binding) bindingsArray.push(`        .${b.name}(${bound}.${b.member})`)
+          continue
         }
-        bindingsArray.push(`        .${binding}(${thisSubmodule.bindings[binding].toString()})`)
+        bindingsArray.push(`        .${binding}(${bound})`)
       }
       // An interface port of a child with noInterfacePorts that this module leaves unbound: each
       // input member tied to 0, each output left open, both written (types-and-blasted-ports spec §7.5)
-      for (const b of child.blastedPorts()) {
+      for (const b of blasted) {
         if (thisSubmodule.bindings[b.port] !== undefined) continue
         const tie = b.signal.type instanceof SVType ? typedValue(`${this.name}: ${moduleInstance}.${b.name}'s tie`, b.signal.type, 0n) : "'0"
         bindingsArray.push(b.direction === 'input' ? `        .${b.name}(${tie})` : `        .${b.name}()`)
@@ -4161,6 +4187,12 @@ endmodule
         const { module, bindings } = this.submodules[instance]
         for (const port in bindings) {
           if (module.IOs[port]?.isReset) resetBindings.push({ instance, port, binding: bindings[port].toString() })
+        }
+        // A reset member of a bound interface port of a child with noInterfacePorts, such as an
+        // APB port's PRESETn: its plain port binds that member of this module's interface
+        for (const b of module.blastedPorts()) {
+          const bound = bindings[b.port]
+          if (b.signal.isReset !== undefined && bound !== undefined) resetBindings.push({ instance, port: b.name, binding: `${bound.toString()}.${b.member}` })
         }
       }
       const src = defineList.map(d => `\`define ${d}\n`).join('') + moduleString

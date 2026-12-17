@@ -111,11 +111,12 @@ check('no event control', kind('always #5 clk = ~clk;'), ['always', 'other', []]
 check('header with a label', block('always_ff @( posedge clk )\n  begin : q_reg\n    q <= d;\n  end').header, 'always_ff @( posedge clk ) begin : q_reg')
 check('header without a begin', block('always_ff @(posedge clk)\n  q <= d;').header, 'always_ff @(posedge clk)')
 
-// continuous assignments, and nets declared with a value
-check('assigns', read('assign a = b & c;\nassign {d, e[1]} = ~f;\nwire g = h, k;\nalways_comb y = a;').assigns, [
-  { names: ['a'], rhs: 'b & c' },
-  { names: ['d', 'e'], rhs: '~f' },
-  { names: ['g'], rhs: 'h' }
+// continuous assignments, and nets declared with a value; refs keep a member select
+check('assigns', read('assign a = b & c;\nassign {d, e[1]} = ~f;\nwire g = h, k;\nassign bus.RST = n;\nalways_comb y = a;').assigns, [
+  { names: ['a'], refs: ['a'], rhs: 'b & c' },
+  { names: ['d', 'e'], refs: ['d', 'e'], rhs: '~f' },
+  { names: ['bus'], refs: ['bus.RST'], rhs: 'n' },
+  { names: ['g'], refs: ['g'], rhs: 'h' }
 ])
 
 // module-level declarations: variables, nets and instances, but not constants or procedural locals
