@@ -79,8 +79,5 @@ export class LPI extends Interface {
         CACTIVE: 'output'
       }
     }
-    this.modports.inward = Object.fromEntries(
-      Object.entries(this.modports.outward).map(([key, value]) =>
-        [key, (value === 'input') ? 'output' : 'input']))
   }
 }

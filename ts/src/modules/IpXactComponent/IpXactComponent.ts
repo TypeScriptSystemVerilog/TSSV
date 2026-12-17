@@ -1,4 +1,4 @@
-import { Module, type Sig, type NamedParameters, absolutePath } from 'tssv/lib/core/TSSV'
+import { Module, Expr, type Sig, type NamedParameters, absolutePath } from 'tssv/lib/core/TSSV'
 import { XMLParser } from 'fast-xml-parser'
 import * as amba from 'tssv/lib/tools/index'
 import * as fs from 'fs'
@@ -193,6 +193,20 @@ export class IpXactComponent extends Module {
     }
     if (tied.length > 0) {
       this.addBody(`// Inputs of ${header.name} that the XML maps to no bus signal, tied to 0: ${tied.join(', ')}`)
+    }
+
+    // Tie each bus output that the XML maps to no port to 0. One that it maps to a port which takes
+    // another bus signal as well isn't tied: a port drives it in the XML, so 0 would be wrong
+    const tiedOutputs: string[] = []
+    for (const [interfaceName, intf] of Object.entries(this.interfaces)) {
+      const modport = intf.role === undefined ? undefined : intf.modports?.[intf.role]
+      for (const [signal, direction] of Object.entries(modport ?? {})) {
+        if (direction === 'output' && componentDataRecord[interfaceName]?.ports[signal] === undefined) tiedOutputs.push(`${interfaceName}.${signal}`)
+      }
+    }
+    if (tiedOutputs.length > 0) {
+      this.addBody(`// Bus outputs that the XML maps to no port of ${header.name}, tied to 0`)
+      for (const out of tiedOutputs) this.addAssign({ in: new Expr("'0"), out })
     }
 
     // A bus input that no port reads, because the XML maps it to no port or maps its port to

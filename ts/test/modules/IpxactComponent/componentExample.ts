@@ -12,8 +12,8 @@
 // The AXI and APB samples come from a NoC generator. The adder is the spec's worked example: one
 // APB port, so its XML has one bus interface, one parameter list and so on.
 //
-// It also checks that IpXactComponent ties an unmapped input to 0, and rejects a port whose width
-// differs from its bus signal's.
+// It also checks that IpXactComponent ties an unmapped input and an unmapped bus output to 0, and
+// rejects a port whose width differs from its bus signal's.
 //
 // The sample paths start with $TSSV_ROOT, not a path relative to the cwd, so IpXactComponent finds
 // them from any directory, and the paths it records in the wrapper's parameter comments are the
@@ -30,13 +30,14 @@ const SAMPLES = '$TSSV_ROOT/ts/test/modules/IpxactComponent'
 const OUT = 'sv-examples/IpXactComponent'
 
 // `tied`: the inputs of the sample's module that its XML maps to no bus signal
+// `tiedOutputs`: the bus outputs that its XML maps to no port
 const samples = [
-  { name: 'axiComponent', xmlDataPath: `${SAMPLES}/AXI/axiSample.xml`, svFilePath: `${SAMPLES}/AXI/architectureSample.sv`, moduleName: 'Specification_Architecture_Structure', tied: ['tm'] },
-  { name: 'apbComponent', xmlDataPath: `${SAMPLES}/APB/apbSample.xml`, svFilePath: `${SAMPLES}/APB/apbArchitecture.sv`, moduleName: 'Specification_Architecture_Structure', tied: ['tm'] },
-  { name: 'adderComponent', xmlDataPath: `${SAMPLES}/Adder/adder.xml`, svFilePath: `${SAMPLES}/Adder/apb_adder.sv`, moduleName: 'apb_adder', tied: [] }
+  { name: 'axiComponent', xmlDataPath: `${SAMPLES}/AXI/axiSample.xml`, svFilePath: `${SAMPLES}/AXI/architectureSample.sv`, moduleName: 'Specification_Architecture_Structure', tied: ['tm'], tiedOutputs: ['Targ1.WUSER', 'Targ0.WUSER'] },
+  { name: 'apbComponent', xmlDataPath: `${SAMPLES}/APB/apbSample.xml`, svFilePath: `${SAMPLES}/APB/apbArchitecture.sv`, moduleName: 'Specification_Architecture_Structure', tied: ['tm'], tiedOutputs: [] },
+  { name: 'adderComponent', xmlDataPath: `${SAMPLES}/Adder/adder.xml`, svFilePath: `${SAMPLES}/Adder/apb_adder.sv`, moduleName: 'apb_adder', tied: [], tiedOutputs: [] }
 ]
 
-for (const { tied, ...params } of samples) {
+for (const { tied, tiedOutputs, ...params } of samples) {
   const component = new IpXactComponent(params)
   const dir = `${OUT}/dut/${component.name}`
   const files = writeLintWrapped(component, dir, GENERATOR)
@@ -45,6 +46,11 @@ for (const { tied, ...params } of samples) {
   const sv = readFileSync(`${dir}/${component.name}.sv`, 'utf8')
   for (const port of tied) {
     if (!sv.includes(`.${port}(const_w1u0)`)) throw Error(`${component.name}: ${port} isn't tied to 0`)
+  }
+  // Those bus outputs, and no others, are tied to 0. The pattern matches `assign <interface>.<signal> = '0;`
+  const zeros = [...sv.matchAll(/assign (\w+\.\w+) = '0;/g)].map(m => m[1])
+  if (zeros.join() !== tiedOutputs.join()) {
+    throw Error(`${component.name}: expected the bus outputs [${tiedOutputs.join(', ')}] tied to 0, got [${zeros.join(', ')}]`)
   }
 }
 

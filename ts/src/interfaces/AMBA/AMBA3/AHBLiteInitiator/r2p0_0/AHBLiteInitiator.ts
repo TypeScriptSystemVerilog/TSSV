@@ -128,8 +128,10 @@ export class AHBLiteInitiator extends Interface {
       }
     }
 
+    // The bus clock, clock enable and reset are inputs on both modports
+    const busInputs = ['HCLK', 'HCLKEN', 'HRESETn']
     this.modports.inward = Object.fromEntries(
       Object.entries(this.modports.outward).map(([key, value]) =>
-        [key, (value === 'input') ? 'output' : 'input']))
+        [key, (value === 'input' && !busInputs.includes(key)) ? 'output' : 'input']))
   }
 }

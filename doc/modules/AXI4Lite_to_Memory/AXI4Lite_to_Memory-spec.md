@@ -157,5 +157,5 @@ No sub-blocks.
 
 ## Implementation Notes
 
-- **Plain ports, not the `AXI4_Lite` interface.** The bridge sits at the edge of a chip or of an FPGA design, where a board's tools connect flat signals. The `AXI4_Lite` class also carries full-AXI signals, such as `AWLEN` and `AWID`, and its `inward` modport drives the bus clock ([#174](https://github.com/TypeScriptSystemVerilog/TSSV/issues/174)).
+- **Plain ports, not the `AXI4_Lite` interface.** The bridge sits at the edge of a chip or of an FPGA design, where a board's tools connect flat signals. The `AXI4_Lite` class also carries full-AXI signals, such as `AWLEN` and `AWID`.
 - **Style-guide deviations** (SHOULD rules of the [TSSV guide](../../rtl-style/tssv-style/tssv-coding-style.md)), the same as `APB_to_Memory`'s: the reset is `rst_b` (MOD-4), and the parameters are `DATA_WIDTH` and `ADDR_WIDTH`, after the `Memory` parameters they set (IDENT-2).
