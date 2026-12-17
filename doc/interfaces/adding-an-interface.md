@@ -124,6 +124,21 @@ parameters that extend `NamedParameters`. A class that opts in passes the caller
 }
 ```
 
+**A bus that carries its own clock or reset.** The clock, the clock enable and the reset are inputs
+on both sides, so leave them out of the flip, as `AXI.ts` (AMBA3) does:
+
+```typescript
+    // The bus clock, clock enable and reset are inputs on both modports
+    const busInputs = ['ACLK', 'ACLKEN', 'ARESETn']
+    this.modports.inward = Object.fromEntries(
+      Object.entries(this.modports.outward).map(([key, value]) =>
+        [key, (value === 'input' && !busInputs.includes(key)) ? 'output' : 'input']))
+```
+
+Flipped, they would be outputs of the responder, and with `setNoInterfacePorts()` its clock would
+be an output port that nothing drives. Lint in the parent doesn't report that.
+`ts/test/test_ambaModports.ts` checks every AMBA class that `ts/src/tools/index.ts` exports.
+
 `AXI4.ts` also exports `AXI4_inward` and `AXI4_outward`, which are `AXI4` with `role` narrowed
 to one value. A module can use them to type a port.
 
@@ -240,7 +255,7 @@ up as SystemVerilog that a linter or simulator rejects.
    same signals. `Memory` reads `this.params` after `super()`, which guarantees this. `AXI4`
    doesn't: it tests the raw `params.QOS`, so with the default (`withQOS`) the signals have no
    `AWQOS`/`ARQOS`, but the modports list them unconditionally. `new AXI4({}, 'outward')`
-   therefore emits a modport that Verilator rejects (`Modport item not found: 'AWQOS'`). Eight
+   therefore emits a modport that Verilator rejects (`Modport item not found: 'AWQOS'`). Six
    other hand-written AMBA classes are broken with default parameters too ([#82](https://github.com/TypeScriptSystemVerilog/TSSV/issues/82)).
 3. **Modports and signals must agree.** Every modport entry must name a signal in `signals`,
    and a signal missing from a modport isn't reachable through a port of that role. When a
