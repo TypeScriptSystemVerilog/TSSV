@@ -14,9 +14,9 @@ export interface AXI4Stream_Parameters extends TSSVParameters {
 }
 
 export interface AXI4Stream_Signals extends Signals {
-  ACLK: { width: 1 }
+  ACLK: { width: 1, isClock: 'posedge' }
   ACLKEN: { width: 1 }
-  ARESETn: { width: 1 }
+  ARESETn: { width: 1, isReset: 'lowasync' }
   TVALID: { width: 1 }
   TREADY: { width: 1 }
   TDATA: Signal
@@ -71,9 +71,9 @@ export class AXI4Stream extends Interface {
       role
     )
     this.signals = {
-      ACLK: { width: 1 },
+      ACLK: { width: 1, isClock: 'posedge' },
       ACLKEN: { width: 1 },
-      ARESETn: { width: 1 },
+      ARESETn: { width: 1, isReset: 'lowasync' },
       TVALID: { width: 1 },
       TREADY: { width: 1 },
       TDATA: { width: params.DATA_WIDTH || 32 },

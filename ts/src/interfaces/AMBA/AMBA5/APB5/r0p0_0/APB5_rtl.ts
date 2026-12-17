@@ -64,10 +64,10 @@ export class APB5_rtl extends Interface {
       role
     )
     this.signals = {
-      PCLK: { width: 1 },
+      PCLK: { width: 1, isClock: 'posedge' },
       PCLKEN: { width: 1 },
       PCLKENCHK: { width: 1 },
-      PRESETn: { width: 1 },
+      PRESETn: { width: 1, isReset: 'lowasync' },
       PADDR: { width: params.AW || 32 },
       PPROT: { width: 3 },
       PNSE: { width: 1 },

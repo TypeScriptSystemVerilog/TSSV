@@ -461,6 +461,52 @@ super({ name: 'PacketParse' }, {
 
   A plain `q`, `out` or port still takes a typed signal as its bits.
 
+### Interface ports as plain ports: `noInterfacePorts`
+
+Some flows can't take an interface port at a module's boundary: a module synthesized on its own,
+a Verilator top, or a tool that reads only plain ports. `setNoInterfacePorts()` writes every
+interface port of a module as plain ports, while the module's own text keeps using the interface
+(types-and-blasted-ports spec §7). A class calls it in its constructor, for every object of the
+class, or the code that builds an object calls it for that one object; the `noInterfacePorts`
+getter says whether it is on.
+
+```typescript
+this.addInterface('regs', new Memory({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }, 'inward'))
+this.addBody('assign regs.READY = regs.RE || regs.WE;')   // the module's text, as without the setting
+this.setNoInterfacePorts()
+// module RegFile (input logic clk, input logic [15:0] regs_ADDR, ..., output logic regs_READY, ...);
+//    memory_bidi_32_16_intf regs ();
+//    assign regs.ADDR = regs_ADDR;     // an input member, into the local instance
+//    assign regs_READY = regs.READY;   // an output member, out of it
+```
+
+- **Each interface port `<port>` becomes one plain port `<port>_<member>`** per member that its
+  role's modport lists, in the modport's order and direction, with the member's type. A member
+  of a type of an interface's package stays one port, of that type. Inside, a local instance of
+  the interface named `<port>` takes the port's place, with one assign per member, so the
+  module's text, its bindings, its reset waivers and its port contracts keep naming
+  `<port>.<member>`. `ports()` gives the plain ports, and its `blasted` says which interface port
+  each came from.
+- **It is set before anything reads the module's ports:** `addSubmodule()` adding the module to
+  a parent, `ports()`, or `writeSystemVerilogFiles()`. A later call throws, and it can't be
+  turned off. `addNoCombinationalPathContract()` doesn't fix the ports, so a class may declare its
+  contracts first.
+- **A plain port's name may not clash** with a port, a signal, an interface or submodule
+  instance, or another plain port of the module: that throws.
+- **A port contract** that names `<port>.<member>` keeps that name in the module's comment and in
+  `check-port-contracts`' messages; its wrappers connect the plain port.
+- **A clock or reset inside an interface** keeps its `isClock` or `isReset`, and the AMBA classes
+  mark theirs: each `*CLK` is `posedge`, and each `*RESETn` is `lowasync`. So
+  `addRegister({ ..., clk: 'apb.PCLK', reset: 'apb.PRESETn' })` works, and the reset checks
+  (§7) treat `apb.PRESETn` as a reset, with or without the setting.
+- **A parent that leaves such a port unbound,** with `autoBind` off, ties each input member to 0
+  (a typed one to its type's 0 value) and leaves each output member open, both written in the
+  instance: `.regs_ADDR('0)`, `.regs_READY()`. Verilator's `-Wall` reports each open output as
+  `PINCONNECTEMPTY`, as it reports an output left out of an instance as `PINMISSING`. A parent
+  that binds such a port throws for now: binding it member by member is TSSV #266.
+- **A null view** of such a module writes the same plain ports, and a tie names
+  `<port>.<member>` (§9).
+
 An interface's SV definition is written out the first time a module that has it as a **port**
 is emitted. A local bundle on its own doesn't cause the definition to be written. In practice
 some child always has the matching port, but a module that only declares a local bundle emits

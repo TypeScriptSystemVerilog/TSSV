@@ -10,8 +10,8 @@ export interface APB_Parameters extends TSSVParameters {
 }
 
 export interface APB_Signals extends Signals {
-  PCLK: { width: 1 }
-  PRESETn: { width: 1 }
+  PCLK: { width: 1, isClock: 'posedge' }
+  PRESETn: { width: 1, isReset: 'lowasync' }
   PADDR: Signal
   PSELx: { width: 1 }
   PENABLE: { width: 1 }
@@ -63,8 +63,8 @@ export class APB extends Interface {
       role
     )
     this.signals = {
-      PCLK: { width: 1 },
-      PRESETn: { width: 1 },
+      PCLK: { width: 1, isClock: 'posedge' },
+      PRESETn: { width: 1, isReset: 'lowasync' },
       PADDR: { width: params.ADDR_WIDTH || 32 },
       PSELx: { width: 1 },
       PENABLE: { width: 1 },

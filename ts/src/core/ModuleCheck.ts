@@ -29,7 +29,8 @@ export interface ModuleTable {
   /** the module's name, for error messages */
   name: string
   /**
-   * its ports and signals. A constant has `type` `'const logic'`, or a type of an interface's
+   * its ports and signals, and each member of its interfaces that is a reset, as
+   * `<interface>.<member>`. A constant has `type` `'const logic'`, or a type of an interface's
    * package (an `SVType`) and a bigint `value`. RST-5 follows the members of a typed signal
    */
   signals: Record<string, { direction?: string, type?: string | object, isReset?: ResetKind, value?: unknown }>

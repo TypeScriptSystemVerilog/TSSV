@@ -64,9 +64,9 @@ export class AHB5Initiator_rtl extends Interface {
       role
     )
     this.signals = {
-      HCLK: { width: 1 },
+      HCLK: { width: 1, isClock: 'posedge' },
       HCLKEN: { width: 1 },
-      HRESETn: { width: 1 },
+      HRESETn: { width: 1, isReset: 'lowasync' },
       HADDR: { width: params.AW || 32 },
       HBURST: { width: params.DIW || 8 },
       HMASTLOCK: { width: 1 },

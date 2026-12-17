@@ -15,9 +15,9 @@ export interface AHBLiteTarget_Parameters extends TSSVParameters {
 }
 
 export interface AHBLiteTarget_Signals extends Signals {
-  HCLK: { width: 1 }
+  HCLK: { width: 1, isClock: 'posedge' }
   HCLKEN: { width: 1 }
-  HRESETn: { width: 1 }
+  HRESETn: { width: 1, isReset: 'lowasync' }
   HADDR: Signal
   HBURST: { width: 3 }
   HMASTLOCK: { width: 1 }
@@ -76,9 +76,9 @@ export class AHBLiteTarget extends Interface {
       role
     )
     this.signals = {
-      HCLK: { width: 1 },
+      HCLK: { width: 1, isClock: 'posedge' },
       HCLKEN: { width: 1 },
-      HRESETn: { width: 1 },
+      HRESETn: { width: 1, isReset: 'lowasync' },
       HADDR: { width: params.ADDR_WIDTH || 32 },
       HBURST: { width: 3 },
       HMASTLOCK: { width: 1 },

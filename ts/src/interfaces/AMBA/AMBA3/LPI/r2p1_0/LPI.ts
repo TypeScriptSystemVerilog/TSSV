@@ -8,9 +8,9 @@ export interface LPI_Parameters extends TSSVParameters {
 }
 
 export interface LPI_Signals extends Signals {
-  CLK: { width: 1 }
+  CLK: { width: 1, isClock: 'posedge' }
   CLKEN: { width: 1 }
-  RESETn: { width: 1 }
+  RESETn: { width: 1, isReset: 'lowasync' }
   CSYSREQ: { width: 1 }
   CSYSACK: { width: 1 }
   CACTIVE: { width: 1 }
@@ -54,9 +54,9 @@ export class LPI extends Interface {
       role
     )
     this.signals = {
-      CLK: { width: 1 },
+      CLK: { width: 1, isClock: 'posedge' },
       CLKEN: { width: 1 },
-      RESETn: { width: 1 },
+      RESETn: { width: 1, isReset: 'lowasync' },
       CSYSREQ: { width: 1 },
       CSYSACK: { width: 1 },
       CACTIVE: { width: 1 }
