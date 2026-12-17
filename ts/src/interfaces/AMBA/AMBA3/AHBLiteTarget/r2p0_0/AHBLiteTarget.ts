@@ -65,38 +65,38 @@ export class AHBLiteTarget extends Interface {
    * or just a bundle of interconnect wires
    */
   constructor (params: AHBLiteTarget_Parameters = {}, role: AHBLiteTarget_Role = undefined) {
+    // Each default is given once, here. The name, the signals and the modports all use these values
+    const DATA_WIDTH = params.DATA_WIDTH || 32
+    const ADDR_WIDTH = params.ADDR_WIDTH || 32
+    const USER_WIDTH = params.USER_WIDTH || 0
+    const SLAVES = params.SLAVES || 0
     super(
       'AHBLiteTarget',
-      {
-        DATA_WIDTH: params.DATA_WIDTH || 32,
-        ADDR_WIDTH: params.ADDR_WIDTH || 32,
-        USER_WIDTH: params.USER_WIDTH || 0,
-        SLAVES: params.SLAVES || 0
-      },
+      { DATA_WIDTH, ADDR_WIDTH, USER_WIDTH, SLAVES },
       role
     )
     this.signals = {
       HCLK: { width: 1, isClock: 'posedge' },
       HCLKEN: { width: 1 },
       HRESETn: { width: 1, isReset: 'lowasync' },
-      HADDR: { width: params.ADDR_WIDTH || 32 },
+      HADDR: { width: ADDR_WIDTH },
       HBURST: { width: 3 },
       HMASTLOCK: { width: 1 },
       HPROT: { width: 4 },
       HSIZE: { width: 3 },
       HTRANS: { width: 2 },
-      HWDATA: { width: params.DATA_WIDTH || 32 },
+      HWDATA: { width: DATA_WIDTH },
       HWRITE: { width: 1 },
-      HRDATA: { width: params.DATA_WIDTH || 32 },
+      HRDATA: { width: DATA_WIDTH },
       HREADYOUT: { width: 1 },
       HRESP: { width: 1 },
       HSELx: { width: 1 },
       HREADY: { width: 1 }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
-      this.signals.HRUSER = { width: params.USER_WIDTH }
-      this.signals.HWUSER = { width: params.USER_WIDTH }
-      this.signals.HAUSER = { width: params.USER_WIDTH }
+    if (USER_WIDTH > 0) {
+      this.signals.HRUSER = { width: USER_WIDTH }
+      this.signals.HWUSER = { width: USER_WIDTH }
+      this.signals.HAUSER = { width: USER_WIDTH }
     }
     this.modports = {
       outward: {
@@ -115,13 +115,10 @@ export class AHBLiteTarget extends Interface {
         HREADYOUT: 'input',
         HRESP: 'input',
         HSELx: 'output',
-        HREADY: 'output',
-        HRUSER: 'input',
-        HWUSER: 'output',
-        HAUSER: 'output'
+        HREADY: 'output'
       }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
+    if (USER_WIDTH > 0) {
       this.modports.outward = {
         ...this.modports.outward,
         HRUSER: 'input',

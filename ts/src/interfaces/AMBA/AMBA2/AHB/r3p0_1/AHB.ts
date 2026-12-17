@@ -73,15 +73,15 @@ export class AHB extends Interface {
    * or just a bundle of interconnect wires
    */
   constructor (params: AHB_Parameters = {}, role: AHB_Role = undefined) {
+    // Each default is given once, here. The name, the signals and the modports all use these values
+    const DATA_WIDTH = params.DATA_WIDTH || 32
+    const HPROT_WIDTH = params.HPROT_WIDTH || 4
+    const HRESP_WIDTH = params.HRESP_WIDTH || 1
+    const USER_WIDTH = params.USER_WIDTH || 0
+    const MASTERS = params.MASTERS || 0
     super(
       'AHB',
-      {
-        DATA_WIDTH: params.DATA_WIDTH || 32,
-        HPROT_WIDTH: params.HPROT_WIDTH || 4,
-        HRESP_WIDTH: params.HRESP_WIDTH || 1,
-        USER_WIDTH: params.USER_WIDTH || 0,
-        MASTERS: params.MASTERS || 0
-      },
+      { DATA_WIDTH, HPROT_WIDTH, HRESP_WIDTH, USER_WIDTH, MASTERS },
       role
     )
     this.signals = {
@@ -91,27 +91,27 @@ export class AHB extends Interface {
       HADDR: { width: 32 },
       HBURST: { width: 3 },
       HMASTLOCK: { width: 1 },
-      HPROT: { width: params.HPROT_WIDTH || 4 },
+      HPROT: { width: HPROT_WIDTH },
       HSIZE: { width: 3 },
       HTRANS: { width: 2 },
-      HWDATA: { width: params.DATA_WIDTH || 32 },
+      HWDATA: { width: DATA_WIDTH },
       HWRITE: { width: 1 },
-      HRDATA: { width: params.DATA_WIDTH || 32 },
+      HRDATA: { width: DATA_WIDTH },
       HREADYOUT: { width: 1 },
-      HRESP: { width: params.HRESP_WIDTH || 1 },
+      HRESP: { width: HRESP_WIDTH },
       HSELx: { width: 1 },
       HREADY: { width: 1 },
       HBUSREQ: { width: 1 },
       HLOCK: { width: 1 },
       HGRANT: { width: 1 },
-      HMASTER: { width: (params.MASTERS) ? Math.ceil(Math.log2(params.MASTERS)) : 0 },
-      HSPLIT: { width: params.MASTERS || 1 },
-      HBSTRB: { width: (params.DATA_WIDTH) ? params.DATA_WIDTH >> 3 : 4 }
+      HMASTER: { width: MASTERS ? Math.ceil(Math.log2(MASTERS)) : 0 },
+      HSPLIT: { width: MASTERS || 1 },
+      HBSTRB: { width: DATA_WIDTH >> 3 }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
-      this.signals.HRUSER = { width: params.USER_WIDTH }
-      this.signals.HWUSER = { width: params.USER_WIDTH }
-      this.signals.HAUSER = { width: params.USER_WIDTH }
+    if (USER_WIDTH > 0) {
+      this.signals.HRUSER = { width: USER_WIDTH }
+      this.signals.HWUSER = { width: USER_WIDTH }
+      this.signals.HAUSER = { width: USER_WIDTH }
     }
     this.modports = {
       outward: {
@@ -133,13 +133,10 @@ export class AHB extends Interface {
         HLOCK: 'output',
         HGRANT: 'input',
         HMASTER: 'input',
-        HBSTRB: 'output',
-        HRUSER: 'input',
-        HWUSER: 'output',
-        HAUSER: 'output'
+        HBSTRB: 'output'
       }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
+    if (USER_WIDTH > 0) {
       this.modports.outward = {
         ...this.modports.outward,
         HRUSER: 'input',
