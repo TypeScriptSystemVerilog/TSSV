@@ -1,3 +1,4 @@
+import { Bits } from 'tssv/lib/core/TSSV'
 import { Harness } from 'tssv/lib/tb/Harness'
 import { LFSR, LFSRModel, PRBS7_POLY, type LFSR_Parameters } from 'tssv/lib/modules/LFSR'
 import { VectorPlayer, fetchWidth, type TableLane } from 'tssv/lib/tb/VectorPlayer'
@@ -14,11 +15,11 @@ export interface LFSRCase { tag: string, config: LFSR_Parameters }
  * width, more than it and equal to it, outputs narrower than the state, and a loadable LFSR
  */
 export const CASES: LFSRCase[] = [
-  { tag: 'prbs7', config: { width: 7n, polynomial: PRBS7_POLY, seed: 1n } },
-  { tag: 'w16_a8', config: { width: 16n, seed: 0xace1n, advance: 8n, outWidth: 8n } },
-  { tag: 'w33_a40', config: { width: 33n, polynomial: [33, 20, 0], seed: 0x1_2345_6789n, advance: 40n } },
-  { tag: 'w64_a64', config: { width: 64n, seed: 0x0123456789abcdefn, advance: 64n } },
-  { tag: 'load32', config: { width: 32n, polynomial: 'x^32 + x^22 + x^2 + x + 1', seed: 0x9e3779b9n, advance: 32n, loadable: true } }
+  { tag: 'prbs7', config: { width: 7n, polynomial: PRBS7_POLY, seed: Bits.from(1n) } },
+  { tag: 'w16_a8', config: { width: 16n, seed: Bits.from(0xace1n), advance: 8n, outWidth: 8n } },
+  { tag: 'w33_a40', config: { width: 33n, polynomial: [33, 20, 0], seed: Bits.from(0x1_2345_6789n), advance: 40n } },
+  { tag: 'w64_a64', config: { width: 64n, seed: Bits.from(0x0123456789abcdefn), advance: 64n } },
+  { tag: 'load32', config: { width: 32n, polynomial: 'x^32 + x^22 + x^2 + x + 1', seed: Bits.from(0x9e3779b9n), advance: 32n, loadable: true } }
 ]
 
 /**
@@ -46,7 +47,7 @@ export function loadLanes (): TableLane[] {
 /** What a case's check says it checks */
 export function caseDescription ({ config }: LFSRCase): string {
   const m = new LFSRModel(config)
-  const what = `an LFSR with ${m.polynomial}, ${m.advance} shift${m.advance === 1 ? '' : 's'} a step, from seed 0x${config.seed.toString(16)}`
+  const what = `an LFSR with ${m.polynomial}, ${m.advance} shift${m.advance === 1 ? '' : 's'} a step, from seed 0x${config.seed.value.toString(16)}`
   return config.loadable === true ? `${what}, restarting at each loaded seed, gives the model's values` : `${what}, gives the model's low ${m.outWidth} bits`
 }
 
@@ -57,7 +58,7 @@ export function caseDescription ({ config }: LFSRCase): string {
 export function caseLane (c: LFSRCase): TableLane {
   const m = new LFSRModel(c.config)
   const values: bigint[] = []
-  let state = c.config.seed
+  let state = c.config.seed.value
   for (let r = 0; r < ROWS; r++) {
     if (c.config.loadable === true) state = LOADS.get(r) ?? state
     values.push(m.value(state))

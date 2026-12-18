@@ -14,13 +14,14 @@
  *     "Converting from other notations");
  *   - each configuration's ports are the spec's, and bad parameters are refused.
  */
-import { type Module } from 'tssv/lib/core/TSSV'
+import { Bits, type Module } from 'tssv/lib/core/TSSV'
 import {
   LFSR, LFSRModel, MAXIMAL_LENGTH_POLY, PRBS7_POLY, PRBS9_POLY, PRBS11_POLY, PRBS15_POLY, PRBS20_POLY, PRBS23_POLY, PRBS31_POLY,
   MERSENNE_FACTORS, isPrimitive, maximalPeriod, normalizePolynomial, type LFSR_Parameters
 } from 'tssv/lib/modules/LFSR'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { moduleSV } from 'tssv/test/models/emitted'
 
 const OUT = 'sv-examples/LFSR'
 
@@ -66,9 +67,9 @@ void test('a string and an exponent list give the same polynomial and the same m
   assert.equal(text.text, 'x^16 + x^14 + x^13 + x^11 + 1')
   assert.deepEqual(text.taps, [16, 14, 13, 11])
   assert.equal(text.bits, 0x16801n)
-  const a = new LFSR({ width: 16n, polynomial: 'x^16 + x^14 + x^13 + x^11 + 1', seed: 1n })
-  const b = new LFSR({ width: 16n, polynomial: [0, 11, 13, 14, 16], seed: 1n })
-  const c = new LFSR({ width: 16n, polynomial: '1+x^11+x ^ 13+x^14+x^16', seed: 1n })
+  const a = new LFSR({ width: 16n, polynomial: 'x^16 + x^14 + x^13 + x^11 + 1', seed: Bits.from(1n) })
+  const b = new LFSR({ width: 16n, polynomial: [0, 11, 13, 14, 16], seed: Bits.from(1n) })
+  const c = new LFSR({ width: 16n, polynomial: '1+x^11+x ^ 13+x^14+x^16', seed: Bits.from(1n) })
   assert.equal(a.name, b.name)
   assert.equal(a.name, c.name)
 })
@@ -80,7 +81,7 @@ void test('x is x^1, and the terms may come in any order', () => {
 })
 
 void test('leaving the polynomial out is the same module as passing the library\'s', () => {
-  assert.equal(new LFSR({ width: 24n, seed: 5n }).name, new LFSR({ width: 24n, polynomial: MAXIMAL_LENGTH_POLY[24], seed: 5n }).name)
+  assert.equal(new LFSR({ width: 24n, seed: Bits.from(5n) }).name, new LFSR({ width: 24n, polynomial: MAXIMAL_LENGTH_POLY[24], seed: Bits.from(5n) }).name)
 })
 
 const MALFORMED: Array<[string, string | number[], string]> = [
@@ -95,7 +96,7 @@ const MALFORMED: Array<[string, string | number[], string]> = [
   ['no terms', [], 'polynomial [] has no terms']
 ]
 for (const [what, p, message] of MALFORMED) {
-  void test(`a polynomial with ${what} is refused`, () => { throwsWith(() => new LFSR({ width: 4n, polynomial: p, seed: 1n }), message) })
+  void test(`a polynomial with ${what} is refused`, () => { throwsWith(() => new LFSR({ width: 4n, polynomial: p, seed: Bits.from(1n) }), message) })
 }
 
 // ---------------------------------------------------------------- the factor table
@@ -349,7 +350,7 @@ void test('an XNOR LFSR, as XAPP052 draws it, is the complement of LFSR from the
 })
 
 void test('CRC-16-CCITT\'s polynomial isn\'t maximal-length, so an LFSR refuses it', () => {
-  throwsWith(() => new LFSR({ width: 16n, polynomial: 'x^16 + x^12 + x^5 + 1', seed: 1n }),
+  throwsWith(() => new LFSR({ width: 16n, polynomial: 'x^16 + x^12 + x^5 + 1', seed: Bits.from(1n) }),
     "polynomial x^16 + x^12 + x^5 + 1 isn't maximal-length (it isn't primitive)")
 })
 
@@ -370,17 +371,17 @@ function specPorts (width: number, outWidth: number, loadable: boolean): string[
 // outWidth a slice of the state. Widths from 2 up to the library's largest. Each advance here shares
 // no factor with 2^width − 1.
 const CONFIGS: LFSR_Parameters[] = [
-  { width: 2n, seed: 1n },
-  { width: 2n, seed: 3n, advance: 2n, loadable: true },
-  { width: 7n, polynomial: PRBS7_POLY, seed: 1n },
-  { width: 7n, polynomial: [7, 6, 0], seed: 0x55n, advance: 7n, outWidth: 1n },
-  { width: 16n, seed: 0xace1n },
-  { width: 16n, seed: 0xace1n, advance: 8n, outWidth: 8n },
-  { width: 16n, polynomial: 'x^16 + x^14 + x^13 + x^11 + 1', seed: 0xace1n, advance: 16n, loadable: true },
-  { width: 33n, polynomial: [33, 20, 0], seed: 0x1_2345_6789n, advance: 40n },
-  { width: 64n, seed: 0x0123456789abcdefn, advance: 64n, outWidth: 32n, loadable: true },
-  { width: 168n, seed: 1n << 167n, advance: 8n },
-  { width: 168n, seed: 12345n, advance: 256n, outWidth: 100n }
+  { width: 2n, seed: Bits.from(1n) },
+  { width: 2n, seed: Bits.from(3n), advance: 2n, loadable: true },
+  { width: 7n, polynomial: PRBS7_POLY, seed: Bits.from(1n) },
+  { width: 7n, polynomial: [7, 6, 0], seed: Bits.from(0x55n), advance: 7n, outWidth: 1n },
+  { width: 16n, seed: Bits.from(0xace1n) },
+  { width: 16n, seed: Bits.from(0xace1n), advance: 8n, outWidth: 8n },
+  { width: 16n, polynomial: 'x^16 + x^14 + x^13 + x^11 + 1', seed: Bits.from(0xace1n), advance: 16n, loadable: true },
+  { width: 33n, polynomial: [33, 20, 0], seed: Bits.from(0x1_2345_6789n), advance: 40n },
+  { width: 64n, seed: Bits.from(0x0123456789abcdefn), advance: 64n, outWidth: 32n, loadable: true },
+  { width: 168n, seed: Bits.from(1n << 167n), advance: 8n },
+  { width: 168n, seed: Bits.from(12345n), advance: 256n, outWidth: 100n }
 ]
 
 for (const config of CONFIGS) {
@@ -393,35 +394,50 @@ for (const config of CONFIGS) {
 }
 
 void test('loadable, outWidth and advance are each part of the module\'s name', () => {
-  const base: LFSR_Parameters = { width: 16n, seed: 1n }
+  const base: LFSR_Parameters = { width: 16n, seed: Bits.from(1n) }
   const names = [base, { ...base, loadable: true }, { ...base, outWidth: 8n }, { ...base, advance: 8n }].map(p => new LFSR(p).name)
   assert.equal(new Set(names).size, names.length)
   assert.equal(new LFSR({ ...base, loadable: false, outWidth: 16n, advance: 1n }).name, new LFSR(base).name)
 })
 
 void test('disablePolyChecks builds an LFSR the checks would refuse, and doesn\'t change the module', () => {
-  const p: LFSR_Parameters = { width: 4n, polynomial: 'x^4 + x^2 + 1', seed: 1n, advance: 3n }
+  const p: LFSR_Parameters = { width: 4n, polynomial: 'x^4 + x^2 + 1', seed: Bits.from(1n), advance: 3n }
   const a = new LFSR({ ...p, disablePolyChecks: true })
-  assert.equal(a.name, new LFSR({ width: 4n, polynomial: [4, 2, 0], seed: 1n, advance: 3n, disablePolyChecks: true }).name)
-  assert.doesNotThrow(() => new LFSR({ width: 200n, polynomial: [200, 163, 0], seed: 1n, disablePolyChecks: true }))
+  assert.equal(a.name, new LFSR({ width: 4n, polynomial: [4, 2, 0], seed: Bits.from(1n), advance: 3n, disablePolyChecks: true }).name)
+  assert.doesNotThrow(() => new LFSR({ width: 200n, polynomial: [200, 163, 0], seed: Bits.from(1n), disablePolyChecks: true }))
 })
 
 const REFUSED: Array<[string, () => unknown, string]> = [
-  ['a width of 1', () => new LFSR({ width: 1n, polynomial: 'x + 1', seed: 1n }), 'width must be a bigint of 2 or more, got 1'],
-  ['a width above the library, with no polynomial', () => new LFSR({ width: 169n, seed: 1n }), 'MAXIMAL_LENGTH_POLY has no polynomial for width 169 (it covers 2 to 168), so give one'],
-  ['a polynomial of another degree', () => new LFSR({ width: 16n, polynomial: PRBS15_POLY, seed: 1n }), "polynomial 'x^15 + x^14 + 1' has degree 15, but the width is 16"],
-  ['a polynomial that isn\'t maximal-length', () => new LFSR({ width: 4n, polynomial: 'x^4 + x^2 + 1', seed: 1n }),
+  ['a width of 1', () => new LFSR({ width: 1n, polynomial: 'x + 1', seed: Bits.from(1n) }), 'width must be a bigint of 2 or more, got 1'],
+  ['a width above the library, with no polynomial', () => new LFSR({ width: 169n, seed: Bits.from(1n) }), 'MAXIMAL_LENGTH_POLY has no polynomial for width 169 (it covers 2 to 168), so give one'],
+  ['a polynomial of another degree', () => new LFSR({ width: 16n, polynomial: PRBS15_POLY, seed: Bits.from(1n) }), "polynomial 'x^15 + x^14 + 1' has degree 15, but the width is 16"],
+  ['a polynomial that isn\'t maximal-length', () => new LFSR({ width: 4n, polynomial: 'x^4 + x^2 + 1', seed: Bits.from(1n) }),
     "polynomial x^4 + x^2 + 1 isn't maximal-length (it isn't primitive), so its sequence repeats before visiting all 15 non-zero states. Use MAXIMAL_LENGTH_POLY[4], or pass disablePolyChecks: true"],
-  ['an advance that shortens the period', () => new LFSR({ width: 16n, seed: 1n, advance: 3n }),
+  ['an advance that shortens the period', () => new LFSR({ width: 16n, seed: Bits.from(1n), advance: 3n }),
     'an advance of 3 shares the factor 3 with 2^16 − 1 = 65535, so the sequence repeats after 21845 steps instead of 65535'],
-  ['a width the factor table doesn\'t cover', () => new LFSR({ width: 200n, polynomial: [200, 163, 0], seed: 1n }),
+  ['a width the factor table doesn\'t cover', () => new LFSR({ width: 200n, polynomial: [200, 163, 0], seed: Bits.from(1n) }),
     "polynomial x^200 + x^163 + 1 can't be checked for maximal length, since the factor table covers widths 2 to 168; pass disablePolyChecks: true to build it unchecked"],
-  ['a seed of 0, the lock-up state', () => new LFSR({ width: 16n, seed: 0n }), 'seed must be a non-zero 16-bit value (0 is the lock-up state, which an LFSR never leaves), got 0'],
-  ['a seed wider than the state', () => new LFSR({ width: 16n, seed: 1n << 16n }), 'seed must be a non-zero 16-bit value'],
-  ['an outWidth wider than the state', () => new LFSR({ width: 16n, seed: 1n, outWidth: 17n }), 'outWidth must be 1 to 16, got 17'],
-  ['an outWidth of 0', () => new LFSR({ width: 16n, seed: 1n, outWidth: 0n }), 'outWidth must be 1 to 16, got 0'],
-  ['an advance of 0', () => new LFSR({ width: 16n, seed: 1n, advance: 0n }), 'advance must be 1 or more, got 0']
+  ['a seed of 0, the lock-up state', () => new LFSR({ width: 16n, seed: Bits.from(0n) }),
+    'seed must be an unsigned Bits whose value is a non-zero 16-bit value (0 is the lock-up state, which an LFSR never leaves), such as Bits.from(0xace1n), got 0'],
+  ['a seed wider than the state', () => new LFSR({ width: 16n, seed: Bits.from(1n << 16n) }), 'seed must be an unsigned Bits whose value is a non-zero 16-bit value'],
+  ['a signed seed', () => new LFSR({ width: 16n, seed: Bits.from(5n, { signed: true }) }), 'seed must be an unsigned Bits whose value is a non-zero 16-bit value (0 is the lock-up state, which an LFSR never leaves), such as Bits.from(0xace1n), got a signed 5'],
+  ['an outWidth wider than the state', () => new LFSR({ width: 16n, seed: Bits.from(1n), outWidth: 17n }), 'outWidth must be 1 to 16, got 17'],
+  ['an outWidth of 0', () => new LFSR({ width: 16n, seed: Bits.from(1n), outWidth: 0n }), 'outWidth must be 1 to 16, got 0'],
+  ['an advance of 0', () => new LFSR({ width: 16n, seed: Bits.from(1n), advance: 0n }), 'advance must be 1 or more, got 0']
 ]
 for (const [what, f, message] of REFUSED) {
   void test(`${what} is refused`, () => { throwsWith(f, message) })
 }
+
+// A seed is a Bits (#307): LFSR writes it at the state's width, whatever width it was given, and
+// the derived name holds its value, as it held the bigint's
+void test('the seed is written at the state\'s width, and the name holds its value', () => {
+  const narrow = new LFSR({ width: 16n, seed: Bits.from(0xacn) })
+  const full = new LFSR({ width: 16n, seed: new Bits(16, 0xacn) })
+  assert.equal(narrow.name, full.name)
+  assert.match(narrow.name, /_172_16$/)
+  const sv = moduleSV(narrow)
+  assert.ok(sv.includes("localparam logic [15:0] seed = 16'hac;"), sv)
+  const wide = moduleSV(new LFSR({ width: 168n, seed: Bits.from(1n << 167n), advance: 8n }))
+  assert.ok(wide.includes(`localparam logic [167:0] seed = 168'h8${'0'.repeat(41)};`), wide)
+})

@@ -1,4 +1,4 @@
-import TSSV, { Expr } from 'tssv/lib/core/TSSV'
+import TSSV, { Bits, Expr } from 'tssv/lib/core/TSSV'
 import { LFSR } from '../modules/LFSR/LFSR.js'
 
 /** A rate is a chance in 256 per cycle, 0 (never) to 256 (every cycle), so 9 bits. */
@@ -55,7 +55,7 @@ export class Throttle extends TSSV.Module {
 
     // A random byte each cycle, and whether it falls under the rate
     this.addSignal('draw', { width: 8 })
-    this.addSubmodule('rate_lfsr', new LFSR({ width: 32n, seed: params.seed, outWidth: 8n, advance: 8n }),
+    this.addSubmodule('rate_lfsr', new LFSR({ width: 32n, seed: Bits.from(params.seed), outWidth: 8n, advance: 8n }),
       { clk: 'clk', rst_n: 'rst_b', step: 1n, value: 'draw' }, false)
     this.addAssign({ in: new Expr(`{1'b0, draw} < rate`), out: 'allow' })
   }

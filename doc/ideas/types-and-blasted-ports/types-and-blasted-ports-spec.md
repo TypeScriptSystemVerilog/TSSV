@@ -41,7 +41,8 @@ TSSV gains five things. The first three build on each other; the last two stand 
    package.
 3. **Types and constants in use** (§5). A module uses an interface's types on its signals and
    ports, and its constants and types in its own text, without an instance of the interface. An
-   interface types its signals with its own types or another interface's.
+   interface types its signals with its own types or another interface's. A module may also have
+   types of its own, which only its own logic uses (§5.4).
 4. **A module's parameters as localparams** (§6), under the rules of a package's constants.
 5. **`noInterfacePorts`** (§7). A module with this setting has its interface ports written as one
    plain port per member, and every binding to it is written member by member. Inside, the module
@@ -140,9 +141,11 @@ be used at all.
 
 Each waiver carries its justification, as the SV guide's LINT-3 asks. Without a package, the
 `DECLFILENAME` waiver's justification says that the file has the interface's name without `_intf`.
-In a run that imports an SV file that sets a `` `timescale ``, the package also sits inside a
-`TIMESCALEMOD` waiver: a package compiled before that file has no timescale, and Verilator flags
-it, where it didn't flag an interface. A file with no package has no such waiver.
+The package also sits inside a `TIMESCALEMOD` waiver, always: a package has no timescale, and
+Verilator flags one compiled before a file that sets a `` `timescale ``, where it didn't flag an
+interface. Which files a build compiles, and in what order, isn't known when TSSV writes the file:
+one may come from a module that a run omits, from an `` `include ``, or from another run that
+writes into the same folder (#297 item 14). A file with no package has no such waiver.
 
 ```systemverilog
 `ifndef DEF__PacketBus_d8__                        // the guard, after the generated header
@@ -152,15 +155,17 @@ it, where it didn't flag an interface. A file with no package has no such waiver
 // ------------------------------------------------------------------
 // dataWidth = 8
 // ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package PacketBus_d8;                              // only if the interface has constants or types
   /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
-  localparam int unsigned dataWidth = 8;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
   typedef enum logic [1:0] { READ = 2'd0, WRITE = 2'd1, DATA = 2'd2 } kind_e;
   typedef struct packed { kind_e kind; logic [3:0] dest; logic [5:0] len; } head_t;  // 12 bits
   typedef struct packed { logic [3:0] pad; logic [7:0] data; } beat_t;           // padded by TSSV
   typedef union packed { head_t head; beat_t beat; } word_t;                     // 12 bits
 endpackage
+/* verilator lint_on TIMESCALEMOD */
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package (LINT-3)
 interface PacketBus_d8_intf;                         // only if the interface declares signals
@@ -173,6 +178,11 @@ endinterface
 /* verilator lint_on DECLFILENAME */
 `endif // DEF__PacketBus_d8__
 ```
+
+A package's name is seen by every module compiled after it, so a module's port, signal or
+instance with the same name hides it: Verilator's `-Wall` reports `VARHIDDEN`, and a port of that
+name doesn't compile at all. `writeSystemVerilogFiles()` throws on one, naming the module, the name
+and the interface. Rename it, or give the interface another name (#297 item 17).
 
 ### 4.2 Why this layout
 
@@ -200,32 +210,45 @@ module includes only that one file.
 
 ### 4.3 Constants
 
-- **Each parameter that is a whole number, a bigint or a boolean becomes a localparam,** with the
-  parameter's name as it is in TypeScript, such as `dataWidth`, and the value TSSV computed. Every
-  other parameter stays in the parameter comment only, unless the class asks for it. `name` is
-  never written:
+- **Each parameter that is a whole number, a bigint, a `Bits` or a boolean becomes a localparam,**
+  with the parameter's name as it is in TypeScript, such as `dataWidth`, and the value TSSV
+  computed. Every other parameter stays in the parameter comment only, unless the class asks for
+  it. `name` is never written:
 
   | Parameter value | Localparam |
   | --- | --- |
-  | A number | `localparam int unsigned dataWidth = 8;`, or `int` if it can be negative |
-  | A number or bigint that needs more than 32 bits, up to 64 | `localparam longint unsigned seed = 64'h…;` |
-  | A wider one | `localparam logic [127:0] big = 128'h…;`, its width rounded up to a multiple of 64 |
+  | A whole number or a bigint | `localparam longint dataWidth = 8;`, whatever its value, from −2^63 to 2^63−1 |
+  | A `Bits`, a bit pattern of a fixed width | `localparam logic [15:0] seed = 16'hace1;`, or `logic signed [15:0]` |
   | A boolean | `localparam bit bypass = 1'b1;` |
   | A string, if the class asks | `localparam string mode = "fast";` |
-  | An array of whole numbers or bigints, if the class asks | `localparam int unsigned depths [3] = '{4, 8, 16};`, in the smallest type that holds every element |
-  | A number that isn't whole, if the class asks | `localparam real ratio = 0.5;` |
+  | An array of whole numbers or bigints, if the class asks | `localparam longint depths [3] = '{4, 8, 16};` |
+  | A number that isn't whole | None, and writing it throws unless the class leaves it out: no localparam is `real` |
+  | A whole number or bigint outside `longint` | None, and writing it throws: the class declares it as a `Bits` |
   | An object | None: an object parameter is never written as constants |
 
+- **A constant's type never follows its value.** Every whole number and bigint is a `longint`, so
+  `threshold: 3` and `threshold: -3` are both signed, and text such as `a < 8'(threshold)`
+  compares signed for both. A `longint` holds every whole number a TypeScript `number` can hold,
+  up to 2^53.
+- **A bit pattern is a `Bits`,** a class that holds a width and a value: `new Bits(16, 0xace1n)`,
+  or `Bits.from(0xace1n)` for the narrowest width that holds it, or
+  `new Bits(8, -5n, { signed: true })`. A class's parameters interface declares such a parameter
+  as `Bits`, so the caller makes one, and a class may rewrite it at another width, as `LFSR` writes
+  its seed at the state's width. Use it for a value wider than `longint`, or one whose width is
+  part of what it means. A derived module name holds its value, as it would a bigint's.
+- **Literals don't overflow.** A `longint` from −2^31+1 to 2^31−1 is written in plain decimal, `8`
+  or `-3`, and any other is sized, `64'sd81985529216486895` or `-64'sd2147483648`, since an unsized
+  literal is 32 bits and slang warns when one overflows (#297 item 19). A `Bits` is written in hex,
+  `16'hace1`, and a negative signed one as `-16'sd5`.
 - **Strings and arrays only on request,** for two reasons. Yosys's own reader rejects a string or
   array localparam. And some such parameters are whole data sets: a ROM's contents, or the files
   an `IpXactComponent` reads. `ROM`, `IpXactComponent` and `RegisterBlock` shorten their
   parameter comment for that reason. A class names the parameters it wants written, or left out,
   with `static localparams = { add: ['mode'], omit: ['type'] }`, which a subclass inherits. An
   added value that SV can't hold throws: a string with a quote, a backslash or a newline, an
-  empty array, or an array of anything but whole numbers and bigints.
-- **A constant has no width of its own, only a value.** TSSV can't know the width a parameter
-  stands for, so it writes the smallest of 32 bits, 64 bits or a multiple of 64 that holds the
-  value. Text that uses a constant in a narrower or wider context casts it, as in `5'(depth)`.
+  empty array, or an array of anything but whole numbers and bigints in `longint`'s range.
+- **Text that uses a constant in a narrower context casts it,** as in `5'(depth)`, since a
+  `longint` is 64 bits wide.
 - **A constant names a value; it sizes nothing.** TSSV still sizes every signal, port and type
   field with numbers (PARAM-4 of the TSSV coding style). The localparam gives the same value a
   name, for a module's own text (§5.2) and for hand-written SV, such as a testbench or an
@@ -248,10 +271,10 @@ module includes only that one file.
   `word_t`'s `head_t` above, or a type from another interface's package, named in full, such as
   `Inner_d16::frame_t` (§5.1). TSSV refuses a cycle, where two packages' types use each other's
   (§4.5).
-- **Assigning `types` checks them at once.** Each key is its type's name, a type belongs to one
-  interface, and every type a type uses is among them or belongs to another interface. No name is
-  used twice among the types and enum members, field and member names are legal SV identifiers
-  and not keywords, and an enum's values are unique.
+- **`addType()` checks each type at once.** A type belongs to one interface or module, and is
+  added after the types of the same interface that it uses; a type of another interface needs no
+  adding. No name is used twice among the types and enum members, field and member names are
+  legal SV identifiers and not keywords, and an enum's values are unique.
 - **Values written into an enum signal are member names.** That covers every value TSSV writes:
   a register's reset, a constant, such as `PacketBus_d8::READ`, a null view's tie, and a mux's
   default, which is cast, `PacketBus_d8::kind_e'('x)`. TSSV refuses a value that no member has.
@@ -288,6 +311,7 @@ module includes only that one file.
 - **A module's own text,** through the package's name: a constant, such as
   `PacketBus_d8::dataWidth`, a type, such as a cast to `PacketBus_d8::kind_e`, or an enum member.
   The module declares the package it uses (§5.2), because TSSV can't read the text it passes on.
+- **Not a module's own type** (§5.4). Only that module's own signals, constants and text use it.
 - **Binding a typed signal to a port of the same type,** as TSSV binds plain
   ports to interface members (`inst.SIG`). TSSV checks that the two types are the same: their
   package names and type names are equal, as it checks an interface binding by comparing
@@ -304,8 +328,9 @@ The API:
   in `ts/src/core/Types.ts`. A field or member is `{ name, width }` for plain `logic`, or
   `{ name, type }` for another type, from this interface or another one. The first field is the
   most significant. A union pads a narrower struct member with a `pad` field at its top.
-- **`this.types = { ... }`** in the interface's constructor. The keys are the types' names, and the
-  assignment links each type to the interface object.
+- **`this.addType(type)`** in the interface's constructor, once per type, each after the types of
+  this interface that it uses. It links the type to the interface object and returns it. The
+  object's `types` then holds the types by name, in the order added.
 - **`type` on a signal or port** takes a type object as well as the strings `'logic'`, `'wire'`,
   `'reg'` and `'const logic'`: `{ type: word }`. Its width comes from the type, and a typed
   signal takes no `width` or `isSigned`.
@@ -330,9 +355,9 @@ class PacketBus extends Interface {
       { name: 'len',  width: 6 }
     ])
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
-    const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
+    const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])  // pads beat_t
 
-    this.types = { kind_e: kind, head_t: head, beat_t: beat, word_t: word }   // the package's types, linked here
+    for (const t of [kind, head, beat, word]) this.addType(t)   // the package's types, linked here, in order
     this.signals = { word: { type: word }, is_head: { width: 1 }, valid: { width: 1 } }
     this.modports = { source: { ... }, sink: { ... } }
   }
@@ -356,8 +381,8 @@ this.addSubmodule('u_parse', new PacketParse(),               // its plain ports
 Only `addInterface()` puts an instance in the module's SV. A module that needs just the types, such
 as `PacketParse`, makes the object the same way and doesn't add it.
 
-Each type is linked to the interface object it belongs to: the base class links every type when the
-constructor assigns `this.types`. From `bus.types.kind_e` alone, TSSV can
+Each type is linked to the interface object it belongs to: `addType()` links it. The union pads
+`beat_t` when it is built, so it is built before `beat_t` is added. From `bus.types.kind_e` alone, TSSV can
 then write `PacketBus_d8::kind_e` and include the interface's file. Two `PacketBus` objects with the
 same parameters each have their own type objects, so TSSV compares types by name (§3.2).
 
@@ -422,6 +447,52 @@ signal straight to `PacketParse`'s plain port:
   PacketParse u_parse (..., .word(bus.word), ...);
 ```
 
+### 5.4 A module's own types
+
+A type that only one module's logic uses, such as a state machine's state enum, isn't part of any
+interface, so it doesn't sit in one. The module adds it with `this.addType(type)`, as an interface
+does, and TSSV writes it in the module:
+
+```ts
+// In Pacer's constructor, after super():
+const state = this.addType(new Enum('state_e', 2, { IDLE: 0, RUN: 1, DRAIN: 2 }))
+this.addConstSignal('LAST', BigInt(depth) - 1n, false, 8)
+this.addSignal('state_q', { type: state })
+this.addSignal('state_nxt', { type: state })
+this.addRegister({ d: 'state_nxt', clk: 'clk', reset: 'rst_n', q: 'state_q' })
+this.addCombAlways({ outputs: ['state_nxt'] }, `... if (count_q == LAST) state_nxt = DRAIN; ...`)
+```
+
+```systemverilog
+module Pacer_8 (...);
+  /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
+  localparam longint depth = 8;
+  /* verilator lint_on UNUSEDPARAM */
+  typedef enum logic [1:0] {IDLE = 2'd0, RUN = 2'd1, DRAIN = 2'd2} state_e;
+  const logic [7:0] LAST = 8'd7;
+  state_e state_q;
+  state_e state_nxt;
+  ...
+      state_q <= IDLE;   // the reset, by member name, as for an interface's enum
+```
+
+- **It is written as a `typedef` in the module,** after the localparams and before the signals, in
+  the order added, and named bare: `state_e`, and an enum's members as `IDLE`. It may use an
+  interface's type, which it names in full, and the module's file then includes that interface's.
+- **Only the module's own signals, constants and text use it.** No other module can name it, so a
+  port, an interface's signal, or another module's signal or type with it throws, naming the TSSV
+  guide's MOD-7, which says to declare such a type on an interface.
+- **Its names are the module's.** A type or an enum member may not take the name of a port, a
+  signal, an interface or submodule instance, or a localparam (§6).
+- **Everything TSSV does with an interface's type works on it:** registers and their resets by
+  member name, a mux's cast X default, typed constants, the reset checks, and `pack()` and
+  `unpack()` in tests.
+- **A constant that only the module's text names is a constant signal,** `addConstSignal()`, as
+  above, not a localparam. A `const` isn't an elaboration-time constant, so it can't size a
+  declaration or appear in a `generate`; TSSV sizes everything with numbers anyway. The module's
+  text declares no `typedef` or `localparam` of its own, since TSSV's checks and builders don't
+  see one.
+
 ## 6. A module's parameters as localparams
 
 A TSSV module writes its own parameters as localparams too, at the top of its body, below the
@@ -440,9 +511,9 @@ macroConfig: 'sram_1rw' }`:
   // macroConfig = sram_1rw
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */
-  localparam bit          bypass = 1'b0;
-  localparam int unsigned dataWidth = 32;
-  localparam int unsigned depth = 16;              // macroConfig, a string, is not written
+  localparam bit     bypass = 1'b0;
+  localparam longint dataWidth = 32;
+  localparam longint depth = 16;                   // macroConfig, a string, is not written
   /* verilator lint_on UNUSEDPARAM */
   ...
   assign full = (count == 5'(depth));             // the module's own text names it directly
@@ -451,8 +522,9 @@ macroConfig: 'sram_1rw' }`:
 - **Body text names a localparam directly,** as `depth`, with no package name, and a testbench can
   read it through the hierarchy, as `u_fifo.depth`.
 - **Names must not clash.** Writing the module throws on a parameter it writes whose name is a
-  port's, a signal's, an interface or submodule instance's, or an SV keyword. A clash with a name
-  that only body text declares shows up in lint.
+  port's, a signal's, an interface or submodule instance's, one of the module's own types or enum
+  members (§5.4), or an SV keyword. A clash with a name that only body text declares shows up in
+  lint.
 - **A module imported with `addSystemVerilogSubmodule()` is unchanged.** It declares real SV
   parameters.
 - **A null view's stub has no localparams,** as it has no parameter comment: it stands for a
@@ -603,8 +675,8 @@ The spike left these to settle; the epic settled them as follows.
 
 - **Names** (§3): #122's check, for modules and interfaces; #179's opt-in `name`, for modules and
   interfaces; `createMissing` making the child's interface class.
-- **`Interface`** gained its types, each linked to the interface object it belongs to, and writes
-  its parameters as localparams (§4.3).
+- **`Interface`** gained its types, each added with `addType()` and linked to the interface object
+  it belongs to, and writes its parameters as localparams (§4.3).
 - **The file layout** (§4.1). `interfaceName()` stays the expanded name, used for the package, if
   there is one, and the file. `svInterfaceName()` returns `{NAME}_intf` for every place that writes
   the SV interface's name. The parameter comment comes from the code that writes a module's, which
@@ -625,8 +697,9 @@ The spike left these to settle; the epic settled them as follows.
   type's link, and from the packages it declares with `usePackage()`, not only from its instances
   and ports, and writes each one's file. It writes an interface's includes and orders the files
   (§4.5).
-- **`Module`** gained `usePackage()` and its check at emission (§5.2), its localparams (§6),
-  written by the same code as a package's, and the `noInterfacePorts` setting (§7).
+- **`Module`** gained `usePackage()` and its check at emission (§5.2), its own types with
+  `addType()` (§5.4), its localparams (§6), written by the same code as a package's, and the
+  `noInterfacePorts` setting (§7).
 - **The parts that types touch:**
   - declarations, with widths from the type;
   - width lookups through member selects;
@@ -779,8 +852,8 @@ None. The spike answered the two this spec had (§12):
   trips Verilator's `TIMESCALEMOD`, where an interface didn't (§4.1). `IpXactComponent`'s
   examples import such files.
 - **A constant has no width of its own** (§4.3). The first prototype wrote a 64-bit seed as 57
-  bits, its value's width, and Verilator flagged its use on a 64-bit port. Constants are now 32
-  bits, 64 bits, or a multiple of 64.
+  bits, its value's width, and Verilator flagged its use on a 64-bit port. A whole number is now
+  a `longint`, and a bit pattern a `Bits`, which carries its own width.
 - **The emission check sees only the packages the run writes** (§5.2). A module that names a
   package no module of the run uses, without declaring it, passes the check, and lint then fails
   on the unknown package.
