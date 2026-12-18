@@ -296,7 +296,7 @@ up as SystemVerilog that a linter or simulator rejects, or, for rule 7, as an un
    clock signal`, and the reset checks don't see the reset
    ([concepts.md §4](../framework/concepts.md)).
 7. **Make a field of your own `private`, never `#private`.** With `createMissing`, `addSubmodule`
-   gives a parent a copy of a child's port ([concepts.md §5](../framework/concepts.md)), and a copy
+   gives a parent a copy of a child's port ([concepts.md §5](../framework/concepts.md#autobind-default-true)), and a copy
    doesn't get the `#` fields. If `interfaceName()` reads one, the copy throws `TypeError: Cannot read
    private member ... from an object whose class did not declare it`, which names neither the port
    nor the class. TypeScript's `private` fields are copied.
