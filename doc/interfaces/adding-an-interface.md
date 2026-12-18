@@ -190,7 +190,9 @@ Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam longi
    each before the types that use it.
 3. Add each type with `this.addType()`, after the types of this interface that it uses. It
    returns the type, so one line can build and add it: `const kind = this.addType(new Enum(...))`.
-4. Set `this.signals`. Give a typed signal `{ type: head }` and no `width`.
+4. Set `this.signals`. Give a typed signal `{ type: head }` and no `width`. Mark each clock with
+   its edge, `isClock: 'posedge'`, and each reset with its kind, such as `isReset: 'lowasync'`,
+   from the protocol's spec (rule 6 below).
 5. Set `this.modports`.
 6. Compile, write a module for each role, and lint it, as in
    ["Checking a new interface"](#checking-a-new-interface).
@@ -289,10 +291,10 @@ up as SystemVerilog that a linter or simulator rejects, or, for rule 7, as an un
    `_`: the class `AXI4_Lite` in `AXI4-Lite.ts` passes `'AXI4_Lite'`.
 6. **Widths default to 1.** Set `isSigned` on a signal only if the bundle really carries a signed
    value. The emitted declarations are `logic`, unless a signal takes one of the package's types
-   or another interface's (above). Mark a clock with its edge, `isClock: 'posedge'`, and a reset
-   with its kind, such as `isReset: 'lowasync'`, from the protocol's spec. Without the mark,
-   `addRegister({ clk: 'bus.ACLK' })` throws `bus.ACLK is not a clock signal`, and the reset
-   checks don't see the reset ([concepts.md §4](../framework/concepts.md)).
+   or another interface's (above). Mark the clocks and resets, as step 4 of "Declaring the
+   types" says: without the mark, `addRegister({ clk: 'bus.ACLK' })` throws `bus.ACLK is not a
+   clock signal`, and the reset checks don't see the reset
+   ([concepts.md §4](../framework/concepts.md)).
 7. **Make a field of your own `private`, never `#private`.** With `createMissing`, `addSubmodule`
    gives a parent a copy of a child's port ([concepts.md §5](../framework/concepts.md)), and a copy
    doesn't get the `#` fields. If `interfaceName()` reads one, the copy throws `TypeError: Cannot read
@@ -387,7 +389,8 @@ The output is a draft. Before committing it:
 - **Check each clock's edge and each reset's kind.** The XML says only that a port is a clock or
   a reset, so the tool writes `isClock: 'posedge'` and `isReset: 'lowasync'`, which is right for
   AMBA's `ACLK` and `ARESETn`. Correct any mark that the protocol's spec contradicts, such as an
-  active-high reset, and mark a clock or reset that the XML doesn't qualify (rule 6 in §1).
+  active-high reset, and mark a clock or reset that the XML doesn't qualify (step 4 of
+  "Declaring the types", in §1).
 - **Make optional signals conditional.** Every port in the XML becomes a signal, including those
   the spec marks optional. Add parameters for them as `AXI4.ts` does, and follow the rules in §1.
 - **Move the file** to its AMBA path (§2) and check that its imports resolve.
