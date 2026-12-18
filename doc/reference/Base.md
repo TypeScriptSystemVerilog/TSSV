@@ -1244,7 +1244,7 @@ add a constant literal signal to the generated SystemVerilog module: `const logi
 
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
-| `name` | `string` \| `undefined` | `undefined` | signal name. Without one, `const_w<width><s|u><value>`, with `m` before the magnitude of a negative value. A name that is already a signal is returned as is, and nothing new is declared |
+| `name` | `string` \| `undefined` | `undefined` | signal name. Without one, `const_w<width><s|u><value>`, with `m` before the magnitude of a negative value. A second call with the same name, value, width and sign returns the constant of the first |
 | `value` | `bigint` | `undefined` | signal literal value. It's declared with a sized literal at the signal's width. |
 | `isSigned` | `boolean` | `false` | whether the signal is signed or not. A negative value is always signed |
 | `width` | `number` \| [`SVType`](Types.md#abstract-svtype) \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)). Or a type, of an interface's package or the module's own ([Module.addType](#addtype-1)), which sets the width (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;` or `const state_e <name> = RUN;`, its value written as the name of the enum member that has it, and a struct or union constant takes only 0, written `'0`. Without a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0`, and without the package for a module's own type |
@@ -1265,6 +1265,12 @@ the constant's signal
 member has, `addConstSignal(<name>): a signal of type <type> takes only 0, ...` for a
 struct or union value that isn't 0, or `addConstSignal(<name>): a constant of type <type>
 takes no isSigned` for a typed constant that is signed
+
+###### Throws
+
+`addConstSignal(<name>): the module already has <declaration>, so <name> can't also be
+<declaration>` for the name of a port or signal, or of a constant with another value, width,
+sign or type
 
 ###### Example
 
@@ -1328,6 +1334,11 @@ The array of signals
 ###### Throws
 
 `width:<width> is insufficient for value: <value>` for a `width` too narrow for a value
+
+###### Throws
+
+`addConstSignal(<name>_<i>): the module already has ...` as [Module.addConstSignal](#addconstsignal)
+does, for a name the module already has
 
 ###### Example
 
@@ -1765,6 +1776,11 @@ have, or `<signal> array signal used as normal signal in addMux()` for an array
 
 ###### Throws
 
+`<in> signal not found in addMux(): <type>: it has no field <name>` for an input that
+selects a member a typed signal doesn't have
+
+###### Throws
+
 `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
 
 ###### Throws
@@ -2033,6 +2049,11 @@ module doesn't have, or `<signal> array signal used as normal signal in addRound
 
 `<out>_biased signal already exists` if the bias signal's name is taken
 
+###### Throws
+
+`addRound(<out>): <out> is an enum, ...` or `addRound(<out>): <out> is a constant, ...`
+for an `out` that takes no rounded value
+
 ###### Example
 
 **Round a 16-bit sum to 9 bits, dropping 8 bits, half to even**
@@ -2104,6 +2125,11 @@ have, or `<signal> array signal used as normal signal in addSaturate()` for an a
 
 `sign mode must match <in>, <out>` if `in` and `out` differ in signedness
 
+###### Throws
+
+`addSaturate(<out>): <out> is an enum, ...` or `addSaturate(<out>): <out> is a
+constant, ...` for an `out` that takes no saturated value
+
 ###### Example
 
 **Saturate a signed 12-bit value to 8 bits**
@@ -2159,7 +2185,19 @@ doesn't have, or `<signal> array signal used as normal signal in addOperation()`
 
 ###### Throws
 
-`<result> must be signed` for an unsigned `result` of a signed product
+`<result> must be signed` for an unsigned `result` of a signed product, or `<result> is
+of type <type>, which can't hold a signed result: ...` for a typed one
+
+###### Throws
+
+`addMultiplier(<result>): <result> is an enum, ...` or `addMultiplier(<result>): <result> is a
+constant, ...` for a `result` that takes no product
+
+###### Throws
+
+`addMultiplier(): the product of <a> and <b> would be named <name>, the name of the product of
+<c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+signals, such as `bus.len` and `bus_len`, would share one name
 
 ###### Example
 
@@ -2220,7 +2258,19 @@ doesn't have, or `<signal> array signal used as normal signal in addOperation()`
 
 ###### Throws
 
-`<result> must be signed` for an unsigned `result` of a signed sum
+`<result> must be signed` for an unsigned `result` of a signed sum, or `<result> is
+of type <type>, which can't hold a signed result: ...` for a typed one
+
+###### Throws
+
+`addAdder(<result>): <result> is an enum, ...` or `addAdder(<result>): <result> is a
+constant, ...` for a `result` that takes no sum
+
+###### Throws
+
+`addAdder(): the sum of <a> and <b> would be named <name>, the name of the sum of
+<c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+signals, such as `bus.len` and `bus_len`, would share one name
 
 ###### Example
 
@@ -2278,7 +2328,19 @@ doesn't have, or `<signal> array signal used as normal signal in addOperation()`
 
 ###### Throws
 
-`<result> must be signed` for an unsigned `result` of a signed difference
+`<result> must be signed` for an unsigned `result` of a signed difference, or `<result> is
+of type <type>, which can't hold a signed result: ...` for a typed one
+
+###### Throws
+
+`addSubtractor(<result>): <result> is an enum, ...` or `addSubtractor(<result>): <result> is a
+constant, ...` for a `result` that takes no difference
+
+###### Throws
+
+`addSubtractor(): the difference of <a> and <b> would be named <name>, the name of the difference of
+<c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+signals, such as `bus.len` and `bus_len`, would share one name
 
 ###### Example
 
@@ -2338,7 +2400,7 @@ instantiate another module as a submodule
 | `bindings` | `Record`\<`string`, `string` \| [`Sig`](#sig) \| `bigint`\> | `undefined` | define the connections of the submodule: a port name to a parent signal, a bigint constant, or a parent interface instance's name |
 | `autoBind` | `boolean` | `true` | find signals in parent with matching name for signals that are not explicitly bound: each unbound port, and each unbound interface port, binds to the parent's port, signal or interface of the same name |
 | `createMissing` | `boolean` | `false` | with `autoBind`, an unbound port that matches nothing in the parent gets a new internal signal of the port's width and metadata, and an unbound interface port a new local bundle: a copy of the port, of the port's interface class, without its role. It never adds a parent port: to bring a submodule's bus out, give the parent a port of the same interface type and bind to it |
-| `autoWidthExtension` | `boolean` | `false` | extend a signal narrower than the input port it is bound to, instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign extended if it is signed and zero extended if not, binds to the port. Outputs aren't extended |
+| `autoWidthExtension` | `boolean` | `false` | extend a signal narrower than the input port it is bound to, instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign extended if it is signed and zero extended if not, binds to the port. A `.` in `<signal>` is written `_`. Outputs aren't extended, nor is a typed signal |
 
 ###### Returns
 
@@ -2360,6 +2422,9 @@ checked here:
 - The signal's `type` must suit the port's direction: an input takes an input, `wire`,
   `reg`, `const logic` or `logic`; an output an output, `wire` or `logic`; an inout an
   inout or `wire`.
+- A port of a type of an interface's package binds only a signal of that type. A plain,
+  unsigned port takes a typed signal of exactly its width, as its bits, which
+  `autoWidthExtension` doesn't extend; but a plain output can't drive an enum signal.
 - An interface port binds to a parent interface of the same SV type
   ([Interface.interfaceName](#interfacename-1)). If the parent's instance has a role (it is a port),
   the roles must match; a role-less local bundle binds to any role. If the submodule has
@@ -2421,7 +2486,20 @@ for a width that doesn't fit the port
 
 ###### Throws
 
+`<port> type mismatch on <submodule>: the port is ..., and <signal>, bound to it, is
+...` for a typed port and a signal that isn't of its type, or for a typed signal and a plain
+port that is signed, has another width, or is an output that would drive an enum
+
+###### Throws
+
 `illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take
+
+###### Throws
+
+`addSubmodule(): the extension of <signal> to <n> bits would be named <name>, the name
+of the extension of <other signal> to <n> bits. Rename one of the two signals` if
+`autoWidthExtension` would give the extensions of two signals, such as `bus.len` and
+`bus_len`, one name
 
 ###### Throws
 
@@ -4063,7 +4141,7 @@ The `io` of [Module.addAdder](#addadder), [Module.addSubtractor](#addsubtractor)
 | ------ | ------ | ------ |
 | <a id="a"></a> `a` | `string` \| `bigint` \| [`Sig`](#sig) | the first operand: a signal, or a literal written at its own width |
 | <a id="b"></a> `b` | `string` \| `bigint` \| [`Sig`](#sig) | the second operand: a signal, or a literal written at its own width |
-| <a id="result"></a> `result?` | `string` \| [`Sig`](#sig) | the output, an existing signal or port; the operation is computed at its width. Default: a new signal sized to hold every result, named `prod_<a>x<b>`, `sum_<a>x<b>` or `diff_<a>x<b>` |
+| <a id="result"></a> `result?` | `string` \| [`Sig`](#sig) | the output, an existing signal or port; the operation is computed at its width. Default: a new signal sized to hold every result, named `prod_<a>x<b>`, `sum_<a>x<b>` or `diff_<a>x<b>`, with each `.` of an operand such as `bus.len` written `_` |
 
 ***
 
@@ -4095,7 +4173,7 @@ The `io` of [Module.addRegister](#addregister): the register's inputs, its outpu
 | <a id="reset"></a> `reset?` | `string` \| [`Sig`](#sig) | the reset; it must carry `isReset` metadata, which gives its polarity and whether it is asynchronous. Without it, the register has no reset, and needs a reset waiver ([Module.addResetWaiver](#addresetwaiver)); so does a register with a sync reset (SV guide RST-5) |
 | <a id="resetval"></a> `resetVal?` | `bigint` | the value `q` takes on reset; default 0, written as `'0`. Any other value is written as a literal sized to `q`. It must be a bigint constant (SV guide SEQ-6) |
 | <a id="en"></a> `en?` | `string` \| [`Sig`](#sig) \| [`Expr`](#expr) | the clock enable: `q` loads `d` only while it is high. Without it, `q` loads `d` on every clock edge |
-| <a id="q"></a> `q?` | `string` \| [`Sig`](#sig) | the Q output, an existing signal or port. Default: a new internal signal `<d>_q` with `d`'s width, signedness and other metadata, except its attributes |
+| <a id="q"></a> `q?` | `string` \| [`Sig`](#sig) | the Q output, an existing signal or port. Default: a new internal signal `<d>_q` with `d`'s width, signedness and other metadata, except its attributes. A `.` in `<d>` is written `_`: `word.head.dest` gives `word_head_dest_q` |
 
 ***
 

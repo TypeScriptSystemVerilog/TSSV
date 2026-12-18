@@ -2,8 +2,8 @@
 // came from a builder or is raw SV: COMB-2, COMB-3, SEQ-1, SEQ-4, SEQ-5, SEQ-6, RST-2, RST-4 and
 // RST-5. ModuleBody.ts reads the module's SV. The module's signal table says which signals are
 // resets, of which kind, and which are constants; its reset waivers say which flops may go
-// without an async reset. RST-5 follows the members of a signal of an interface's type: resetting
-// each member that a register has resets the register.
+// without an async reset. RST-5 follows the members of a signal of an interface's type, bit by bit:
+// a register passes if resets and waivers of members together take every bit of it.
 import { type AlwaysBlock, readModuleBody } from './ModuleBody.js'
 import { SVType } from './Types.js'
 
@@ -86,24 +86,29 @@ function bitsOf (sig: { name: string, type: SVType }, ref: string): { lsb: numbe
   }
 }
 
-// The names among `names`, registers that a reset branch writes or that waivers name, that cover
-// every bit of register `ref`: one that `ref` is, or is a member of. Or, for a register of a type
-// of an interface's package, the names of its members, if together they take every bit of it:
-// every field of a struct, or any one member of a union, which takes all of its bits. Empty if
-// they don't cover it.
-function covering (table: ModuleTable, ref: string, names: string[]): string[] {
-  const whole = names.find((name) => under(ref, name))
-  if (whole !== undefined) return [whole]
+// Every bit of register `ref`, as a mask: one bit per bit of a typed signal or a member of one, and
+// a single bit for any other register, which is covered whole or not at all
+function allBits (table: ModuleTable, ref: string): bigint {
   const sig = typedSignal(table, ref)
   const target = sig === undefined ? undefined : bitsOf(sig, ref)
-  if (sig === undefined || target === undefined) return []
-  const members = names.filter((name) => name.startsWith(`${ref}.`))
-  let bits = 0n
-  for (const name of members) {
-    const b = bitsOf(sig, name)
-    if (b !== undefined) bits |= ((1n << BigInt(b.width)) - 1n) << BigInt(b.lsb - target.lsb)
-  }
-  return bits === (1n << BigInt(target.width)) - 1n ? members : []
+  return (1n << BigInt(target?.width ?? 1)) - 1n
+}
+
+// The bits of register `ref` that `name` takes, as a mask like allBits()'s. `name` is a register
+// that a reset branch writes or that a waiver names. It takes all of `ref` if `ref` is `name` or a
+// member of it. In one typed signal it takes the bits that the two share, by the type: a field's
+// own, for a field of `ref`, or, for another member of a union that `ref` is in, the bits where
+// the two members overlap.
+function coveredBits (table: ModuleTable, ref: string, name: string): bigint {
+  const all = allBits(table, ref)
+  if (under(ref, name)) return all
+  const sig = typedSignal(table, ref)
+  if (sig === undefined || typedSignal(table, name)?.name !== sig.name) return 0n
+  const target = bitsOf(sig, ref)
+  const by = bitsOf(sig, name)
+  if (target === undefined || by === undefined) return 0n
+  // `name`'s bits, counted from `ref`'s lowest; a negative shift drops the bits below it
+  return (((1n << BigInt(by.width)) - 1n) << BigInt(by.lsb - target.lsb)) & all
 }
 
 // A signal, a bit, part or member of one, or either inverted: the root signal's name with its
@@ -208,13 +213,16 @@ export function checkModule (table: ModuleTable, src: string): void {
     const covered = blockResets.filter((r) => isAsync(r.kind)).flatMap(resetBy)
     const flops = new Set(block.writes.flatMap((w) => w.refs).filter((ref) => !block.locals.has(ref.split('.')[0] ?? ref)))
     for (const ref of flops) {
-      if (covering(table, ref, covered).length > 0) continue
-      const waivers = covering(table, ref, table.resetWaivers.map((w) => w.register))
-      if (waivers.length > 0) {
-        for (const w of waivers) waived.add(w)
-        continue
-      }
-      const sync = blockResets.find((r) => !isAsync(r.kind) && covering(table, ref, resetBy(r)).length > 0)
+      const all = allBits(table, ref)
+      const bitsOfAll = (names: string[]): bigint => names.reduce((bits, name) => bits | coveredBits(table, ref, name), 0n)
+      const reset = bitsOfAll(covered)
+      if (reset === all) continue
+      // The resets and the waivers together cover the register. A waiver is used if it names a bit
+      // that no reset covers
+      const waivers = table.resetWaivers.map((w) => w.register).filter((name) => (coveredBits(table, ref, name) & ~reset) !== 0n)
+      for (const w of waivers) waived.add(w)
+      if ((reset | bitsOfAll(waivers)) === all) continue
+      const sync = blockResets.find((r) => !isAsync(r.kind) && bitsOfAll(resetBy(r)) === all)
       let why = 'has no reset'
       if (sync !== undefined) why = `is reset only by ${sync.name}, a sync reset (${sync.kind})`
       else if (blockResets.length > 0) why = `isn't assigned in the reset branch of ${blockResets.map((r) => r.name).join(' or ')}`

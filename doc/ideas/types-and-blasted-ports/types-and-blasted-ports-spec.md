@@ -312,11 +312,13 @@ module includes only that one file.
   `PacketBus_d8::dataWidth`, a type, such as a cast to `PacketBus_d8::kind_e`, or an enum member.
   The module declares the package it uses (§5.2), because TSSV can't read the text it passes on.
 - **Not a module's own type** (§5.4). Only that module's own signals, constants and text use it.
-- **Binding a typed signal of an interface to a port of the same type,** as TSSV binds plain
+- **Binding a typed signal to a port of the same type,** as TSSV binds plain
   ports to interface members (`inst.SIG`). TSSV checks that the two types are the same: their
   package names and type names are equal, as it checks an interface binding by comparing
-  `interfaceName()`. A plain signal, a plain constant or a plain port doesn't bind a typed port,
-  whatever its width. A bigint bound to a typed port becomes a constant of its type.
+  `interfaceName()`. A plain signal or a plain constant doesn't bind a typed port, whatever its
+  width. A bigint bound to a typed port becomes a constant of its type.
+- **Binding a typed signal to a plain, unsigned port of its width,** which takes it as its bits. A
+  plain output can't drive an enum signal, which SV assigns only from its own type.
 
 ### 5.2 In TypeScript
 

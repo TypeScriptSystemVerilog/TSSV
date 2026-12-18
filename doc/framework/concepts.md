@@ -335,6 +335,10 @@ Some methods name the signals they create. You'll see these names in emitted SV:
 | `const_w<width><s\|u><value>` (`m` prefix for negative) | A bigint submodule binding (§5). The arithmetic helpers write bigint operands as literals instead |
 | `ext_w<bits><s\|u>_<signal>` | `addSubmodule` with `autoWidthExtension` (§5) |
 
+In a name made from a member select or an interface member, each `.` is written `_`: the register
+of `word.head.dest` is `word_head_dest_q`. Two signals whose made names would be the same, such as
+`bus.valid` and `bus_valid`, can't both have one, so the second call throws.
+
 ## 4. Interfaces
 
 An [`Interface`](../reference/Base.md#interface) is a bundle of signals plus a set of modports,
@@ -507,7 +511,13 @@ super({ name: 'PacketParse' }, {
   `usePackage()`. An interface's file includes the packages of its signals' types, as it does
   those of its types' fields, so an interface can type its signals with another interface's types.
 - **A member select through a typed signal has the field's width** (§3).
-- **Binding checks the type** (§5).
+- **Binding checks the type** (§5). A typed port takes only a signal of its type. A plain,
+  unsigned port takes a typed signal of its width, as its bits, except that a plain output can't
+  drive an enum.
+- **The arithmetic builders don't drive an enum.** `addAdder()`, `addSubtractor()`,
+  `addMultiplier()`, `addRound()` and `addSaturate()` throw for an enum output, since SV assigns an
+  enum only from its own type. Use a plain signal, and cast it with `addAssign()`. A struct or
+  union output takes the result as its bits.
 - **A value TSSV writes into a typed signal is one its type takes.** An enum takes the full name
   of the member whose value it is, such as `PacketBus_d8::READ`, or for a module's own type its
   bare name (below), since Verilator and slang reject `'0` or `2'd1` there; a value no member has throws, listing the members. A struct or union takes
@@ -517,12 +527,12 @@ super({ name: 'PacketParse' }, {
     (§6);
   - a constant: `addConstSignal(name, value, false, bus.types.kind_e)` declares
     `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, and a bigint bound to a typed
-    port becomes one (§5). A typed constant can't be driven;
+    port becomes one (§5). Nothing can drive a typed constant or a field of one;
   - a null view's tie (§9);
   - a mux's default: `addMux()` with a typed `out` casts its X default to the type,
     `PacketBus_d8::kind_e'('x)`, and each signal input must have the type.
 
-  A plain `q`, `out` or port still takes a typed signal as its bits.
+  A plain `q` or `out` still takes a typed signal as its bits.
 
 ### A module's own types
 
@@ -686,16 +696,22 @@ Each binding, explicit or automatic, is checked:
 - **Type.** This checks the parent signal's `type`, with unset counting as `logic`. A child
   input can be driven by a signal of any type. A child output can't drive a `reg` or
   `const logic` signal. A child inout needs a signal declared with `type: 'wire'`.
-- **A type of an interface's package** (§4). If the port or the signal has one, both must have
-  the same type: their package and type names are equal, as an interface binding compares
-  `interfaceName()`. So `.word(bus.word)` binds a `PacketBus_d8::word_t` port to the bundle's
-  `word` of that type, even from another `PacketBus` object of the same parameters, and a member
-  select of the port's type binds too. A plain signal, a plain constant or a plain port of the
-  same width doesn't bind a typed one: `<port> type mismatch on <child>: ...`. A bigint bound to
-  a typed port becomes a constant of its type (§4), named `const_<package>_<member>` for an enum,
-  and a value the type doesn't take throws. The type sets both
-  widths, so the width and sign checks don't apply. `createMissing` declares the signal with the
-  port's type.
+- **A type of an interface's package** (§4). These two rules replace the width and sign checks if
+  the port or the signal has one, and a binding that breaks them throws `<port> type mismatch on
+  <child>: ...`:
+  - **A typed port takes only a signal of its type:** their package and type names are equal, as an
+    interface binding compares `interfaceName()`. So `.word(bus.word)` binds a
+    `PacketBus_d8::word_t` port to the bundle's `word` of that type, even from another `PacketBus`
+    object of the same parameters, and a member select of the port's type binds too. A plain signal
+    or a plain constant of the same width doesn't. A bigint becomes a constant of the port's type
+    (§4), named `const_<package>_<member>` for an enum, and a value the type doesn't take throws.
+  - **A plain, unsigned port takes a typed signal of its width,** as its bits. So a module can pass
+    a typed word through an `SFIFO`: `{ push_data: 'in_word', pop_data: 'out_word' }`. The widths
+    must be equal: `autoWidthExtension` doesn't extend a typed signal. A plain output can't drive an
+    enum, which SV assigns only from its own type; bind a plain signal, and cast it with
+    `addAssign()`.
+
+  `createMissing` declares the signal with the port's type.
 
 ### Things `addSubmodule` doesn't check
 
@@ -928,11 +944,13 @@ reset branch under a `case`, and resets generated in imported SV or carried in a
 
 RST-5 follows the members of a signal of an interface's type (§4), of the module or of one of its
 interfaces. A flop that is a member of a reset register is reset, as before. A register is also
-reset when the reset branch writes members of it that together take every bit of it, by its
-type: every field of a struct, or one member of a union, since each member takes all of a
+reset when the reset branch writes members of the same signal that together take every bit of it,
+by its type: every field of a struct, or one member of a union, since each member takes all of a
 union's bits. So a struct register reset field by field, to give an enum field a member's name,
-and written whole after that, passes. Reset waivers that name members cover a register the same
-way.
+and written whole after that, passes, and so does a union reset through one member and written
+through another. Reset waivers that name members cover a register the same way, and together with
+the resets: a struct passes if each of its fields is reset or waived. A waiver that names only bits
+that a reset covers is refused, as one that names no unreset flop is.
 
 Each module is checked as it's emitted, submodules first, and SV imported with
 `addSystemVerilogSubmodule()` isn't checked: TSSV didn't generate it.

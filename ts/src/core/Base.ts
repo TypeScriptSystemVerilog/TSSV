@@ -292,6 +292,14 @@ function typedValue (where: string, type: SVType, value: bigint): string {
   return "'0"
 }
 
+/**
+ * A name that a builder makes from a signal's, as a legal identifier: the signal may be a member
+ * select or an interface member, such as `word.head.dest` or `bus.valid`, and each `.` becomes `_`
+ */
+function legalName (name: string): string {
+  return name.replace(/\./g, '_') // every '.'
+}
+
 /** Whether a signal is a constant: a `const logic`, or a typed signal with a value ({@link Module.addConstSignal}) */
 function isConstant (sig: baseSignal & { value?: unknown }): boolean {
   return sig.type === 'const logic' || (sig.type instanceof SVType && typeof sig.value === 'bigint')
@@ -451,7 +459,8 @@ export interface OperationIO {
   b: string | Sig | bigint
   /**
    * the output, an existing signal or port; the operation is computed at its width. Default: a
-   * new signal sized to hold every result, named `prod_<a>x<b>`, `sum_<a>x<b>` or `diff_<a>x<b>`
+   * new signal sized to hold every result, named `prod_<a>x<b>`, `sum_<a>x<b>` or `diff_<a>x<b>`,
+   * with each `.` of an operand such as `bus.len` written `_`
    */
   result?: string | Sig
 }
@@ -496,7 +505,8 @@ export interface RegisterIO {
   en?: string | Sig | Expr
   /**
    * the Q output, an existing signal or port. Default: a new internal signal `<d>_q` with `d`'s
-   * width, signedness and other metadata, except its attributes
+   * width, signedness and other metadata, except its attributes. A `.` in `<d>` is written `_`:
+   * `word.head.dest` gives `word_head_dest_q`
    */
   q?: string | Sig
 }
@@ -1913,6 +1923,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * - The signal's `type` must suit the port's direction: an input takes an input, `wire`,
      *   `reg`, `const logic` or `logic`; an output an output, `wire` or `logic`; an inout an
      *   inout or `wire`.
+     * - A port of a type of an interface's package binds only a signal of that type. A plain,
+     *   unsigned port takes a typed signal of exactly its width, as its bits, which
+     *   `autoWidthExtension` doesn't extend; but a plain output can't drive an enum signal.
      * - An interface port binds to a parent interface of the same SV type
      *   ({@link Interface.interfaceName}). If the parent's instance has a role (it is a port),
      *   the roles must match; a role-less local bundle binds to any role. If the submodule has
@@ -1943,7 +1956,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * give the parent a port of the same interface type and bind to it
      * @param autoWidthExtension extend a signal narrower than the input port it is bound to,
      * instead of throwing: a new signal `ext_w<bits><s|u>_<signal>`, assigned the signal sign
-     * extended if it is signed and zero extended if not, binds to the port. Outputs aren't extended
+     * extended if it is signed and zero extended if not, binds to the port. A `.` in `<signal>` is
+     * written `_`. Outputs aren't extended, nor is a typed signal
      * @returns returns the resulting submodule instance
      * @throws `submodule with instance name <instanceName> already exists`, which says names are
      * unique across a module's views when a view holds either instance
@@ -1963,7 +1977,14 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `Error: signed signals can only be connected to signed ports, ...`
      * @throws `Error: binding signal is too wide for port, ...`, or `Error: binding signal width mismatch, ...`
      * for a width that doesn't fit the port
+     * @throws `<port> type mismatch on <submodule>: the port is ..., and <signal>, bound to it, is
+     * ...` for a typed port and a signal that isn't of its type, or for a typed signal and a plain
+     * port that is signed, has another width, or is an output that would drive an enum
      * @throws `illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take
+     * @throws `addSubmodule(): the extension of <signal> to <n> bits would be named <name>, the name
+     * of the extension of <other signal> to <n> bits. Rename one of the two signals` if
+     * `autoWidthExtension` would give the extensions of two signals, such as `bus.len` and
+     * `bus_len`, one name
      * @throws `<port>: interface '<name>' not found in <parent>`,
      * `<port> interface type mismatch on <submodule>: <parent type> vs <child type>`, or
      * `<port> interface role mismatch on <submodule>` for an interface binding that fails its checks
@@ -2056,12 +2077,23 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         }
         const thisSig = this.findSignal(thisBinding, true, this.addSubmodule, true)
         if (thisPort.type instanceof SVType || thisSig.type instanceof SVType) {
-          // A typed port binds only a signal of the same type, and a typed signal only a port of
-          // it: their package and type names are equal, as an interface binding compares
-          // interfaceName() below (types-and-blasted-ports spec §5.1). The type sets both widths
-          const describe = (sig: baseSignal): string => sig.type instanceof SVType ? `of type ${sig.type.qualifiedName()}` : `a plain ${sigWidth(sig)}-bit signal`
-          if (describe(thisPort) !== describe(thisSig)) {
-            throw Error(`${port} type mismatch on ${submodule.name}: the port is ${describe(thisPort)}, and ${thisBinding.toString()}, bound to it, is ${describe(thisSig)}`)
+          // A typed port binds only a signal of the same type: their package and type names are
+          // equal, as an interface binding compares interfaceName() below. A plain, unsigned port
+          // takes a typed signal of its width, as its bits; but a plain output can't drive an
+          // enum, which SV assigns only from its own type (types-and-blasted-ports spec §5.1)
+          const describe = (sig: baseSignal): string => sig.type instanceof SVType ? `of type ${sig.type.qualifiedName()}` : `a plain ${sig.isSigned === true ? 'signed ' : ''}${sigWidth(sig)}-bit signal`
+          let why: string | undefined
+          if (thisPort.type instanceof SVType) {
+            if (describe(thisPort) !== describe(thisSig)) why = ''
+          } else if (thisPort.isSigned === true) {
+            why = ': a plain port takes a typed signal only if the port is unsigned'
+          } else if (sigWidth(thisPort) !== sigWidth(thisSig)) {
+            why = `, ${sigWidth(thisSig)} bits wide: a plain port takes a typed signal only of its own width`
+          } else if (thisPort.direction !== 'input' && thisSig.type instanceof Enum) {
+            why = ', an enum, which a plain port can\'t drive: bind a plain signal, and cast it to the type with addAssign()'
+          }
+          if (why !== undefined) {
+            throw Error(`${port} type mismatch on ${submodule.name}: the port is ${describe(thisPort)}, and ${thisBinding.toString()}, bound to it, is ${describe(thisSig)}${why}`)
           }
           // a typed signal is a variable, which binds as a logic does, and a typed constant as a const logic
           if (!(this.bindingRules[thisPort.direction].includes(isConstant(thisSig) ? 'const logic' : 'logic'))) throw Error(`illegal binding ${port}(${bindings[port].toString()})`)
@@ -2090,7 +2122,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           if ((thisSig.width || 1) < (thisPort.width || 1)) {
             const extBits = (thisPort.width || 1) - (thisSig.width || 1)
             const s_or_u = (thisPort.isSigned) ? 's' : 'u'
-            const extSigName = `ext_w${extBits}${s_or_u}_${thisBinding.toString()}`
+            const extSigName = this.madeName(`ext_w${extBits}${s_or_u}_${thisBinding.toString()}`, 'addSubmodule()',
+              `the extension of ${thisBinding.toString()} to ${thisPort.width ?? 1} bits`, 'Rename one of the two signals')
             if (this.findSignal(extSigName) === undefined) {
               const extSig = this.addSignal(extSigName, thisPort)
               if (thisSig.isSigned) {
@@ -2417,8 +2450,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * interfaces, as `word.head.kind` or `bus.word.head.kind` (types-and-blasted-ports spec §5.1).
    * @param parts the name, split at its dots
    * @param callerName the builder that looks it up, for the view check's message
-   * @returns the field as a signal: its type if it has one, else its width and sign; or why the
-   * name, which goes through a typed signal, names no field; or undefined if it goes through none
+   * @returns the field as a signal: its type if it has one, else its width and sign, and as a
+   * constant if the signal is one, so that nothing can drive it; or why the name, which goes
+   * through a typed signal, names no field; or undefined if it goes through none
    */
   private memberSelect (parts: string[], callerName: string | undefined): Signal | string | undefined {
     let base: Signal | IOSignal | undefined = this.IOs[parts[0]] ?? this.signals[parts[0]]
@@ -2433,8 +2467,12 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (base === undefined || !(base.type instanceof SVType)) return undefined
     if (base.isArray !== undefined) return 'a member select through an array is not supported'
     try {
-      const { field } = base.type.member(path.join('.'))
-      return field.type !== undefined ? { type: field.type } : { width: field.width ?? 1, isSigned: field.isSigned }
+      const { field, range } = base.type.member(path.join('.'))
+      const selected: Signal = field.type !== undefined ? { type: field.type } : { width: field.width ?? 1, isSigned: field.isSigned }
+      const value: unknown = (base as Signal).value
+      if (typeof value !== 'bigint') return selected
+      const bits = (value >> BigInt(range.lsb)) & ((1n << BigInt(range.msb - range.lsb + 1)) - 1n)
+      return { ...selected, type: field.type ?? 'const logic', value: bits }
     } catch (e) {
       return (e as Error).message
     }
@@ -2530,7 +2568,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if ((typeof io.d === 'string') || (io.d.type === 'Sig')) {
       const dSig = this.findSignal(io.d, true, this.addRegister, true)
       if (io.q === undefined) {
-        qName = `${io.d.toString()}_q`
+        qName = legalName(`${io.d.toString()}_q`)
         if (this.signals[qName] || this.IOs[qName]) throw this.duplicateName(`${qName} signal already exists`, this.signalViews.get(qName))
         // q describes a different net from d, so it doesn't inherit d's attributes, nor a
         // constant's value. A typed d's q keeps its type
@@ -2730,6 +2768,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `addRound: rShift <n> must be an integer from 0 to <width - 1>` for a constant shift out of range
      * @throws `right shift signal <rShift> must be unsigned` for a signed shift signal
      * @throws `<out>_biased signal already exists` if the bias signal's name is taken
+     * @throws `addRound(<out>): <out> is an enum, ...` or `addRound(<out>): <out> is a constant, ...`
+     * for an `out` that takes no rounded value
      * @example Round a 16-bit sum to 9 bits, dropping 8 bits, half to even
      * {@includeCode ../../doc-examples/core/addRound.ts#example}
      *
@@ -2745,6 +2785,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   }, roundMode: 'rp' | 'rm' | 'rz' | 'rn' | 'rna' = 'rp'): Sig {
     const inSig = this.findSignal(io.in, true, this.addRound, true)
     const outSig = this.findSignal(io.out, true, this.addRound, true)
+    this.checkResult('addRound', io.out.toString(), outSig)
     if (inSig.isSigned !== outSig.isSigned) throw Error(`sign mode must match ${io.in.toString()}, ${io.out.toString()}`)
     if (!['rp', 'rm', 'rz', 'rn', 'rna'].includes(roundMode)) throw Error('roundMode not found')
     const inName = io.in.toString()
@@ -2843,6 +2884,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `<signal> signal not found in addSaturate()` for an `in` or `out` the module doesn't
      * have, or `<signal> array signal used as normal signal in addSaturate()` for an array
      * @throws `sign mode must match <in>, <out>` if `in` and `out` differ in signedness
+     * @throws `addSaturate(<out>): <out> is an enum, ...` or `addSaturate(<out>): <out> is a
+     * constant, ...` for an `out` that takes no saturated value
      * @example Saturate a signed 12-bit value to 8 bits
      * {@includeCode ../../doc-examples/core/addSaturate.ts#example}
      *
@@ -2857,6 +2900,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   }, satMode: 'simple' | 'balanced' | 'none' = 'simple'): Sig {
     const inSig = this.findSignal(io.in, true, this.addSaturate, true)
     const outSig = this.findSignal(io.out, true, this.addSaturate, true)
+    this.checkResult('addSaturate', io.out.toString(), outSig)
     if (inSig.isSigned !== outSig.isSigned) throw Error(`sign mode must match ${io.in.toString()}, ${io.out.toString()}`)
     const inName = io.in.toString()
     const outName = io.out.toString()
@@ -3103,6 +3147,28 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     this.body += header + body
   }
 
+  // Throws if `name`, the output of arithmetic builder `caller`, is a constant, or an enum: SV
+  // assigns an enum only from its own type, so Verilator and slang reject the builder's plain result
+  private checkResult (caller: string, name: string, sig: Signal | IOSignal): void {
+    if (isConstant(sig)) throw Error(`${caller}(${name}): ${name} is a constant, so nothing can drive it`)
+    if (sig.type instanceof Enum) {
+      throw Error(`${caller}(${name}): ${name} is an enum, of type ${sig.type.qualifiedName()}, which takes no arithmetic result: ` +
+        'use a plain signal, and cast it to the type with addAssign()')
+    }
+  }
+
+  // legalName(name), for a builder that shares or redeclares the signal it makes when it makes the
+  // same one again. `what` says what the signal is, such as `the sum of bus.len and 1`, and
+  // `advice` how to avoid a clash. Throws if the name was made from other signals, as `bus.len`
+  // and `bus_len` both give `ext_w4u_bus_len`, since the two would then share one signal
+  private madeName (name: string, caller: string, what: string, advice: string): string {
+    const legal = legalName(name)
+    const other = this.madeNames.get(legal)
+    if (other !== undefined && other.name !== name) throw Error(`${caller}: ${what} would be named ${legal}, the name of ${other.what}. ${advice}`)
+    this.madeNames.set(legal, { name, what })
+    return legal
+  }
+
   /** @internal */
   protected addOperation (
     op: BinaryOp,
@@ -3129,6 +3195,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
         autoWidth: (a: number, b: number) => { return Math.max(a, b) }
       }
     }
+    const caller = { '*': 'addMultiplier', '-': 'addSubtractor', '+': 'addAdder', '&': 'addOperation', '|': 'addOperation' }[op]
+    // What the result is, for an error message
+    const noun = { '*': 'product', '-': 'difference', '+': 'sum', '&': 'AND', '|': 'OR' }[op]
     // An operand is a signal or a literal. `auto` is its part of an auto-sized result's name.
     interface Operand { expr: string, literal?: bigint, width: number, signed: boolean, auto: string }
     const operand = (x: string | Sig | bigint): Operand => {
@@ -3153,15 +3222,22 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     let width: number
     if (io.result !== undefined) {
       const resultSig = this.findSignal(io.result, true, this.addOperation, true)
-      if (resultSig.isSigned === undefined) {
+      this.checkResult(caller, io.result.toString(), resultSig)
+      if (resultSig.isSigned === undefined && !(resultSig.type instanceof SVType)) {
         resultSig.isSigned = signed
+      }
+      if (signed && resultSig.type instanceof SVType) {
+        throw Error(`${io.result.toString()} is of type ${resultSig.type.qualifiedName()}, which can't hold a signed result: ` +
+          'use a plain signed signal, and cast it to the type with addAssign()')
       }
       if (signed && (!(resultSig.isSigned))) throw Error(`${io.result.toString()} must be signed`)
       width = sigWidth(resultSig)
       if (width < naturalWidth) console.warn(`${io.result.toString()} truncated output`)
       result = io.result
     } else {
-      result = `${nameMap[op].name}_${a.auto}x${b.auto}`
+      const text = (x: string | Sig | bigint): string => x.toString()
+      result = this.madeName(`${nameMap[op].name}_${a.auto}x${b.auto}`, `${caller}()`, `the ${noun} of ${text(io.a)} and ${text(io.b)}`,
+        'Give one of the two a result')
       width = naturalWidth
       // The same operation again in the same scope redeclares its result, as it always has; in
       // another scope, the declaration would move there, so it throws
@@ -3207,7 +3283,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns the product result
      * @throws `<signal> signal not found in addOperation()` for an operand or `result` the module
      * doesn't have, or `<signal> array signal used as normal signal in addOperation()` for an array
-     * @throws `<result> must be signed` for an unsigned `result` of a signed product
+     * @throws `<result> must be signed` for an unsigned `result` of a signed product, or `<result> is
+     * of type <type>, which can't hold a signed result: ...` for a typed one
+     * @throws `addMultiplier(<result>): <result> is an enum, ...` or `addMultiplier(<result>): <result> is a
+     * constant, ...` for a `result` that takes no product
+     * @throws `addMultiplier(): the product of <a> and <b> would be named <name>, the name of the product of
+     * <c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+     * signals, such as `bus.len` and `bus_len`, would share one name
      * @example A signed 8-bit by unsigned 4-bit product
      * {@includeCode ../../doc-examples/core/addMultiplier.ts#example}
      *
@@ -3233,7 +3315,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns the sum result
      * @throws `<signal> signal not found in addOperation()` for an operand or `result` the module
      * doesn't have, or `<signal> array signal used as normal signal in addOperation()` for an array
-     * @throws `<result> must be signed` for an unsigned `result` of a signed sum
+     * @throws `<result> must be signed` for an unsigned `result` of a signed sum, or `<result> is
+     * of type <type>, which can't hold a signed result: ...` for a typed one
+     * @throws `addAdder(<result>): <result> is an enum, ...` or `addAdder(<result>): <result> is a
+     * constant, ...` for a `result` that takes no sum
+     * @throws `addAdder(): the sum of <a> and <b> would be named <name>, the name of the sum of
+     * <c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+     * signals, such as `bus.len` and `bus_len`, would share one name
      * @example An 8-bit signal plus a literal, into a named result
      * {@includeCode ../../doc-examples/core/addAdder.ts#example}
      *
@@ -3253,7 +3341,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns the difference result
      * @throws `<signal> signal not found in addOperation()` for an operand or `result` the module
      * doesn't have, or `<signal> array signal used as normal signal in addOperation()` for an array
-     * @throws `<result> must be signed` for an unsigned `result` of a signed difference
+     * @throws `<result> must be signed` for an unsigned `result` of a signed difference, or `<result> is
+     * of type <type>, which can't hold a signed result: ...` for a typed one
+     * @throws `addSubtractor(<result>): <result> is an enum, ...` or `addSubtractor(<result>): <result> is a
+     * constant, ...` for a `result` that takes no difference
+     * @throws `addSubtractor(): the difference of <a> and <b> would be named <name>, the name of the difference of
+     * <c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+     * signals, such as `bus.len` and `bus_len`, would share one name
      * @example A signed difference, auto-sized
      * {@includeCode ../../doc-examples/core/addSubtractor.ts#example}
      *
@@ -3269,8 +3363,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   /**
      * add a constant literal signal to the generated SystemVerilog module: `const logic [W-1:0] name = W'd<value>;`
      * @param name signal name. Without one, `const_w<width><s|u><value>`, with `m` before the
-     * magnitude of a negative value. A name that is already a signal is returned as is, and
-     * nothing new is declared
+     * magnitude of a negative value. A second call with the same name, value, width and sign
+     * returns the constant of the first
      * @param value signal literal value. It's declared with a sized literal at the signal's width.
      * @param isSigned whether the signal is signed or not. A negative value is always signed
      * @param width bit width of the resulting signal. Default: the fewest bits that hold `value`
@@ -3287,6 +3381,9 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * member has, `addConstSignal(<name>): a signal of type <type> takes only 0, ...` for a
      * struct or union value that isn't 0, or `addConstSignal(<name>): a constant of type <type>
      * takes no isSigned` for a typed constant that is signed
+     * @throws `addConstSignal(<name>): the module already has <declaration>, so <name> can't also be
+     * <declaration>` for the name of a port or signal, or of a constant with another value, width,
+     * sign or type
      * @example An 8-bit constant
      * {@includeCode ../../doc-examples/core/addConstSignal.ts#example}
      *
@@ -3302,11 +3399,25 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     if (value < 0) isSigned = true
     if (resolvedWidth < minWidth) throw Error(`width:${resolvedWidth} is insufficient for value: ${value}`)
     const shared = this.sharedConstant(name ?? this.bigintToSigName(value, isSigned, resolvedWidth), name === undefined)
-    if (this.signals[shared] === undefined) {
-      this.signals[shared] = { type: 'const logic', value, isSigned, width: resolvedWidth }
-      this.tagSignal(shared)
+    return this.declareConstant(shared, { type: 'const logic', value, isSigned, width: resolvedWidth })
+  }
+
+  // Declares constant `name`, or, if the module has the name already, checks that it is the same
+  // constant, so that one name never stands for two values
+  private declareConstant (name: string, def: Signal): Sig {
+    const have: Signal | IOSignal | undefined = this.IOs[name] ?? this.signals[name]
+    if (have === undefined) {
+      this.signals[name] = def
+      this.tagSignal(name)
+      return new Sig(name)
     }
-    return new Sig(shared)
+    // its declaration, such as `const logic [3:0] k = 5`
+    const text = (sig: Signal | IOSignal): string =>
+      `${isConstant(sig) && sig.type instanceof SVType ? 'const ' : ''}${declaredTypeAndRange(name, sig)} ${name}${isConstant(sig) ? ` = ${String((sig as Signal).value)}` : ''}`
+    if (text(have) !== text(def)) {
+      throw Error(`addConstSignal(${name}): the module already has ${text(have)}, so ${name} can't also be ${text(def)}`)
+    }
+    return new Sig(name)
   }
 
   // The name a constant is declared by in the current scope. A constant is shared by name; one
@@ -3341,12 +3452,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     const pkg = type.packageName()
     const prefix = pkg === undefined ? 'const_' : `const_${pkg}_`
     const auto = type instanceof Enum ? `${prefix}${text.split('::').pop() ?? text}` : `${prefix}${type.name}_0`
-    const shared = this.sharedConstant(name ?? auto, name === undefined)
-    if (this.signals[shared] === undefined) {
-      this.signals[shared] = { type, value }
-      this.tagSignal(shared)
-    }
-    return new Sig(shared)
+    return this.declareConstant(this.sharedConstant(name ?? auto, name === undefined), { type, value })
   }
 
   /**
@@ -3358,6 +3464,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @param width bit width of the resulting signals. Default: each value's own minimum width
      * @returns The array of signals
      * @throws `width:<width> is insufficient for value: <value>` for a `width` too narrow for a value
+     * @throws `addConstSignal(<name>_<i>): the module already has ...` as {@link Module.addConstSignal}
+     * does, for a name the module already has
      * @example Three coefficients at one width
      * {@includeCode ../../doc-examples/core/addConstSignals.ts#example}
      *
@@ -3424,6 +3532,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `<sel> signal does not have enough bits as Mux select, ...` for a `sel` signal too narrow
      * @throws `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
      * `wire`, untyped or typed
+     * @throws `<in> signal not found in addMux(): <type>: it has no field <name>` for an input that
+     * selects a member a typed signal doesn't have
      * @throws `addMux: input <in> is <n> bits, wider than <out> (<m> bits)` for a signal input wider than `out`
      * @throws `addMux(<out>): input <in> is <a type or a plain signal>, not of <out>'s type <type>`
      * for a signal input of a typed `out` that doesn't have its type
@@ -3441,7 +3551,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     let selString = io.sel.toString()
     if ((typeof io.sel === 'string') || (io.sel.type === 'Sig')) {
       const selSig = this.findSignal(io.sel, true, this.addMux, true)
-      if (sigWidth(selSig) < selWidth) throw Error(`${io.sel.toString()} signal does not have enough bits as Mux select, select signal width: ${selSig.width} is less than select width ${selWidth}`)
+      if (sigWidth(selSig) < selWidth) throw Error(`${io.sel.toString()} signal does not have enough bits as Mux select, select signal width: ${sigWidth(selSig)} is less than select width ${selWidth}`)
       if (sigWidth(selSig) > selWidth) {
         selString = `${io.sel.toString()}[${selWidth - 1}:0]`
       }
@@ -3463,7 +3573,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           throw Error(`${io.out.toString()} is unsupported signal type ${typeText(io.out.toString(), outSig)}`)
       }
     }
-    let defaultString = outType !== undefined ? `${outType.qualifiedName()}'('x)` : `{${outSig.width}{1'bx}}`
+    let defaultString = outType !== undefined ? `${outType.qualifiedName()}'('x)` : `{${sigWidth(outSig)}{1'bx}}`
     if (io.default) {
       defaultString = io.default.toString()
     }
@@ -3481,6 +3591,10 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           throw Error(`addMux(${io.out.toString()}): input ${input.toString()} is ${what}, not of ${io.out.toString()}'s type ${outType.qualifiedName()}`)
         }
       } else if ((typeof input === 'string') || (input.type === 'Sig')) {
+        // A string that is no signal of the module is written as given, except a select through a
+        // typed signal that names no field: two or more identifiers joined with '.'
+        const select = /^[A-Za-z_][\w$]*(\.[A-Za-z_][\w$]*)+$/.test(input.toString())
+        if (select && typeof this.memberSelect(input.toString().split('.'), 'addMux()') === 'string') this.findSignal(input, true, this.addMux, true)
         const inSig = this.findSignal(input, false)
         const inWidth = sigWidth(inSig)
         if (inSig !== undefined && inWidth > outWidth) {
@@ -4590,6 +4704,8 @@ endmodule
   private readonly submoduleViews = new Map<string, ViewScope>()
   private readonly interfaceViews = new Map<string, ViewScope>()
   private readonly waiverViews = new Map<string, ViewScope>()
+  // The names that madeName() gave, each with the name it was made from and what it is
+  private readonly madeNames = new Map<string, { name: string, what: string }>()
   // Set by setNullView(): the module's null view, written by writeSystemVerilogFiles()
   private nullView?: { ties: Record<string, bigint> }
 
