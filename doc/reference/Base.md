@@ -776,7 +776,7 @@ that reads a signal by hierarchical reference, and so needs a net of its width.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `path` | `string` | the signal's name, after the instance names that lead to it: `chk.err_got` is signal `err_got` of submodule `chk` |
+| `path` | `string` | the signal's name, after the instance names that lead to it: `chk.err_got` is signal `err_got` of submodule `chk`. A plain port that [setNoInterfacePorts](#setnointerfaceports) writes for an interface member, such as `regs_ADDR`, counts as a port |
 
 ###### Returns
 
@@ -3581,7 +3581,8 @@ are constants. The rules:
 - RST-4: a reset isn't generated in logic. This covers each reset that isn't an input port,
   and each signal bound to a submodule's reset port. Each must be driven by a submodule
   output or a sequential block, or be assigned one of those or an input: as it is, one bit
-  of it, or inverted (`!r`, `~r`).
+  of it, or inverted (`!r`, `~r`). A reset assigned a literal, such as `1'b1`, is tied off,
+  which passes.
 - RST-5: every flop has an async reset: each register a sequential block assigns is assigned
   in the reset branch of an async reset, unless a reset waiver ([addResetWaiver](#addresetwaiver)) names
   it. A sync reset doesn't count. Each waiver must name such a flop. A module marked as a

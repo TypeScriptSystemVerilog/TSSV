@@ -119,6 +119,14 @@ function wiredFrom (expr: string): string | undefined {
   return m === null ? undefined : `${m[1]}${m[2] ?? ''}`
 }
 
+// Whether `expr` is a literal, perhaps inverted or in parentheses: a reset assigned one is tied
+// off, not generated in logic (RST-4), as one bound to a bigint is
+function isLiteral (expr: string): boolean {
+  // Any '(', '!' and '~'; then a based literal (1'b1, 4'hF, 'sd3), an unbased one ('0, '1), or a
+  // decimal number; then any ')'
+  return /^[(!~]*(?:\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+|'[01xXzZ]|\d+)\)*$/.test(expr.replace(/\s/g, ''))
+}
+
 /**
  * Check a module's SV against the SV-guide rules, and throw one error that lists every violation.
  * @param table the module's name, signals, interfaces and submodule reset bindings
@@ -250,7 +258,7 @@ export function checkModule (table: ModuleTable, src: string): void {
   }
 
   // RST-4: a reset is an input, a submodule output, a register, or one of those wired through,
-  // perhaps inverted; never a combinational expression. A member of an interface is a signal of
+  // perhaps inverted, or it is tied to a literal; never a combinational expression. A member of an interface is a signal of
   // its own here, `bus.PRESETn`, so logic that drives another member of `bus` doesn't count; a
   // member of any other signal is part of it, `s.f` of `s`
   const signalOf = (ref: string): string => {
@@ -270,7 +278,7 @@ export function checkModule (table: ModuleTable, src: string): void {
     seen.add(name)
     if (combWrites.has(name)) return `${name} is assigned in a combinational block`
     const rhs = assigned.get(name)
-    if (rhs === undefined) return undefined
+    if (rhs === undefined || isLiteral(rhs)) return undefined
     const source = wiredFrom(rhs)
     return source === undefined ? `${name} is assigned ${rhs}` : generated(signalOf(source), seen)
   }

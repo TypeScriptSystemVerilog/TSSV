@@ -56,6 +56,20 @@ checkPasses('a cycle of aliases ends the search', () => {
   checkModule(table({ ...clocked, x: {}, rst_n: { isReset: 'lowasync' } }),
     sv(`assign x = rst_n;\nassign rst_n = x;${flop('rst_n')}`))
 })
+// RST-4: a reset tied to a literal is a tie-off, as one bound to a bigint is (#312)
+for (const literal of ["1'b1", "'1", "~1'b0", "(1'h1)", '1']) {
+  checkPasses(`a plain reset tied to ${literal}`, () => {
+    checkModule(table({ ...clocked, rst_n: { isReset: 'lowasync' } }), sv(`assign rst_n = ${literal};${flop('rst_n')}`))
+  })
+}
+checkPasses('an interface reset tied to a literal and bound to a submodule\'s reset', () => {
+  checkModule(table({ ...clocked }, { interfaces: ['bus'], resetBindings: [{ instance: 'u', port: 'apb_PRESETn', binding: 'bus.PRESETn' }] }),
+    sv("assign bus.PRESETn = 1'b1;"))
+})
+checkThrows('an interface reset made in logic', () => {
+  checkModule(table({ ...clocked, test_mode: { direction: 'input' } }, { interfaces: ['bus'], resetBindings: [{ instance: 'u', port: 'apb_PRESETn', binding: 'bus.PRESETn' }] }),
+    sv("assign bus.PRESETn = 1'b1 & ~test_mode;"))
+}, /reset bus\.PRESETn is generated in logic: bus\.PRESETn is assigned 1'b1 & ~test_mode \(RST-4/)
 checkThrows('a submodule reset bound to an expression', () => {
   checkModule(table({ ...clocked, rst_n: { direction: 'input', isReset: 'lowasync' } },
     { resetBindings: [{ instance: 'u', port: 'rst_n', binding: 'rst_n & d' }] }), sv(''))
