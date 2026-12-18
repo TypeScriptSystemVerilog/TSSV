@@ -3925,8 +3925,8 @@ ${caseAssignments}
    * @throws `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
    * `interfaces`) for two `Module` or `Interface` objects built directly that share a name but
    * write different SV, or for two objects whose parameters changed after elaboration's check
-   * @throws `<module or interface>.<signal>: a signal can't have type 'enum'; enum types come from an
-   * interface's types ...` for a port or signal given `type: 'enum'` past the type check
+   * @throws `<module or interface>.<signal>: a signal can't have type 'enum'; ...` for a port or
+   * signal given `type: 'enum'` past the type check
    * @throws `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
    * inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
    * modport, and an error naming the declaration for a bad attribute (an illegal name, a string

@@ -3904,8 +3904,8 @@ write different SV, or for two objects whose parameters changed after elaboratio
 
 ###### Throws
 
-`<module or interface>.<signal>: a signal can't have type 'enum'; enum types come from an
-interface's types ...` for a port or signal given `type: 'enum'` past the type check
+`<module or interface>.<signal>: a signal can't have type 'enum'; ...` for a port or
+signal given `type: 'enum'` past the type check
 
 ###### Throws
 
