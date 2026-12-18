@@ -17,7 +17,7 @@
  *         and memories, and the two-domain example's AFIFO and synchronizer
  * Test 5: one parameters object builds two modules, and a later change to it renames neither
  */
-import { Interface, Module, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
+import { Bits, Interface, Module, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { RegisterBlock } from 'tssv/lib/core/Registers'
 import { Memory } from 'tssv/lib/interfaces/Memory'
 import { AFIFO } from 'tssv/lib/modules/AFIFO'
@@ -118,7 +118,7 @@ expectThrow('Test 1: TwoClockRegFile refuses a name',
   () => new TwoClockRegFile({ name: 'x', dataWidth: 8n, depth: 4n }), refusal('TwoClockRegFile'))
 expectThrow('Test 1: LFSR refuses a name',
   // @ts-expect-error -- LFSR takes no name
-  () => new LFSR({ name: 'x', width: 8n, seed: 1n }), refusal('LFSR'))
+  () => new LFSR({ name: 'x', width: 8n, seed: Bits.from(1n) }), refusal('LFSR'))
 expectThrow('Test 1: PatternMemory refuses a name',
   // @ts-expect-error -- PatternMemory takes no name
   () => new PatternMemory({ name: 'x', layout, depth: 4, mode: 'reloaded' }), refusal('PatternMemory'))

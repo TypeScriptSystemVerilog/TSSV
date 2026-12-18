@@ -40,7 +40,7 @@ Before you open a PR that adds or changes a module:
 - [ ] Builders write every `always` header; no `inputs` lists, no `always` keyword in a body string (BUILD-4)
 - [ ] Raw SV goes through `addBody()`, never `this.body +=` (BUILD-7)
 - [ ] Parameter names are ones SV can take as constants; a string or array constant only on request (PARAM-6)
-- [ ] Every type comes from an interface's `types`, and every package the text names is declared with `usePackage()` and written with `ref()` (MOD-7, MOD-8)
+- [ ] Every type is added with an interface's `addType()`, or with the module's own if only its logic uses it; the text writes no `typedef` or `localparam`; every package the text names is declared with `usePackage()` and written with `ref()` (MOD-7, MOD-8)
 - [ ] `noInterfacePorts` is on only where a flow needs plain ports (MOD-9)
 - [ ] A `ts/test/` script generates every structural configuration of the module (TEST-1, TEST-2)
 - [ ] The generated SV follows the SV guide, including its own quick checklist
@@ -360,9 +360,10 @@ or in the interface's package
 name that SV text can read, and that is not an SV keyword or the name of a port, a signal or an
 instance of the module, or of a type or enum member of the package. Writing the module throws on
 one that is: rename the parameter, or leave it out with `static localparams = { omit: [...] }`.
-A string, an array or a number that isn't whole is written only if the class names it in
+A string or an array is written only if the class names it in
 `static localparams = { add: [...] }`; ask only when SV text needs it, since Yosys's own reader
-rejects a string or array constant. A constant names a value and sizes nothing: widths stay
+rejects a string or array constant. A number that isn't whole has no constant, so leave it out
+with `omit`. A constant names a value and sizes nothing: widths stay
 numbers (PARAM-3).
 
 <!-- ts: dont file throws "parameter signed is an SV keyword"
@@ -653,18 +654,28 @@ class Top extends Module {
 }
 ```
 
-**MOD-7 (MUST): Declare every type in an interface's `types`, and use it through that
-interface's object.**
-An enum, packed struct or packed union (`tssv/lib/core/Types`) belongs to the interface whose
-constructor lists it in `this.types`. TSSV writes it in that interface's package, names it
-`<package>::<type>` everywhere else, includes the interface's file wherever it is used, and
-checks bindings by it
-([concepts.md §4](../../framework/concepts.md#typed-signals-and-ports)). A module that needs a
-type makes an object of the interface, with no `addInterface()` if it needs only the types, and
-takes the type from it: `cmd.types.op_e`. A type that no interface lists can't be written, and
-TSSV throws. Don't declare a `typedef` in a module's text either: no other module can name it.
-How an interface declares its types is in
-[adding-an-interface.md](../../interfaces/adding-an-interface.md#types-and-constants).
+**MOD-7 (MUST): Declare a type that a port, an interface or another module uses with the
+interface's `addType()`, and a type that only the module's own logic uses with the module's
+`addType()`. Never write a `typedef` or a `localparam` in a module's text.**
+An enum, packed struct or packed union (`tssv/lib/core/Types`) belongs to the interface or the
+module whose `addType()` added it:
+
+- **An interface's type** is written in the interface's package and named `<package>::<type>`
+  everywhere else. TSSV includes the interface's file wherever the type is used, and checks
+  bindings by it ([concepts.md §4](../../framework/concepts.md#typed-signals-and-ports)). A module
+  that needs the type makes an object of the interface, with no `addInterface()` if it needs only
+  the types, and takes the type from it: `cmd.types.op_e`. How an interface declares its types is
+  in [adding-an-interface.md](../../interfaces/adding-an-interface.md#types-and-constants).
+- **A module's own type,** such as a state machine's state enum, is one that only the module's
+  own signals, constants and text use. TSSV writes it as a `typedef` in the module, after the
+  localparams, and names it and its enum members bare: `state_e`, `IDLE`
+  ([concepts.md §4](../../framework/concepts.md#a-modules-own-types)). No other module can name
+  it, so a port, an interface's signal or another module with such a type throws.
+
+Name a constant for the module's text with `addConstSignal()`, as `addConstSignal('LAST', 7n,
+false, 8)`. TSSV's checks and builders don't see a `typedef` or a `localparam` written in the
+text, so they can't check the names, widths or resets that use it. A type that no `addType()`
+added can't be written, and TSSV throws.
 
 <!-- ts: dont file throws "belongs to no interface"
 emit(new OpReg())
@@ -701,7 +712,7 @@ class Cmd extends Interface {
   static takesName = true
   constructor () {
     super('Cmd', { name: 'Cmd' })
-    this.types = { op_e: new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }) }
+    this.addType(new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }))
   }
 }
 
@@ -716,6 +727,59 @@ class OpReg extends Module {
       op_q: { direction: 'output', type: cmd.types.op_e }
     })
     this.addRegister({ d: 'op', clk: 'clk', reset: 'rst_n', q: 'op_q' })
+  }
+}
+```
+
+<!-- ts: dont file throws "which belongs to module"
+emit(new Pacer())
+-->
+```ts
+import { Module, Expr } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
+
+// Don't: a port of the module's own type, which no other module can name
+class Pacer extends Module {
+  constructor () {
+    super({})
+    const state = this.addType(new Enum('state_e', 1, { IDLE: 0, RUN: 1 }))
+    this.IOs = { state: { direction: 'output', type: state } }
+    this.addAssign({ in: new Expr('RUN'), out: 'state' })
+  }
+}
+```
+
+<!-- ts: do file emits "state_q <= IDLE"
+emit(new Pacer())
+-->
+```ts
+import { Module, Expr } from 'tssv/lib/core/TSSV'
+import { Enum } from 'tssv/lib/core/Types'
+
+// Do: only the module's own logic uses the state type, so it is the module's own
+class Pacer extends Module {
+  constructor () {
+    super({}, {
+      clk: { direction: 'input', isClock: 'posedge' },
+      rst_n: { direction: 'input', isReset: 'lowasync' },
+      go: { direction: 'input' },
+      done: { direction: 'input' },
+      busy: { direction: 'output' }
+    })
+    const state = this.addType(new Enum('state_e', 2, { IDLE: 0, RUN: 1, DRAIN: 2 }))
+    this.addSignal('state_q', { type: state })
+    this.addSignal('state_nxt', { type: state })
+    this.addCombAlways({ outputs: ['state_nxt'] }, `
+      begin : next_state
+        state_nxt = state_q;
+        case (state_q)
+          IDLE: if (go) state_nxt = RUN;
+          RUN: if (done) state_nxt = DRAIN;
+          default: state_nxt = IDLE;
+        endcase
+      end`)
+    this.addRegister({ d: 'state_nxt', q: 'state_q', clk: 'clk', reset: 'rst_n' })
+    this.addAssign({ in: new Expr('state_q != IDLE'), out: 'busy' })
   }
 }
 ```
@@ -743,7 +807,7 @@ class Cmd extends Interface {
   static takesName = true
   constructor () {
     super('Cmd', { name: 'Cmd' })
-    this.types = { op_e: new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }) }
+    this.addType(new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }))
   }
 }
 
@@ -778,7 +842,7 @@ class Cmd extends Interface {
   static takesName = true
   constructor () {
     super('Cmd', { name: 'Cmd' })
-    this.types = { op_e: new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }) }
+    this.addType(new Enum('op_e', 2, { NOP: 0, READ: 1, WRITE: 2 }))
   }
 }
 

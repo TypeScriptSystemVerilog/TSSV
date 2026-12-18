@@ -6,21 +6,22 @@
 
 # Types
 
-User types for an interface's package: enums, packed structs and packed unions
-(types-and-blasted-ports spec §4.4 and §5.2), and SystemVerilog's reserved words.
+User types: enums, packed structs and packed unions (types-and-blasted-ports spec §4.4 and
+§5.2), and SystemVerilog's reserved words.
 
-A type belongs to the interface whose `types` holds it: the interface links it when its
-constructor assigns `this.types`. TSSV then writes it in that interface's package, and names it
-in full, `<package>::<type>`, everywhere else.
+A type belongs to the interface or module whose `addType()` added it. An interface's type is
+written in the interface's package, and named in full, `<package>::<type>`, everywhere else. A
+module's type is written as a `typedef` in the module, named bare, and only the module's own
+signals, constants and text use it.
 
 ## Classes
 
 ### `abstract` SVType
 
 A user type: an enum, a packed struct or a packed union. Every type is packed, and each has a
-name that is unique in its package. Types are compared by their full names, so two objects that
-describe one type, from two objects of one interface class with the same parameters, are the
-same type.
+name that is unique among its owner's types. Types are compared by their full names, so two
+objects that describe one type, from two objects of one interface class with the same
+parameters, are the same type.
 
 #### Extended by
 
@@ -51,7 +52,7 @@ new SVType(name): SVType;
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
 | <a id="name-1"></a> `name` | `readonly` | `string` | the type's name in its package, such as `word_t` |
-| <a id="owner"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | The interface whose package declares it. The interface sets it when its constructor assigns `this.types`; a type belongs to one interface. |
+| <a id="owner"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | The interface or module that declares it, set when its `addType()` adds the type. A type belongs to one owner. |
 
 #### Accessors
 
@@ -89,7 +90,7 @@ the types it uses directly, in its fields or members
 abstract definition(): string;
 ```
 
-the `typedef` that declares it in its package, unformatted
+the `typedef` that declares it in its package or module, unformatted
 
 ###### Returns
 
@@ -220,18 +221,44 @@ as [SVType.range](#range-1) does
 ##### packageName()
 
 ```ts
-packageName(): string;
+packageName(): string | undefined;
 ```
 
-The package that declares it: the name of the interface whose `types` holds it.
+The package that declares it: the expanded name of the interface whose `addType()` added it.
+Undefined for a module's own type, which the module declares in its text.
+
+###### Returns
+
+`string` \| `undefined`
+
+###### Throws
+
+`type <name> belongs to no interface or module: ...` if no `addType()` added it
+
+##### qualify()
+
+```ts
+qualify(name): string;
+```
+
+A name that its owner declares, such as its own or an enum member's, as written outside the
+owner's package: `<package>::<name>` for an interface's type, and `<name>` for a module's
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `name` | `string` | the name |
 
 ###### Returns
 
 `string`
 
+the name as written
+
 ###### Throws
 
-`type <name> belongs to no interface: ...` if no interface's `types` holds it
+as [SVType.packageName](#packagename) does
 
 ##### qualifiedName()
 
@@ -239,11 +266,16 @@ The package that declares it: the name of the interface whose `types` holds it.
 qualifiedName(): string;
 ```
 
-its full name, `<package>::<type>`, as every use outside its package writes it
+Its full name, as every use outside its package writes it: `<package>::<type>` for an
+interface's type, and the bare name for a module's own type
 
 ###### Returns
 
 `string`
+
+###### Throws
+
+as [SVType.packageName](#packagename) does
 
 ##### nameFor()
 
@@ -251,7 +283,7 @@ its full name, `<package>::<type>`, as every use outside its package writes it
 protected nameFor(t): string;
 ```
 
-how this type's package names `t`: its own types by name, another package's in full
+how this type's owner names `t`: its own types by name, another package's in full
 
 ###### Parameters
 
@@ -269,7 +301,7 @@ how this type's package names `t`: its own types by name, another package's in f
 protected fieldDeclaration(f, comment?): string;
 ```
 
-a field's declaration in this type's package, with a comment if it has one
+a field's declaration in this type's definition, with a comment if it has one
 
 ###### Parameters
 
@@ -343,7 +375,7 @@ a field's value from its bits
 ### Enum
 
 An enum, written as `typedef enum logic [W-1:0] { A = W'd0, ... } <name>;`. Its members are
-declared in its package, so each member's name is unique there.
+declared beside it, in its package or module, so each member's name is unique there.
 
 #### Extends
 
@@ -388,7 +420,7 @@ a value that doesn't fit or that two members share
 | Property | Modifier | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ | ------ |
 | <a id="name-2"></a> `name` | `readonly` | `string` | the type's name in its package, such as `word_t` | [`SVType`](#abstract-svtype).[`name`](#name-1) |
-| <a id="owner-1"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | The interface whose package declares it. The interface sets it when its constructor assigns `this.types`; a type belongs to one interface. | [`SVType`](#abstract-svtype).[`owner`](#owner) |
+| <a id="owner-1"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | The interface or module that declares it, set when its `addType()` adds the type. A type belongs to one owner. | [`SVType`](#abstract-svtype).[`owner`](#owner) |
 | <a id="members"></a> `members` | `readonly` | `Readonly`\<`Record`\<`string`, `bigint`\>\> | each member's name and value | - |
 
 #### Accessors
@@ -501,22 +533,52 @@ as [SVType.range](#range-1) does
 ##### packageName()
 
 ```ts
-packageName(): string;
+packageName(): string | undefined;
 ```
 
-The package that declares it: the name of the interface whose `types` holds it.
+The package that declares it: the expanded name of the interface whose `addType()` added it.
+Undefined for a module's own type, which the module declares in its text.
+
+###### Returns
+
+`string` \| `undefined`
+
+###### Throws
+
+`type <name> belongs to no interface or module: ...` if no `addType()` added it
+
+###### Inherited from
+
+[`SVType`](#abstract-svtype).[`packageName`](#packagename)
+
+##### qualify()
+
+```ts
+qualify(name): string;
+```
+
+A name that its owner declares, such as its own or an enum member's, as written outside the
+owner's package: `<package>::<name>` for an interface's type, and `<name>` for a module's
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `name` | `string` | the name |
 
 ###### Returns
 
 `string`
 
+the name as written
+
 ###### Throws
 
-`type <name> belongs to no interface: ...` if no interface's `types` holds it
+as [SVType.packageName](#packagename) does
 
 ###### Inherited from
 
-[`SVType`](#abstract-svtype).[`packageName`](#packagename)
+[`SVType`](#abstract-svtype).[`qualify`](#qualify)
 
 ##### qualifiedName()
 
@@ -524,11 +586,16 @@ The package that declares it: the name of the interface whose `types` holds it.
 qualifiedName(): string;
 ```
 
-its full name, `<package>::<type>`, as every use outside its package writes it
+Its full name, as every use outside its package writes it: `<package>::<type>` for an
+interface's type, and the bare name for a module's own type
 
 ###### Returns
 
 `string`
+
+###### Throws
+
+as [SVType.packageName](#packagename) does
 
 ###### Inherited from
 
@@ -540,7 +607,7 @@ its full name, `<package>::<type>`, as every use outside its package writes it
 protected nameFor(t): string;
 ```
 
-how this type's package names `t`: its own types by name, another package's in full
+how this type's owner names `t`: its own types by name, another package's in full
 
 ###### Parameters
 
@@ -562,7 +629,7 @@ how this type's package names `t`: its own types by name, another package's in f
 protected fieldDeclaration(f, comment?): string;
 ```
 
-a field's declaration in this type's package, with a comment if it has one
+a field's declaration in this type's definition, with a comment if it has one
 
 ###### Parameters
 
@@ -669,7 +736,7 @@ the types it uses directly, in its fields or members
 definition(): string;
 ```
 
-the `typedef` that declares it in its package, unformatted
+the `typedef` that declares it in its package or module, unformatted
 
 ###### Returns
 
@@ -780,7 +847,7 @@ a type and a width, or a width that isn't a positive whole number
 | Property | Modifier | Type | Default value | Description | Inherited from |
 | ------ | ------ | ------ | ------ | ------ | ------ |
 | <a id="name-3"></a> `name` | `readonly` | `string` | `undefined` | the type's name in its package, such as `word_t` | [`SVType`](#abstract-svtype).[`name`](#name-1) |
-| <a id="owner-2"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | `undefined` | The interface whose package declares it. The interface sets it when its constructor assigns `this.types`; a type belongs to one interface. | [`SVType`](#abstract-svtype).[`owner`](#owner) |
+| <a id="owner-2"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | `undefined` | The interface or module that declares it, set when its `addType()` adds the type. A type belongs to one owner. | [`SVType`](#abstract-svtype).[`owner`](#owner) |
 | <a id="fields"></a> `fields` | `readonly` | [`TypeField`](#typefield)[] | `undefined` | its fields, most significant first, with any pad field a union added at the top | - |
 | <a id="padbits"></a> `padBits` | `public` | `number` | `0` | the bits of the pad field a union added, or 0 | - |
 
@@ -871,22 +938,52 @@ as [SVType.range](#range-1) does
 ##### packageName()
 
 ```ts
-packageName(): string;
+packageName(): string | undefined;
 ```
 
-The package that declares it: the name of the interface whose `types` holds it.
+The package that declares it: the expanded name of the interface whose `addType()` added it.
+Undefined for a module's own type, which the module declares in its text.
+
+###### Returns
+
+`string` \| `undefined`
+
+###### Throws
+
+`type <name> belongs to no interface or module: ...` if no `addType()` added it
+
+###### Inherited from
+
+[`SVType`](#abstract-svtype).[`packageName`](#packagename)
+
+##### qualify()
+
+```ts
+qualify(name): string;
+```
+
+A name that its owner declares, such as its own or an enum member's, as written outside the
+owner's package: `<package>::<name>` for an interface's type, and `<name>` for a module's
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `name` | `string` | the name |
 
 ###### Returns
 
 `string`
 
+the name as written
+
 ###### Throws
 
-`type <name> belongs to no interface: ...` if no interface's `types` holds it
+as [SVType.packageName](#packagename) does
 
 ###### Inherited from
 
-[`SVType`](#abstract-svtype).[`packageName`](#packagename)
+[`SVType`](#abstract-svtype).[`qualify`](#qualify)
 
 ##### qualifiedName()
 
@@ -894,11 +991,16 @@ The package that declares it: the name of the interface whose `types` holds it.
 qualifiedName(): string;
 ```
 
-its full name, `<package>::<type>`, as every use outside its package writes it
+Its full name, as every use outside its package writes it: `<package>::<type>` for an
+interface's type, and the bare name for a module's own type
 
 ###### Returns
 
 `string`
+
+###### Throws
+
+as [SVType.packageName](#packagename) does
 
 ###### Inherited from
 
@@ -910,7 +1012,7 @@ its full name, `<package>::<type>`, as every use outside its package writes it
 protected nameFor(t): string;
 ```
 
-how this type's package names `t`: its own types by name, another package's in full
+how this type's owner names `t`: its own types by name, another package's in full
 
 ###### Parameters
 
@@ -932,7 +1034,7 @@ how this type's package names `t`: its own types by name, another package's in f
 protected fieldDeclaration(f, comment?): string;
 ```
 
-a field's declaration in this type's package, with a comment if it has one
+a field's declaration in this type's definition, with a comment if it has one
 
 ###### Parameters
 
@@ -1057,8 +1159,8 @@ the pad field's width
 
 ###### Throws
 
-`struct <name>: ...` if it already belongs to an interface, whose package would
-change, or a union already padded it
+`struct <name>: ...` if it already belongs to an interface or a module, whose
+declaration of it would change, or a union already padded it
 
 ##### fieldAt()
 
@@ -1089,7 +1191,7 @@ An enum has no fields.
 definition(): string;
 ```
 
-the `typedef` that declares it in its package, unformatted
+the `typedef` that declares it in its package or module, unformatted
 
 ###### Returns
 
@@ -1203,7 +1305,7 @@ is an enum or a union, which can't be padded, or a narrower struct that can't be
 | Property | Modifier | Type | Default value | Description | Inherited from |
 | ------ | ------ | ------ | ------ | ------ | ------ |
 | <a id="name-4"></a> `name` | `readonly` | `string` | `undefined` | the type's name in its package, such as `word_t` | [`SVType`](#abstract-svtype).[`name`](#name-1) |
-| <a id="owner-3"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | `undefined` | The interface whose package declares it. The interface sets it when its constructor assigns `this.types`; a type belongs to one interface. | [`SVType`](#abstract-svtype).[`owner`](#owner) |
+| <a id="owner-3"></a> `owner?` | `public` | [`TypeOwner`](#typeowner) | `undefined` | The interface or module that declares it, set when its `addType()` adds the type. A type belongs to one owner. | [`SVType`](#abstract-svtype).[`owner`](#owner) |
 | <a id="members-1"></a> `members` | `readonly` | [`TypeField`](#typefield)[] | `undefined` | its members | - |
 | <a id="padding"></a> `padding` | `readonly` | `string`[] | `[]` | what padding did, one line per member it changed | - |
 
@@ -1294,22 +1396,52 @@ as [SVType.range](#range-1) does
 ##### packageName()
 
 ```ts
-packageName(): string;
+packageName(): string | undefined;
 ```
 
-The package that declares it: the name of the interface whose `types` holds it.
+The package that declares it: the expanded name of the interface whose `addType()` added it.
+Undefined for a module's own type, which the module declares in its text.
+
+###### Returns
+
+`string` \| `undefined`
+
+###### Throws
+
+`type <name> belongs to no interface or module: ...` if no `addType()` added it
+
+###### Inherited from
+
+[`SVType`](#abstract-svtype).[`packageName`](#packagename)
+
+##### qualify()
+
+```ts
+qualify(name): string;
+```
+
+A name that its owner declares, such as its own or an enum member's, as written outside the
+owner's package: `<package>::<name>` for an interface's type, and `<name>` for a module's
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `name` | `string` | the name |
 
 ###### Returns
 
 `string`
 
+the name as written
+
 ###### Throws
 
-`type <name> belongs to no interface: ...` if no interface's `types` holds it
+as [SVType.packageName](#packagename) does
 
 ###### Inherited from
 
-[`SVType`](#abstract-svtype).[`packageName`](#packagename)
+[`SVType`](#abstract-svtype).[`qualify`](#qualify)
 
 ##### qualifiedName()
 
@@ -1317,11 +1449,16 @@ The package that declares it: the name of the interface whose `types` holds it.
 qualifiedName(): string;
 ```
 
-its full name, `<package>::<type>`, as every use outside its package writes it
+Its full name, as every use outside its package writes it: `<package>::<type>` for an
+interface's type, and the bare name for a module's own type
 
 ###### Returns
 
 `string`
+
+###### Throws
+
+as [SVType.packageName](#packagename) does
 
 ###### Inherited from
 
@@ -1333,7 +1470,7 @@ its full name, `<package>::<type>`, as every use outside its package writes it
 protected nameFor(t): string;
 ```
 
-how this type's package names `t`: its own types by name, another package's in full
+how this type's owner names `t`: its own types by name, another package's in full
 
 ###### Parameters
 
@@ -1355,7 +1492,7 @@ how this type's package names `t`: its own types by name, another package's in f
 protected fieldDeclaration(f, comment?): string;
 ```
 
-a field's declaration in this type's package, with a comment if it has one
+a field's declaration in this type's definition, with a comment if it has one
 
 ###### Parameters
 
@@ -1559,13 +1696,13 @@ the value ([UnpackedValue](#unpackedvalue))
 
 ### TypeOwner
 
-What a type needs of the interface it belongs to
+What a type needs of the interface or module it belongs to: where that declares its types
 
 #### Properties
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="interfacename"></a> `interfaceName` | () => `string` | the name of the interface's package, which is the interface's expanded name |
+| <a id="typescope-1"></a> `typeScope` | () => [`TypeScope`](#typescope) | where the owner declares its types |
 
 ***
 
@@ -1624,6 +1761,51 @@ A field's bits within its type, `[msb:lsb]`
 
 ## Type Aliases
 
+### TypeScope
+
+```ts
+type TypeScope = 
+  | {
+  package: string;
+}
+  | {
+  module: string;
+};
+```
+
+Where a type is declared: in an interface's package, `{ package: <interface's expanded name> }`,
+or in a module's own text, `{ module: <module name> }`
+
+#### Union Members
+
+##### Type Literal
+
+```ts
+{
+  package: string;
+}
+```
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `package` | `string` | the package's name: the interface's expanded name |
+
+***
+
+##### Type Literal
+
+```ts
+{
+  module: string;
+}
+```
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `module` | `string` | the module's name |
+
+***
+
 ### PackValue
 
 ```ts
@@ -1677,8 +1859,8 @@ such as a module's localparam, must not be one of them.
 function typeClosure(types): SVType[];
 ```
 
-Every type that `types` uses, its own and other packages', each after the types it uses: the
-order a package declares its own in
+Every type that `types` uses, its own and other owners', each after the types it uses: the
+order a package or a module declares its own in
 
 #### Parameters
 

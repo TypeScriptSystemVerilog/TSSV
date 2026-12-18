@@ -23,9 +23,11 @@
  *         instance; a comment, a string, an interface instance's package and a package the run
  *         doesn't write pass
  * Test 7: a cycle between packages throws; a constant named as a type, an enum member or an SV
- *         keyword throws; the errors of assigning `types`
+ *         keyword throws; addType()'s checks and order, and the read-only `types`
  * Test 8: createMissing's copy of an interface port keeps its types, and writes them
- * Test 9: Verilator lints each example's top under -Wall, with USE_INCLUDES naming only its file
+ * Test 9: a subclass adds a type that uses one its base class added: its package and ref() hold
+ *         both (item 25 of #297)
+ * Test 10: Verilator lints each example's top under -Wall, with USE_INCLUDES naming only its file
  *         and with every file named in the returned order
  */
 import { Interface, Module, Expr, TSSV_ROOT, type IOSignals, type LocalparamRequest, type NamedParameters } from 'tssv/lib/core/TSSV'
@@ -114,7 +116,10 @@ class PacketBus extends Interface {
     ])
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
-    this.types = { kind_e: kind, head_t: head, beat_t: beat, word_t: word }
+    this.addType(kind)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
   }
 }
 
@@ -158,7 +163,12 @@ class Inner extends Interface {
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
     const frame = new PackedStruct('frame_t', [{ name: 'valid', width: 1 }, { name: 'word', type: word }])
-    this.types = { kind_e: kind, coord_t: coord, head_t: head, beat_t: beat, word_t: word, frame_t: frame }
+    this.addType(kind)
+    this.addType(coord)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
+    this.addType(frame)
   }
 }
 
@@ -170,7 +180,8 @@ class Outer extends Interface {
     super('Outer', { name: `Outer_d${dataWidth}`, dataWidth })
     const tagged = new PackedStruct('tagged_t', [{ name: 'frame', type: inner.types.frame_t }, { name: 'tag', width: 2 }])
     const word2 = new PackedUnion('word2_t', [{ name: 'head', type: inner.types.head_t }, { name: 'beat', type: inner.types.beat_t }])
-    this.types = { tagged_t: tagged, word2_t: word2 }
+    this.addType(tagged)
+    this.addType(word2)
   }
 }
 
@@ -217,7 +228,7 @@ class Consts extends Interface {
   static takesName = true
   constructor () {
     super('Consts', { name: 'Consts_d8', dataWidth: 8, depth: 16, bypass: true, seed: 0x0123456789abcdefn })
-    this.types = { mode_e: new Enum('mode_e', 2, { IDLE: 0, READ: 1, WRITE: 2 }) }
+    this.addType(new Enum('mode_e', 2, { IDLE: 0, READ: 1, WRITE: 2 }))
   }
 }
 
@@ -349,7 +360,7 @@ class ModConsts extends Module<ModConstsParameters> {
     plain.width === 8 && plain.members[0].width === 8 && plain.padding[0] === 'a: widened from 3 to 8 bits', JSON.stringify(plain.padding))
 }
 
-// ---- Test 2-4 and 9: write each example, and lint it ---------------------------------------
+// ---- Test 2-4 and 10: write each example, and lint it --------------------------------------
 const verilator = spawnSync('verilator', ['--version'], { encoding: 'utf8' }).status === 0
 const examples: Array<{ dir: string, top: Module }> = [
   { dir: 'types', top: new PacketUse() },
@@ -370,8 +381,8 @@ for (const { dir, top } of examples) {
       '--top-module', top.name, ...args], { encoding: 'utf8' })
     check(label, run.status === 0, `${run.stdout}${run.stderr}`)
   }
-  lint(`Test 9: ${dir}: ${top.name} lints with USE_INCLUDES, naming only its file`, ['+define+USE_INCLUDES', `+incdir+${OUT}/${dir}`, `${OUT}/${dir}/${top.name}.sv`])
-  lint(`Test 9: ${dir}: ${top.name} lints with every file named, in the returned order`, files)
+  lint(`Test 10: ${dir}: ${top.name} lints with USE_INCLUDES, naming only its file`, ['+define+USE_INCLUDES', `+incdir+${OUT}/${dir}`, `${OUT}/${dir}/${top.name}.sv`])
+  lint(`Test 10: ${dir}: ${top.name} lints with every file named, in the returned order`, files)
 }
 if (!verilator) console.log('SKIP: Verilator lints (verilator not found)')
 
@@ -382,7 +393,7 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   const sv = text('types', 'PacketBus_d8')
   samePackage('Test 2: PacketBus_d8', sv, `${EXAMPLES}/types/PacketBus_d8.sv`, 'PacketBus_d8')
   check('Test 2: the constants come first, in their waiver, then the types',
-    /package PacketBus_d8;\s*\/\* verilator lint_off UNUSEDPARAM \*\/[^\n]*\(LINT-3\)\s*localparam int unsigned dataWidth = 8;\s*\/\* verilator lint_on UNUSEDPARAM \*\/\s*typedef enum/.test(sv), sv)
+    /package PacketBus_d8;\s*\/\* verilator lint_off UNUSEDPARAM \*\/[^\n]*\(LINT-3\)\s*localparam longint dataWidth = 8;\s*\/\* verilator lint_on UNUSEDPARAM \*\/\s*typedef enum/.test(sv), sv)
   check('Test 2: the pad field says who padded it', /logic \[3:0\] pad;\s*\/\/ padding by TSSV, for word_t/.test(sv))
   check('Test 2: an interface with no signals writes no SV interface', !sv.includes('interface PacketBus_d8_intf'))
   check('Test 2: PacketUse\'s file includes PacketBus_d8.sv', text('types', 'PacketUse').includes('`include "PacketBus_d8.sv"'))
@@ -482,9 +493,10 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
     const b = new CycB()
     const at = new PackedStruct('a_t', [{ name: 'a', width: 4 }])
     const bt = new PackedStruct('b_t', [{ name: 'b', width: 4 }])
-    b.types = { b_t: bt }
-    a.types = { a_t: at, ab_t: new PackedStruct('ab_t', [{ name: 'b', type: bt }]) }
-    b.types = { b_t: bt, ba_t: new PackedStruct('ba_t', [{ name: 'a', type: at }]) }
+    b.addType(bt)
+    a.addType(at)
+    a.addType(new PackedStruct('ab_t', [{ name: 'b', type: bt }]))
+    b.addType(new PackedStruct('ba_t', [{ name: 'a', type: at }]))
     const m = new Module({ name: 'CycTop' })
     m.usePackage(a)
     return emittedFiles(m)
@@ -492,7 +504,7 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
 
   const clash = (params: Record<string, number>): Interface => {
     const i = new Interface('Clash', { name: 'Clash', ...params })
-    i.types = { mode_e: new Enum('mode_e', 1, { IDLE: 0, BUSY: 1 }) }
+    i.addType(new Enum('mode_e', 1, { IDLE: 0, BUSY: 1 }))
     return i
   }
   const user = (i: Interface): Module => { const m = new Module({ name: 'ClashUser' }); m.usePackage(i); return m }
@@ -508,24 +520,47 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
     static localparams: LocalparamRequest = { omit: ['IDLE'] }
     constructor () {
       super('ClashOmitted', { name: 'ClashOmitted', IDLE: 1, depth: 4 })
-      this.types = { mode_e: new Enum('mode_e', 1, { IDLE: 0, BUSY: 1 }) }
+      this.addType(new Enum('mode_e', 1, { IDLE: 0, BUSY: 1 }))
     }
   }
   const omitted = emittedFiles(user(new ClashOmitted())).get('ClashOmitted.sv') ?? ''
-  check('Test 7: `omit` on the interface class lifts the clash', omitted.includes('localparam int unsigned depth = 4;') && !/localparam[^;]*IDLE/.test(omitted), omitted)
+  check('Test 7: `omit` on the interface class lifts the clash', omitted.includes('localparam longint depth = 4;') && !/localparam[^;]*IDLE/.test(omitted), omitted)
 
-  const i = new Interface('Types', { name: 'Types' })
-  const e = new Enum('kind_e', 1, { A: 0, B: 1 })
-  throws('Test 7: a key of types is its type\'s name', () => { i.types = { kind: e } }, /Types: types\.kind holds type kind_e: each key is its type's name/)
-  throws('Test 7: two enums of one package may not share a member', () => { i.types = { kind_e: e, other_e: new Enum('other_e', 1, { A: 0 }) } },
-    /Types: a member of enum other_e and a member of enum kind_e share the name A/)
-  throws('Test 7: a type that uses a type of no interface throws', () => {
-    i.types = { w_t: new PackedStruct('w_t', [{ name: 'k', type: new Enum('loose_e', 1, { X: 0 }) }]) }
-  }, /Types: type w_t uses loose_e, which belongs to no interface: add it to types/)
-  throws('Test 7: a type belongs to one interface', () => { new Interface('Other', { name: 'Other' }).types = { word_t: new PacketBus().types.word_t } },
-    /Other: type word_t already belongs to PacketBus_d8/)
-  throws('Test 7: a type that belongs to no interface has no package', () => new Enum('free_e', 1, { X: 0 }).qualifiedName(),
-    /type free_e belongs to no interface: add it to an interface's types/)
+  // addType()'s checks, each on an interface of its own
+  const types = (): Interface => new Interface('Types', { name: 'Types' })
+  const kindE = (): Enum => new Enum('kind_e', 1, { A: 0, B: 1 })
+  throws('Test 7: addType() takes only an Enum, a PackedStruct or a PackedUnion',
+    () => types().addType({ name: 'kind_e' } as unknown as SVType), /Types: addType\(kind_e\): \[object Object\] is not an Enum, a PackedStruct or a PackedUnion/)
+  throws('Test 7: a type is added once', () => { const i = types(); const e = kindE(); i.addType(e); i.addType(e) },
+    /Types: addType\(kind_e\): type kind_e is already added/)
+  throws('Test 7: two types of one name throw', () => { const i = types(); i.addType(kindE()); i.addType(kindE()) },
+    /Types: addType\(kind_e\): type kind_e and type kind_e share the name kind_e, which the package declares once/)
+  throws('Test 7: two enums of one package may not share a member', () => { const i = types(); i.addType(kindE()); i.addType(new Enum('other_e', 1, { A: 0 })) },
+    /Types: addType\(other_e\): a member of enum other_e and a member of enum kind_e share the name A, which the package declares once/)
+  throws('Test 7: a type is added after the types it uses', () => {
+    const i = types()
+    const loose = new Enum('loose_e', 1, { X: 0 })
+    i.addType(new PackedStruct('w_t', [{ name: 'k', type: loose }]))
+  }, /Types: addType\(w_t\): type w_t uses loose_e, which belongs to no interface or module yet: add loose_e first/)
+  const late = types()
+  const lateKind = kindE()
+  const lateWord = new PackedStruct('w_t', [{ name: 'k', type: lateKind }])
+  late.addType(lateKind)
+  late.addType(lateWord)
+  check('Test 7: added in order, the types are linked and kept in the order added',
+    Object.keys(late.types).join() === 'kind_e,w_t' && lateWord.qualifiedName() === 'Types::w_t', Object.keys(late.types).join())
+  check('Test 7: a failed addType() adds nothing', thrown(() => late.addType(new Enum('x_e', 1, { A: 0 }))) !== '' &&
+    Object.keys(late.types).join() === 'kind_e,w_t', Object.keys(late.types).join())
+  throws('Test 7: a type belongs to one interface', () => new Interface('Other', { name: 'Other' }).addType(new PacketBus().types.word_t),
+    /Other: addType\(word_t\): type word_t already belongs to PacketBus_d8/)
+  throws('Test 7: types is read-only', () => { (late as unknown as { types: object }).types = {} }, /only a getter/)
+  throws('Test 7: a type that belongs to no interface or module has no package', () => new Enum('free_e', 1, { X: 0 }).qualifiedName(),
+    /type free_e belongs to no interface or module: add it with an interface's or a module's addType\(\)/)
+  throws('Test 7: an interface\'s type may not use a module\'s', () => {
+    const owner = new Module({ name: 'Owner' })
+    const state = owner.addType(new Enum('state_e', 1, { IDLE: 0, RUN: 1 }))
+    types().addType(new PackedStruct('s_t', [{ name: 'st', type: state }]))
+  }, /Types: addType\(s_t\): type s_t uses type state_e, which belongs to module Owner: only that module's own signals, constants and text can use it, not a port, an interface or another module \(MOD-7\)/)
 }
 
 // ---- Test 8: createMissing's copy keeps the types --------------------------------------------
@@ -534,7 +569,7 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
     static takesName = true
     constructor (role?: string) {
       super('Tagged', { name: 'Tagged_w4', w: 4 }, role, { v: { width: 4 } })
-      this.types = { tag_t: new PackedStruct('tag_t', [{ name: 'v', width: 4 }]) }
+      this.addType(new PackedStruct('tag_t', [{ name: 'v', width: 4 }]))
       this.modports = { sink: { v: 'input' }, source: { v: 'output' } }
     }
   }
@@ -556,6 +591,35 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
+}
+
+// ---- Test 9: a subclass adds types that use its base class's (item 25 of #297) ---------------
+{
+  // The base class's constructor adds kind_e; the subclass's adds a struct that uses it
+  class KindBus extends Interface {
+    static takesName = true
+    constructor (params: NamedParameters = {}) {
+      super('KindBus', { name: 'KindBus', ...params })
+      this.addType(new Enum('kind_e', 2, { IDLE: 0, READ: 1, WRITE: 2 }))
+    }
+  }
+  class TaggedKindBus extends KindBus {
+    constructor (params: NamedParameters = {}) {
+      super({ name: 'TaggedKindBus', ...params })
+      this.addType(new PackedStruct('tagged_t', [{ name: 'kind', type: this.types.kind_e }, { name: 'tag', width: 4 }]))
+    }
+  }
+  const sub = new TaggedKindBus()
+  check('Test 9: the subclass holds both types, the inherited one first', Object.keys(sub.types).join() === 'kind_e,tagged_t', Object.keys(sub.types).join())
+  const r = new Module({ name: 'KindUser' }).usePackage(sub)
+  check('Test 9: ref() finds the inherited type and its members, and the subclass\'s',
+    r.ref('kind_e') === 'TaggedKindBus::kind_e' && r.ref('READ') === 'TaggedKindBus::READ' && r.ref('tagged_t') === 'TaggedKindBus::tagged_t')
+  const subSV = emittedFiles((() => { const m = new Module({ name: 'KindUser' }); m.usePackage(sub); return m })()).get('TaggedKindBus.sv') ?? ''
+  check('Test 9: the package declares the inherited type, then the subclass\'s that uses it',
+    /typedef enum[^;]*kind_e;\s*typedef struct packed \{\s*kind_e kind;/.test(subSV), subSV)
+  throws('Test 9: a constant named as an inherited enum member throws',
+    () => emittedFiles((() => { const m = new Module({ name: 'KindUser' }); m.usePackage(new TaggedKindBus({ READ: 1 })); return m })()),
+    /TaggedKindBus: parameter READ is also the name of a member of enum kind_e/)
 }
 
 console.log(`\n${passed} passed, ${failed} failed`)

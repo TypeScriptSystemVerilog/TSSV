@@ -12,7 +12,7 @@
  *
  * tb_regression_sim runs SliceOrder and LoadBus through FPGATop, and tb_failing_sim the runs that fail.
  */
-import { Expr, TSSV_ROOT } from 'tssv/lib/core/TSSV'
+import { Bits, Expr, TSSV_ROOT } from 'tssv/lib/core/TSSV'
 import { Harness } from 'tssv/lib/tb/Harness'
 import { FPGATop } from 'tssv/lib/tb/FPGATop'
 import { fpgaRegisterMap } from 'tssv/lib/tb/fpgaRegisterMap'
@@ -40,7 +40,7 @@ class Small extends Harness {
     super({ name: 'small', domains })
     const s = domains === undefined ? '' : `_${domains[0]?.name}`
     this.addSignal('value', { width: 16 })
-    this.addSubmodule('gen', new LFSR({ width: 16n, seed: 1n }), { clk: `clk${s}`, rst_n: `rst_b${s}`, step: 1n, value: 'value' }, false)
+    this.addSubmodule('gen', new LFSR({ width: 16n, seed: Bits.from(1n) }), { clk: `clk${s}`, rst_n: `rst_b${s}`, step: 1n, value: 'value' }, false)
     build(this)
     if (finish) this.finish()
   }

@@ -166,7 +166,7 @@ new Memory(params?, role?): Memory;
 
 ###### Overrides
 
-[`Interface`](Base.md#interface).[`constructor`](Base.md#constructor-2)
+[`Interface`](Base.md#interface).[`constructor`](Base.md#constructor-3)
 
 #### Properties
 

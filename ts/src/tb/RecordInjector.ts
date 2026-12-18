@@ -55,6 +55,11 @@ const INTERNAL = ['idx', 'idx_nxt', 'bound', 'more', 'allow', 'offering', 'accep
 export class RecordInjector extends TSSV.Module {
   /** An injector takes a `name`, which a harness gives it, and names its messages after it. */
   static takesName = true
+  /**
+   * Each field the user names becomes a port, so the injector writes none of its own parameters as
+   * a localparam that a field could share a name with (#297 item 18)
+   */
+  static localparams = { omit: ['depth', 'records', 'limitWidth'] }
   declare params: RecordInjector_Parameters
   /** Its pattern memory, `pattern`, for a harness to register (Harness.registerMemories()). */
   readonly memories: ComponentMemory[] = []

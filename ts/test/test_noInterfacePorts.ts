@@ -181,7 +181,8 @@ class TagBus extends Interface {
     super('TagBus', { name: 'TagBus_t4' }, role)
     const kind = new Enum('kind_e', 2, { IDLE: 0, READ: 1, WRITE: 2 })
     const word = new PackedStruct('word_t', [{ name: 'kind', type: kind }, { name: 'tag', width: 4 }])
-    this.types = { kind_e: kind, word_t: word }
+    this.addType(kind)
+    this.addType(word)
     this.signals = { word: { type: word }, kind: { type: kind }, valid: { width: 1 } }
     this.modports = {
       source: { word: 'output', kind: 'output', valid: 'output' },

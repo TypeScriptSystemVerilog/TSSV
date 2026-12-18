@@ -18,13 +18,13 @@ class PacketBus extends Interface {
   constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
     const dataWidth = params.dataWidth ?? 8
     super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
-    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1 })
-    const head = new PackedStruct('head_t', [
+    // each type is added after the types it uses
+    const kind = this.addType(new Enum('kind_e', 2, { READ: 0, WRITE: 1 }))
+    const head = this.addType(new PackedStruct('head_t', [
       { name: 'kind', type: kind }, // the first field is the most significant
       { name: 'dest', width: 4 },
       { name: 'len', width: 6 }
-    ])
-    this.types = { kind_e: kind, head_t: head }
+    ]))
     this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
     this.modports = {
       source: { head: 'output', data: 'output', valid: 'output' },

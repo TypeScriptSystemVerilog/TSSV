@@ -41,7 +41,7 @@ function expectThrow (label: string, fn: () => unknown, message: string): void {
   }
 }
 
-const refusal = "a signal can't have type 'enum'; enum types come from an interface's types"
+const refusal = "a signal can't have type 'enum'; an enum type is added with an interface's or a module's addType()"
 
 // ---- Test 1: a port -----------------------------------------------------------------------
 class EnumPort extends Module {
