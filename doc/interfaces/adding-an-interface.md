@@ -165,13 +165,13 @@ class PacketBus extends Interface {
   constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
     const dataWidth = params.dataWidth ?? 8
     super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
-    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1 })
-    const head = new PackedStruct('head_t', [
+    // each type is added after the types it uses
+    const kind = this.addType(new Enum('kind_e', 2, { READ: 0, WRITE: 1 }))
+    const head = this.addType(new PackedStruct('head_t', [
       { name: 'kind', type: kind }, // the first field is the most significant
       { name: 'dest', width: 4 },
       { name: 'len', width: 6 }
-    ])
-    this.types = { kind_e: kind, head_t: head }
+    ]))
     this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
     // ... the modports, as above
   }
@@ -183,10 +183,21 @@ Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam longi
 `PacketBus_d8::head_t`. The generated file is
 [`doc/examples/core/usePackage/PacketBus_d8.sv`](../examples/core/usePackage/PacketBus_d8.sv).
 
-**Declaring the types.** Build each type in the constructor, after `super()`, from the resolved
-parameters, and assign them all to `this.types`, keyed by their names. The assignment links each
-type to the interface: TSSV writes it in this package, names it `PacketBus_d8::head_t` everywhere
-else, and includes this file wherever it is used.
+**Declaring the types.** In the constructor:
+
+1. Resolve each parameter's default, and pass every parameter to `super()`.
+2. Build each type with `Enum`, `PackedStruct` or `PackedUnion`, from the resolved parameters,
+   each before the types that use it.
+3. Add each type with `this.addType()`, after the types of this interface that it uses. It
+   returns the type, so one line can build and add it: `const kind = this.addType(new Enum(...))`.
+4. Set `this.signals`. Give a typed signal `{ type: head }` and no `width`.
+5. Set `this.modports`.
+6. Compile, write a module for each role, and lint it, as in
+   ["Checking a new interface"](#checking-a-new-interface).
+
+`addType()` links the type to the interface: TSSV writes it in this package, in the order added,
+names it `PacketBus_d8::head_t` everywhere else, and includes this file wherever it is used. The
+interface's `types` then holds it by name, as `bus.types.head_t`. The rules, for reference:
 
 - **The types are `Enum(name, width, members)`, `PackedStruct(name, fields)` and
   `PackedUnion(name, members)`,** from `tssv/lib/core/Types`. Every type is packed. A field or
@@ -194,14 +205,23 @@ else, and includes this file wherever it is used.
   first field is its most significant.
 - **Names.** A struct's or union's name ends in `_t`, an enum's in `_e`. Type, field and member
   names are legal SV identifiers and not keywords, and the package's type names, enum members
-  and constants are all different. The constructors and the assignment throw otherwise.
-- **List every type you use.** A type that a field or signal uses must be among `this.types`, or
-  belong to another interface. A type belongs to one interface only.
+  and constants are all different. The constructors and `addType()` throw on a bad name, and on
+  two types or enum members of one name. A constant named as a type or an enum member throws
+  when the file is written, or at `ref()`.
+- **Add a type after the types it uses.** Adding one that uses a type that belongs to no
+  interface yet throws; add that type first. A type of another interface needs no adding. A type
+  belongs to one interface only, and `addType()` throws on one that already belongs to another.
 - **A union pads a narrower struct member** with a `pad` field at its top, in place, and reports
-  it in `padding`. So a struct used in two unions of different widths throws; give each union
-  its own.
+  it in `padding`. So build such a union before you add the struct, since a struct that belongs
+  to an interface can't change. A struct used in two unions of different widths throws; give each
+  union its own.
+- **A subclass adds its own types** with `addType()` after `super()`, and they may use the types
+  its base class added. The package holds both.
 - **A signal takes a type as `{ type: head }`,** with no `width` or `isSigned`: its width is the
   type's. Size every other signal from the parameters, as before.
+- **A type that only one module's logic uses,** such as a state machine's state enum, belongs to
+  that module, not to an interface: the module adds it with its own `addType()`
+  ([concepts.md §4](../framework/concepts.md#a-modules-own-types), TSSV guide MOD-7).
 
 **Another interface's types.** A field or signal may have a type of another interface's package.
 Build that interface in the constructor from your own parameters, and take the type from its
@@ -218,7 +238,7 @@ package's needs Yosys's slang front end
 ([concepts.md §4](../framework/concepts.md#which-yosys-front-end-a-design-needs)).
 
 **Choosing the constants.** TSSV writes each parameter that you pass to `super()` as a constant
-in the package, if its value is a whole number, a bigint or a boolean, with its TypeScript name:
+in the package, if its value is a whole number, a bigint, a `Bits` or a boolean, with its TypeScript name:
 `PacketBus_d8::dataWidth`. A module's own parameters follow the same rules
 ([concepts.md §2](../framework/concepts.md#systemverilog-parameters)). So:
 
@@ -232,8 +252,8 @@ in the package, if its value is a whole number, a bigint or a boolean, with its 
   isn't whole throws, since no constant is `real`, so leave it out with `omit`.
 - **A choice among a few names is better as an enum type** than as a string parameter. SV text
   can compare with the enum's members, `PacketBus_d8::WRITE`, and a typed signal holds one.
-- **A constant names a value; it sizes nothing.** It has no width of its own: TSSV gives it 32
-  bits, 64 or a multiple of 64. Signals are still sized with numbers from the parameters.
+- **A constant names a value; it sizes nothing.** A whole number or bigint is a 64-bit `longint`,
+  and a `Bits` has its own width. Signals are still sized with numbers from the parameters.
 
 **A short name.** The expanded name joins the base name and every parameter value. A class that
 builds a shorter, clearer one, as `PacketBus` does with `PacketBus_d8`, opts in with

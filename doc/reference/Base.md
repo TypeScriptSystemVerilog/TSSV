@@ -267,43 +267,15 @@ that hasn't opted in to one
 get types(): Readonly<Record<string, SVType>>;
 ```
 
-The types of the interface's package, by name (types-and-blasted-ports spec §4.4). The
-constructor assigns them, as `this.types = { kind_e: kind, word_t: word }`, and the
-assignment links each type to this interface: TSSV then writes it in this interface's package,
-names it `<package>::<type>` everywhere else, and includes this interface's file wherever it
-is used. The package declares them after its constants, each after the types it uses. A type
-may use a type of another interface's package; that package's file comes first, and this
-one's includes it.
+The types of the interface's package, by name, in the order [Interface.addType](#addtype) added
+them (types-and-blasted-ports spec §4.4). A module types a port or signal with one, as
+`{ type: bus.types.word_t }`.
 
 The types are kept outside the object, so a copy of it made with `Object.assign()` has none.
-
-###### Throws
-
-`<interface>: ...` for a key that isn't its type's name, a type that belongs to another
-interface, a type that uses one that belongs to no interface and isn't among them, or two
-types or enum members of one name
 
 ###### Returns
 
 `Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\>
-
-###### Set Signature
-
-```ts
-set types(types): void;
-```
-
-links each type to this interface, as the getter describes
-
-###### Parameters
-
-| Parameter | Type |
-| ------ | ------ |
-| `types` | `Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\> |
-
-###### Returns
-
-`void`
 
 #### Methods
 
@@ -346,6 +318,78 @@ doesn't change when a later parameter or type adds a package.
 `string`
 
 the SV interface's name, e.g. `memory_bidi_32_32_intf`
+
+##### addType()
+
+```ts
+addType<T>(type): T;
+```
+
+Adds a type to the interface's package: an enum, a packed struct or a packed union
+(types-and-blasted-ports spec §4.4). The constructor adds each, after `super()` and after the
+types of this interface that it uses, as `const kind = this.addType(new Enum(...))`. The type
+is then linked to this interface: TSSV writes it in this interface's package, after the
+constants and in the order added, names it `<package>::<type>` everywhere else, and includes
+this interface's file wherever it is used. A type may use a type of another interface's
+package, which needs no adding here; that package's file comes first, and this one's includes
+it. A subclass adds its own types after its base class's constructor has added the inherited
+ones, and its types may use them.
+
+A `PackedUnion` pads a narrower struct member when it is built, so build such a union before
+you add the struct.
+
+###### Type Parameters
+
+| Type Parameter |
+| ------ |
+| `T` *extends* [`SVType`](Types.md#abstract-svtype) |
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `type` | `T` | the type |
+
+###### Returns
+
+`T`
+
+the type, for the types and signals that use it
+
+###### Throws
+
+`<interface>: addType(<type>): ...` for a value that isn't an `Enum`, a `PackedStruct`
+or a `PackedUnion`, a type already added here or that belongs to another interface or a module,
+a type that uses one that belongs to no interface yet or that belongs to a module, or a name
+that the package already declares, as a type or an enum member
+
+###### Example
+
+**A package with two types, the second using the first**
+
+```ts
+// A packet bus. Its package, PacketBus_d<dataWidth>, holds dataWidth as a constant, and the types
+// kind_e and head_t
+class PacketBus extends Interface {
+  static takesName = true // it builds its own name, PacketBus_d8, not PacketBus_8
+  constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
+    const dataWidth = params.dataWidth ?? 8
+    super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
+    // each type is added after the types it uses
+    const kind = this.addType(new Enum('kind_e', 2, { READ: 0, WRITE: 1 }))
+    const head = this.addType(new PackedStruct('head_t', [
+      { name: 'kind', type: kind }, // the first field is the most significant
+      { name: 'dest', width: 4 },
+      { name: 'len', width: 6 }
+    ]))
+    this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
+    this.modports = {
+      source: { head: 'output', data: 'output', valid: 'output' },
+      sink: { head: 'input', data: 'input', valid: 'input' }
+    }
+  }
+}
+```
 
 ##### packageDependencies()
 
@@ -550,13 +594,13 @@ class PacketBus extends Interface {
   constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
     const dataWidth = params.dataWidth ?? 8
     super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
-    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1 })
-    const head = new PackedStruct('head_t', [
+    // each type is added after the types it uses
+    const kind = this.addType(new Enum('kind_e', 2, { READ: 0, WRITE: 1 }))
+    const head = this.addType(new PackedStruct('head_t', [
       { name: 'kind', type: kind }, // the first field is the most significant
       { name: 'dest', width: 4 },
       { name: 'len', width: 6 }
-    ])
-    this.types = { kind_e: kind, head_t: head }
+    ]))
     this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
     this.modports = {
       source: { head: 'output', data: 'output', valid: 'output' },
@@ -657,6 +701,140 @@ module PackageExample (
 endmodule
 
 `endif //!DEF__PackageExample__
+```
+
+##### types
+
+###### Get Signature
+
+```ts
+get types(): Readonly<Record<string, SVType>>;
+```
+
+The module's own types, by name, in the order [Module.addType](#addtype-1) added them. Only the
+module's own signals, constants and text use them.
+
+###### Returns
+
+`Readonly`\<`Record`\<`string`, [`SVType`](Types.md#abstract-svtype)\>\>
+
+##### addType()
+
+```ts
+addType<T>(type): T;
+```
+
+Adds a type that only this module's own logic uses, such as a state machine's state enum: an
+enum, a packed struct or a packed union (TSSV guide MOD-7). It is written as a `typedef` in
+the module, after the localparams and before the signals, in the order added, and named bare:
+`state_e`, and an enum's members as `IDLE`. The constructor adds each after the types of this
+module that it uses. It may use an interface's types, which need no adding here, and the
+module's file then includes that interface's file. The module's signals and constants take
+the type as their `type`, and its text names it bare. Everything TSSV does with an interface's
+type works on it: registers and their resets by member name, a mux's cast X default, typed
+constants ([addConstSignal](#addconstsignal)), the reset checks, and `pack()` and `unpack()` in tests.
+
+A port, an interface's signal or another module can't use it, since no other module can name
+it: declare a type that they use with an interface's [Interface.addType](#addtype) instead. Name a
+constant for the module's text with [addConstSignal](#addconstsignal), and never write a `typedef` or a
+`localparam` in the module's text.
+
+###### Type Parameters
+
+| Type Parameter |
+| ------ |
+| `T` *extends* [`SVType`](Types.md#abstract-svtype) |
+
+###### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `type` | `T` | the type |
+
+###### Returns
+
+`T`
+
+the type, for the signals and types that use it
+
+###### Throws
+
+`<module>: addType(<type>): ...` as [Interface.addType](#addtype) does, and for a type that
+uses another module's
+
+###### Throws
+
+at [writeSystemVerilogFiles](#writesystemverilogfiles): `<module>: <type or enum member> and <a port, a
+signal, ...> share the name <name>, ...` for a type or enum member named as a port, a signal,
+or an interface or submodule instance; `<module>: parameter <name> is also the name of ...`
+for a localparam named as one; and `<module>: port <name> has type <type>, which belongs to
+module <module>: ...` for a port of a module's type, and so for an interface's signal or
+another module's signal
+
+###### Example
+
+**A state machine's state type**
+
+```ts
+const state = m.addType(new Enum('state_e', 2, { IDLE: 0, RUN: 1, DRAIN: 2 }))
+m.addSignal('state_q', { type: state })
+m.addSignal('state_nxt', { type: state })
+m.addCombAlways({ outputs: ['state_nxt'] }, `
+  begin : next_state
+    state_nxt = state_q;
+    case (state_q)
+      IDLE: if (go) state_nxt = RUN;
+      RUN: if (done) state_nxt = DRAIN;
+      default: state_nxt = IDLE;
+    endcase
+  end`)
+m.addRegister({ d: 'state_nxt', q: 'state_q', clk: 'clk', reset: 'rst_n' }) // resets to IDLE
+m.addAssign({ in: new Expr('state_q != IDLE'), out: 'busy' })
+```
+
+The SystemVerilog it emits:
+
+```sv
+// Generated by TSSV. Don't edit this file: change its generator and regenerate.
+// Generator: Module, tssv ts/doc-examples/core/addType.ts
+`ifndef DEF__TypeExample__
+`define DEF__TypeExample__
+
+module TypeExample (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic go,
+    input  logic done,
+    output logic busy
+);
+  typedef enum logic [1:0] {
+    IDLE  = 2'd0,
+    RUN   = 2'd1,
+    DRAIN = 2'd2
+  } state_e;
+  state_e state_q;
+  state_e state_nxt;
+
+  always_comb begin : next_state
+    state_nxt = state_q;
+    case (state_q)
+      IDLE: if (go) state_nxt = RUN;
+      RUN: if (done) state_nxt = DRAIN;
+      default: state_nxt = IDLE;
+    endcase
+  end
+  assign busy = state_q != IDLE;
+
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      state_q <= IDLE;
+    end else begin
+      state_q <= state_nxt;
+    end
+
+endmodule
+
+`endif //!DEF__TypeExample__
 ```
 
 ##### setNoInterfacePorts()
@@ -1069,7 +1247,7 @@ add a constant literal signal to the generated SystemVerilog module: `const logi
 | `name` | `string` \| `undefined` | `undefined` | signal name. Without one, `const_w<width><s|u><value>`, with `m` before the magnitude of a negative value. A name that is already a signal is returned as is, and nothing new is declared |
 | `value` | `bigint` | `undefined` | signal literal value. It's declared with a sized literal at the signal's width. |
 | `isSigned` | `boolean` | `false` | whether the signal is signed or not. A negative value is always signed |
-| `width` | `number` \| [`SVType`](Types.md#abstract-svtype) \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)). Or a type of an interface's package, which sets the width (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, its value written as the name of the enum member that has it, and a struct or union constant takes only 0, written `'0`. Without a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0` |
+| `width` | `number` \| [`SVType`](Types.md#abstract-svtype) \| `undefined` | `undefined` | bit width of the resulting signal. Default: the fewest bits that hold `value` ([Module.bitWidth](#bitwidth)). Or a type, of an interface's package or the module's own ([Module.addType](#addtype-1)), which sets the width (types-and-blasted-ports spec §4.4): the constant is declared with the type, `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;` or `const state_e <name> = RUN;`, its value written as the name of the enum member that has it, and a struct or union constant takes only 0, written `'0`. Without a name, it is `const_<package>_<member>`, or `const_<package>_<type>_0`, and without the package for a module's own type |
 
 ###### Returns
 
@@ -1222,10 +1400,11 @@ control:
 | `'highsync'` | `posedge clk` | `rst` |
 
 The clock's edge comes from its `isClock`. A `q` that is a `wire` or has no type becomes
-`logic`. A `q` of a type of an interface's package keeps it (types-and-blasted-ports spec
-§4.4): an enum `q` resets to the member whose value `resetVal` is, written by its full name,
-such as `PacketBus_d8::READ`, and a struct or union `q` resets only to 0. A signal `d` of a
-typed `q` has `q`'s type; a typed `d` into a plain `q` is taken as its bits.
+`logic`. A typed `q` keeps its type (types-and-blasted-ports spec §4.4): an enum `q` resets
+to the member whose value `resetVal` is, written by its full name, such as
+`PacketBus_d8::READ`, or for a module's own type its bare name, and a struct or union `q`
+resets only to 0. A signal `d` of a typed `q` has `q`'s type; a typed `d` into a plain `q` is
+taken as its bits.
 `doc/framework/concepts.md` §6 has how the blocks are built.
 
 ###### Throws
@@ -1245,7 +1424,7 @@ expression` if `q` is omitted and `d` is an `Expr`
 ###### Throws
 
 `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
-untyped or a type of an interface's package
+untyped or typed
 
 ###### Throws
 
@@ -1554,7 +1733,7 @@ add a multiplexer to the TSSV module
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `io` | [`MuxIO`](#muxio) | The input/output signals connected to the multiplexer. `in` needs at least two entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits. A signal input narrower than `out` is extended to it, with the input's signedness; one wider than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input gives `default`, or all X. An `out` of a type of an interface's package keeps it: each signal input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`. |
+| `io` | [`MuxIO`](#muxio) | The input/output signals connected to the multiplexer. `in` needs at least two entries, and `sel` picks one; a `sel` signal wider than it needs is sliced to its low bits. A signal input narrower than `out` is extended to it, with the input's signedness; one wider than `out` is an error. An `Expr` input is used as given. A `sel` value past the last input gives `default`, or all X. A typed `out` keeps its type: each signal input has its type, and the X default is cast to it, `PacketBus_d8::kind_e'('x)`, or `state_e'('x)` for a module's own type. |
 
 ###### Returns
 
@@ -1582,7 +1761,7 @@ have, or `<signal> array signal used as normal signal in addMux()` for an array
 ###### Throws
 
 `<out> is unsupported signal type <type>` for an `out` that isn't `logic`, `reg`,
-`wire`, untyped or a type of an interface's package
+`wire`, untyped or typed
 
 ###### Throws
 
@@ -3669,6 +3848,19 @@ cycle, ...` for interfaces whose types use each other's, since a cycle has no fi
 
 ###### Throws
 
+`<module>: port <name> has type <type>, which belongs to module <owner>: ...` (MOD-7)
+for a port of a module's own type ([Module.addType](#addtype-1)), and so for an interface's signal,
+as `<interface>: signal <name> has ...`, or another module's signal; and `... which belongs to
+no interface or module: ...` for a type that no `addType()` added
+
+###### Throws
+
+`<module>: <type or enum member> and <a port, a signal, ...> share the name <name>,
+...` for a type or enum member of the module's own named as a port, a signal, or an interface
+or submodule instance
+
+###### Throws
+
 `writeSystemVerilogFiles: module <name> names package <package>, but ...` for a module
 whose text names `<package>::` of a package this call writes, without an instance of its
 interface or a [usePackage](#usepackage) declaration. A package this call doesn't write isn't
@@ -3790,7 +3982,7 @@ signal parameters, shared by [Signal](#signal) and [IOSignal](#iosignal)
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="type"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) |
+| <a id="type"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and the module's file includes the package's file (types-and-blasted-ports spec §5.1). A module's own type ([Module.addType](#addtype-1)), which only its signals take, is declared by its bare name. A type sets the width: a typed signal takes no `width` or `isSigned` |
 | <a id="width-1"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's |
 | <a id="isclock"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` |
 | <a id="isreset"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here |
@@ -3813,7 +4005,7 @@ defines an IO signal (a.k.a port of the the TSSV module)
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-1"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="type-1"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and the module's file includes the package's file (types-and-blasted-ports spec §5.1). A module's own type ([Module.addType](#addtype-1)), which only its signals take, is declared by its bare name. A type sets the width: a typed signal takes no `width` or `isSigned` | [`baseSignal`](#basesignal).[`type`](#type) |
 | <a id="width-2"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width-1) |
 | <a id="isclock-1"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-1"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |
@@ -3849,7 +4041,7 @@ An internal signal of a module: the second argument of [Module.addSignal](#addsi
 
 | Property | Type | Description | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="type-4"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and sets the width: a typed signal takes no `width` or `isSigned`. The module's file includes the package's file (types-and-blasted-ports spec §5.1) | [`baseSignal`](#basesignal).[`type`](#type) |
+| <a id="type-4"></a> `type?` | \| `"logic"` \| `"reg"` \| `"wire"` \| [`SVType`](Types.md#abstract-svtype) \| `"const logic"` | the declaration's SystemVerilog type; default `'logic'`. `'const logic'` is a constant's, set by [Module.addConstSignal](#addconstsignal). A type of an interface's package, such as `{ type: bus.types.word_t }`, is declared by its full name, `PacketBus_d8::word_t`, and the module's file includes the package's file (types-and-blasted-ports spec §5.1). A module's own type ([Module.addType](#addtype-1)), which only its signals take, is declared by its bare name. A type sets the width: a typed signal takes no `width` or `isSigned` | [`baseSignal`](#basesignal).[`type`](#type) |
 | <a id="width-3"></a> `width?` | `number` | the width in bits; default 1. A width over 1 is declared `[width-1:0]`. A typed signal's is its type's | [`baseSignal`](#basesignal).[`width`](#width-1) |
 | <a id="isclock-2"></a> `isClock?` | `"posedge"` \| `"negedge"` | marks a clock and its active edge. [Module.addRegister](#addregister) and [Module.addSequentialAlways](#addsequentialalways) need it on their `clk` | [`baseSignal`](#basesignal).[`isClock`](#isclock) |
 | <a id="isreset-2"></a> `isReset?` | `"lowasync"` \| `"highasync"` \| `"lowsync"` \| `"highsync"` | marks a reset: its active level, and whether it is asynchronous (in the `always_ff` event control) or synchronous. The builders that take a `reset` read its polarity from here | [`baseSignal`](#basesignal).[`isReset`](#isreset) |

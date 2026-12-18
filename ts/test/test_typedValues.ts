@@ -97,7 +97,10 @@ class PacketBus extends Interface {
     ])
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: 8 }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
-    this.types = { kind_e: kind, head_t: head, beat_t: beat, word_t: word }
+    this.addType(kind)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
     this.signals = { word: { type: word }, is_head: { width: 1 }, valid: { width: 1 } }
     this.modports = {
       source: { word: 'output', is_head: 'output', valid: 'output' },
