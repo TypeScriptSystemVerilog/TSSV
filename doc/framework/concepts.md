@@ -434,6 +434,8 @@ sits inside a `TIMESCALEMOD` waiver too.
 `writeSystemVerilogFiles()` writes an interface's file once, for every module that uses the
 interface: through a port, a local bundle, a type on a port or signal, `usePackage()`, or a typed
 input it ties off on a blasted child's unbound port (below). Each such module's file includes it.
+It also writes the file of an interface whose types another interface uses, and that interface's
+file includes it: `Outer_d16.sv` includes `Inner_d16.sv`, even if no module names `Inner_d16`.
 
 ### Constants and types in an interface's package
 
@@ -561,7 +563,9 @@ this.setNoInterfacePorts()
   `addRegister({ ..., clk: 'apb.PCLK', reset: 'apb.PRESETn' })` works, and the reset checks
   (§7) treat `apb.PRESETn` as a reset, with or without the setting. RST-4 takes a member of an
   interface as a signal of its own: a member generated in logic fails, and logic that drives
-  another member of the interface doesn't count against it.
+  another member of the interface doesn't count against it. A reset tied to a literal,
+  `assign bus.PRESETn = 1'b1;`, is a tie-off, not logic, and passes, as a reset bound to a bigint
+  does.
 - **A parent binds such a port as it binds any interface port,** `{ regs: 'bus' }`, and its
   instance writes the binding one connection per member, to the members of its interface `bus`,
   a local instance or its own interface port: `.regs_ADDR(bus.ADDR)`, `.regs_READY(bus.READY)`.
@@ -576,6 +580,13 @@ this.setNoInterfacePorts()
   `addSubmodule()` that joins them (§2's name check).
 - **A null view** of such a module writes the same plain ports, and a tie names
   `<port>.<member>` (§9).
+- **`signalWidth()` takes a plain port's name,** such as `regs_ADDR`, as it takes any port's.
+- **A blasted slave of `ACE5`, `ACE5-Lite`, `ACE5-LiteACP`, `ACE5-LiteDVM`, `AXI5` or `AXI5-Lite`
+  doesn't lint clean under `-Wall`.** Its local instance holds the `BROADCAST*` signals, which the
+  `slave` modport leaves out, so Verilator reports each one as `UNUSEDSIGNAL`: `Signal is not
+  driven, nor used: 'BROADCASTATOMIC'`. The module's text can't drive or read them through its
+  port, so waive these warnings where the module is linted, in a design-specific waivers file
+  (SV guide LINT-3).
 
 ### Which Yosys front end a design needs
 
@@ -587,14 +598,18 @@ TSSV's tests hold, as Verilator and Verible do. Yosys's own reader fails on thre
 - **A type that uses another interface's type,** such as a field of type `Inner_d16::frame_t`. It
   stops: `Unknown identifier '\Inner_d16::frame_t' used as type name`.
 - **A field selected through an interface member of a struct or union type,** such as
-  `in.frame.valid`. It stops (`Failed to resolve identifier \in.frame.valid`), or, in another
-  design, reads the field as an undriven wire and warns only, which gives a wrong netlist.
+  `in.frame.valid`. Yosys either stops (`Failed to resolve identifier \in.frame.valid`), or reads
+  the field as an undriven wire and only warns, which gives a wrong netlist. A blasted module does
+  this when its text reads a field of a typed member: `TagSink`'s `tag_q` becomes a constant 0.
+  Look for `Wire ... is used but has no driver`. `Identifier ... is implicitly declared` alone is
+  harmless.
 - **A string or array constant,** which a class writes only on request (§2): a syntax error.
 
 So a design with types needs `read_slang`, unless its types use only plain fields and their own
 package's types, and its text selects no field through an interface member. A typed port, with
 fields selected through it, and a typed interface member read or written whole, pass both
-readers. So does a blasted module's boundary: its plain ports are the same to both.
+readers. A blasted module's plain ports are the same to both, but its text reads its interface
+ports through the local instance, so the rule above applies to it as to any module.
 
 ## 5. Submodules
 
