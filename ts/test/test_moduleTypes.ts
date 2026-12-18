@@ -25,7 +25,8 @@
 import { Interface, Module, Expr, TSSV_ROOT, type IOSignals, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { Enum, PackedStruct, type SVType } from 'tssv/lib/core/Types'
 import { emittedFiles, moduleSV } from 'tssv/test/models/emitted'
-import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import { spawnSync } from 'child_process'
 
@@ -276,8 +277,10 @@ if (verilator) {
     `+incdir+${dir}`, join(dir, `${pacer.name}.sv`)], { encoding: 'utf8' })
   check('Test 7: Verilator lints Pacer clean under -Wall', lint.status === 0, `${lint.stdout}${lint.stderr}`)
 
-  // The states state_bits shows after reset, without repeats: IDLE, then go
-  writeFileSync(join(dir, 'tb.sv'), `module tb;
+  // The states state_bits shows after reset, without repeats: IDLE, then go. The testbench and
+  // its build go to a scratch folder: npm run check:generated-sv scans sv-examples/ for synthesizable SV
+  const sim = mkdtempSync(join(tmpdir(), 'moduleTypes-'))
+  writeFileSync(join(sim, 'tb.sv'), `module tb;
   logic clk = 1'b0;
   logic rst_n = 1'b0;
   logic go = 1'b0;
@@ -302,15 +305,19 @@ if (verilator) {
   end
 endmodule
 `)
-  const obj = join(dir, 'obj')
-  const build = spawnSync('verilator', ['--binary', '-Wno-fatal', '--top-module', 'tb', '-Mdir', obj, `+incdir+${dir}`,
-    join(dir, `${pacer.name}.sv`), join(dir, 'tb.sv')], { encoding: 'utf8' })
-  if (build.status !== 0) {
-    check('Test 7: the simulation builds', false, `${build.stdout}${build.stderr}`)
-  } else {
-    const run = spawnSync(join(obj, 'Vtb'), [], { encoding: 'utf8' })
-    const states = run.stdout.split('\n').filter(l => l.startsWith('state ')).map(l => l.slice(6)).join(' ')
-    check('Test 7: the simulation walks IDLE, RUN, DRAIN and IDLE again', states === '0 1 2 0', `states: ${states}\n${run.stdout}${run.stderr}`)
+  const obj = join(sim, 'obj')
+  try {
+    const build = spawnSync('verilator', ['--binary', '-Wno-fatal', '--top-module', 'tb', '-Mdir', obj, `+incdir+${dir}`,
+      join(dir, `${pacer.name}.sv`), join(sim, 'tb.sv')], { encoding: 'utf8' })
+    if (build.status !== 0) {
+      check('Test 7: the simulation builds', false, `${build.stdout}${build.stderr}`)
+    } else {
+      const run = spawnSync(join(obj, 'Vtb'), [], { encoding: 'utf8' })
+      const states = run.stdout.split('\n').filter(l => l.startsWith('state ')).map(l => l.slice(6)).join(' ')
+      check('Test 7: the simulation walks IDLE, RUN, DRAIN and IDLE again', states === '0 1 2 0', `states: ${states}\n${run.stdout}${run.stderr}`)
+    }
+  } finally {
+    rmSync(sim, { recursive: true, force: true })
   }
 } else {
   console.log('SKIP: Test 7, Verilator lint and simulation (verilator not found)')
