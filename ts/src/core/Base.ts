@@ -2050,7 +2050,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @throws `illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take,
      * or `<module>.<signal>: a signal can't have type 'enum'; ...` for a signal given that type past
      * the type check
-     * @throws `addSubmodule(): <name> is already the name made for <signal>, ...` if
+     * @throws `addSubmodule(): the extension of <signal> to <n> bits would be named <name>, the name
+     * of the extension of <other signal> to <n> bits. Rename one of the two signals` if
      * `autoWidthExtension` would give the extensions of two signals, such as `bus.len` and
      * `bus_len`, one name
      * @throws `<port>: interface '<name>' not found in <parent>`,
@@ -2191,7 +2192,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           if ((thisSig.width || 1) < (thisPort.width || 1)) {
             const extBits = (thisPort.width || 1) - (thisSig.width || 1)
             const s_or_u = (thisPort.isSigned) ? 's' : 'u'
-            const extSigName = this.madeName(`ext_w${extBits}${s_or_u}_${thisBinding.toString()}`, 'addSubmodule()')
+            const extSigName = this.madeName(`ext_w${extBits}${s_or_u}_${thisBinding.toString()}`, 'addSubmodule()',
+              `the extension of ${thisBinding.toString()} to ${thisPort.width ?? 1} bits`, 'Rename one of the two signals')
             if (this.findSignal(extSigName) === undefined) {
               const extSig = this.addSignal(extSigName, thisPort)
               if (thisSig.isSigned) {
@@ -3249,13 +3251,14 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
   }
 
   // legalName(name), for a builder that shares or redeclares the signal it makes when it makes the
-  // same one again. Throws if the name was made from another signal, as `bus.len` and `bus_len`
-  // both give `ext_w4u_bus_len`, since the two would then share one signal
-  private madeName (name: string, caller: string): string {
+  // same one again. `what` says what the signal is, such as `the sum of bus.len and 1`, and
+  // `advice` how to avoid a clash. Throws if the name was made from other signals, as `bus.len`
+  // and `bus_len` both give `ext_w4u_bus_len`, since the two would then share one signal
+  private madeName (name: string, caller: string, what: string, advice: string): string {
     const legal = legalName(name)
     const other = this.madeNames.get(legal)
-    if (other !== undefined && other !== name) throw Error(`${caller}: ${legal} is already the name made for ${other}, so ${name} can't have it too`)
-    this.madeNames.set(legal, name)
+    if (other !== undefined && other.name !== name) throw Error(`${caller}: ${what} would be named ${legal}, the name of ${other.what}. ${advice}`)
+    this.madeNames.set(legal, { name, what })
     return legal
   }
 
@@ -3286,6 +3289,8 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       }
     }
     const caller = { '*': 'addMultiplier', '-': 'addSubtractor', '+': 'addAdder', '&': 'addOperation', '|': 'addOperation' }[op]
+    // What the result is, for an error message
+    const noun = { '*': 'product', '-': 'difference', '+': 'sum', '&': 'AND', '|': 'OR' }[op]
     // An operand is a signal or a literal. `auto` is its part of an auto-sized result's name.
     interface Operand { expr: string, literal?: bigint, width: number, signed: boolean, auto: string }
     const operand = (x: string | Sig | bigint): Operand => {
@@ -3314,12 +3319,18 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
       if (resultSig.isSigned === undefined && !(resultSig.type instanceof SVType)) {
         resultSig.isSigned = signed
       }
+      if (signed && resultSig.type instanceof SVType) {
+        throw Error(`${io.result.toString()} is of type ${resultSig.type.qualifiedName()}, which can't hold a signed result: ` +
+          'use a plain signed signal, and cast it to the type with addAssign()')
+      }
       if (signed && (!(resultSig.isSigned))) throw Error(`${io.result.toString()} must be signed`)
       width = sigWidth(resultSig)
       if (width < naturalWidth) console.warn(`${io.result.toString()} truncated output`)
       result = io.result
     } else {
-      result = this.madeName(`${nameMap[op].name}_${a.auto}x${b.auto}`, `${caller}()`)
+      const text = (x: string | Sig | bigint): string => x.toString()
+      result = this.madeName(`${nameMap[op].name}_${a.auto}x${b.auto}`, `${caller}()`, `the ${noun} of ${text(io.a)} and ${text(io.b)}`,
+        'Give one of the two a result')
       width = naturalWidth
       // The same operation again in the same scope redeclares its result, as it always has; in
       // another scope, the declaration would move there, so it throws
@@ -3365,11 +3376,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns the product result
      * @throws `<signal> signal not found in addOperation()` for an operand or `result` the module
      * doesn't have, or `<signal> array signal used as normal signal in addOperation()` for an array
-     * @throws `<result> must be signed` for an unsigned `result` of a signed product
+     * @throws `<result> must be signed` for an unsigned `result` of a signed product, or `<result> is
+     * of type <type>, which can't hold a signed result: ...` for a typed one
      * @throws `addMultiplier(<result>): <result> is an enum, ...` or `addMultiplier(<result>): <result> is a
      * constant, ...` for a `result` that takes no product
-     * @throws `addMultiplier(): <name> is already the name made for <other>, ...` if, without `result`, two
-     * operations on different signals, such as `bus.len` and `bus_len`, would share one name
+     * @throws `addMultiplier(): the product of <a> and <b> would be named <name>, the name of the product of
+     * <c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+     * signals, such as `bus.len` and `bus_len`, would share one name
      * @example A signed 8-bit by unsigned 4-bit product
      * {@includeCode ../../doc-examples/core/addMultiplier.ts#example}
      *
@@ -3395,11 +3408,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns the sum result
      * @throws `<signal> signal not found in addOperation()` for an operand or `result` the module
      * doesn't have, or `<signal> array signal used as normal signal in addOperation()` for an array
-     * @throws `<result> must be signed` for an unsigned `result` of a signed sum
+     * @throws `<result> must be signed` for an unsigned `result` of a signed sum, or `<result> is
+     * of type <type>, which can't hold a signed result: ...` for a typed one
      * @throws `addAdder(<result>): <result> is an enum, ...` or `addAdder(<result>): <result> is a
      * constant, ...` for a `result` that takes no sum
-     * @throws `addAdder(): <name> is already the name made for <other>, ...` if, without `result`, two
-     * operations on different signals, such as `bus.len` and `bus_len`, would share one name
+     * @throws `addAdder(): the sum of <a> and <b> would be named <name>, the name of the sum of
+     * <c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+     * signals, such as `bus.len` and `bus_len`, would share one name
      * @example An 8-bit signal plus a literal, into a named result
      * {@includeCode ../../doc-examples/core/addAdder.ts#example}
      *
@@ -3419,11 +3434,13 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * @returns the difference result
      * @throws `<signal> signal not found in addOperation()` for an operand or `result` the module
      * doesn't have, or `<signal> array signal used as normal signal in addOperation()` for an array
-     * @throws `<result> must be signed` for an unsigned `result` of a signed difference
+     * @throws `<result> must be signed` for an unsigned `result` of a signed difference, or `<result> is
+     * of type <type>, which can't hold a signed result: ...` for a typed one
      * @throws `addSubtractor(<result>): <result> is an enum, ...` or `addSubtractor(<result>): <result> is a
      * constant, ...` for a `result` that takes no difference
-     * @throws `addSubtractor(): <name> is already the name made for <other>, ...` if, without `result`, two
-     * operations on different signals, such as `bus.len` and `bus_len`, would share one name
+     * @throws `addSubtractor(): the difference of <a> and <b> would be named <name>, the name of the difference of
+     * <c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+     * signals, such as `bus.len` and `bus_len`, would share one name
      * @example A signed difference, auto-sized
      * {@includeCode ../../doc-examples/core/addSubtractor.ts#example}
      *
@@ -4849,8 +4866,8 @@ endmodule
   private readonly submoduleViews = new Map<string, ViewScope>()
   private readonly interfaceViews = new Map<string, ViewScope>()
   private readonly waiverViews = new Map<string, ViewScope>()
-  // The names that madeName() gave, each with the name it was made from
-  private readonly madeNames = new Map<string, string>()
+  // The names that madeName() gave, each with the name it was made from and what it is
+  private readonly madeNames = new Map<string, { name: string, what: string }>()
   // Set by setNullView(): the module's null view, written by writeSystemVerilogFiles()
   private nullView?: { ties: Record<string, bigint> }
 
