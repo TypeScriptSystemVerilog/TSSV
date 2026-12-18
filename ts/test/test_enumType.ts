@@ -10,8 +10,12 @@
  * Test 1: an enum-typed output port throws, naming the module and the port
  * Test 2: an enum-typed internal signal throws, naming the module and the signal
  * Test 3: an enum-typed interface signal throws, naming the interface and the signal
+ * Test 4: Interface's and Module's constructors refuse it in the signals they take, at compile time
+ *         and when the module is written (#311)
+ * Test 5: binding an enum-typed signal to a submodule's input or output gives the same error, as do
+ *         addAssign(), addRegister(), addMux() and the always blocks for an enum-typed output (#311)
  */
-import { Module, Interface } from 'tssv/lib/core/TSSV'
+import { Module, Interface, Expr, type Signals } from 'tssv/lib/core/TSSV'
 import { moduleSV } from 'tssv/test/models/emitted'
 
 let passed = 0
@@ -37,7 +41,7 @@ function expectThrow (label: string, fn: () => unknown, message: string): void {
   }
 }
 
-const refusal = "a signal can't have type 'enum'; enum types come from an interface's types"
+const refusal = "a signal can't have type 'enum'; an enum type is added with an interface's or a module's addType()"
 
 // ---- Test 1: a port -----------------------------------------------------------------------
 class EnumPort extends Module {
@@ -95,6 +99,40 @@ class BusUser extends Module {
 }
 expectThrow('Test 3: an enum-typed interface signal throws', () => moduleSV(new BusUser()),
   `enum_bus.st: ${refusal}`)
+
+// ---- Test 4: the constructors' signals ----------------------------------------------------
+const inModule = new Module({ name: 'enum_ctor' }, { y: { direction: 'output', width: 2 } }, {
+  // @ts-expect-error 'enum' is not a signal type (#311)
+  st: { width: 2, type: 'enum' }
+}, 'assign y = st;')
+expectThrow('Test 4: an enum-typed signal passed to Module\'s constructor throws', () => moduleSV(inModule), `enum_ctor.st: ${refusal}`)
+const inInterface = new Interface('enum_ctor_bus', { name: 'enum_ctor_bus' }, undefined, {
+  // @ts-expect-error 'enum' is not a signal type (#311)
+  st: { width: 2, type: 'enum' }
+})
+const busHolder = new Module({ name: 'bus_holder' })
+busHolder.addInterface('bus', inInterface)
+expectThrow('Test 4: an enum-typed signal passed to Interface\'s constructor throws', () => moduleSV(busHolder), `enum_ctor_bus.st: ${refusal}`)
+
+// ---- Test 5: the builders -----------------------------------------------------------------
+// A module with an enum-typed signal `st`, past the type check
+const withEnum = (): Module => new Module({ name: 'enum_use' }, {
+  clk: { direction: 'input', isClock: 'posedge' },
+  rst_n: { direction: 'input', isReset: 'lowasync' },
+  a: { direction: 'input', width: 2 },
+  sel: { direction: 'input' }
+}, { st: { width: 2, type: 'enum' } } as unknown as Signals)
+const child = (direction: 'input' | 'output'): Module => new Module({ name: 'enum_child' }, { d: { direction, width: 2 } })
+const uses: Array<[string, (m: Module) => unknown]> = [
+  ['a binding to a submodule\'s input', m => m.addSubmodule('u', child('input'), { d: 'st' })],
+  ['a binding to a submodule\'s output', m => m.addSubmodule('u', child('output'), { d: 'st' })],
+  ['addAssign()', m => m.addAssign({ in: new Expr('a'), out: 'st' })],
+  ['addRegister()', m => m.addRegister({ d: 'a', clk: 'clk', reset: 'rst_n', q: 'st' })],
+  ['addMux()', m => m.addMux({ in: ['a', 'a'], sel: 'sel', out: 'st' })],
+  ['addCombAlways()', m => { m.addCombAlways({ outputs: ['st'] }, 'st = a;') }],
+  ['addSequentialAlways()', m => { m.addSequentialAlways({ clk: 'clk', outputs: ['st'] }, 'st <= a;') }]
+]
+for (const [what, use] of uses) expectThrow(`Test 5: ${what} throws, naming the module and the signal`, () => use(withEnum()), `enum_use.st: ${refusal}`)
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

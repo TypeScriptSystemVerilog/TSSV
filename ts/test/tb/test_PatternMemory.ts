@@ -19,6 +19,9 @@
  */
 import { Interface, Module } from 'tssv/lib/core/TSSV'
 import { PatternMemory, type PatternMemoryMode } from 'tssv/lib/tb/PatternMemory'
+import { RecordChecker } from 'tssv/lib/tb/RecordChecker'
+import { RecordInjector } from 'tssv/lib/tb/RecordInjector'
+import { VectorPlayer } from 'tssv/lib/tb/VectorPlayer'
 import { recordFields, recordLayout } from 'tssv/lib/tb/patternRecord'
 import { writeManifest, writePatternFile } from 'tssv/lib/tb/patternFile'
 import { markTestbench } from 'tssv/lib/tb/testbench'
@@ -161,6 +164,7 @@ void test('a reloaded memory adds the load port, a whole 40-bit word wide', () =
   assert.deepEqual(ports(reloaded), [...readPorts.slice(0, 2), 'input load_en[1]', 'input load_addr[3]', 'input load_data[40]', ...readPorts.slice(2)])
 })
 
+const FIELD = [{ name: 'data', width: 8 }]
 const refusals: Array<[string, () => unknown, string]> = [
   ['a preloaded memory without a file', () => new PatternMemory({ layout, depth: 4, mode: 'preloaded' }),
     'PatternMemory: a preloaded memory needs a file'],
@@ -171,7 +175,16 @@ const refusals: Array<[string, () => unknown, string]> = [
   ['a path with a quote', () => new PatternMemory({ layout, depth: 4, mode: 'preloaded', file: 'a".hex' }),
     'PatternMemory: the file path "a\\".hex" has a quote, a backslash or a line break'],
   ['a field named like a port', () => new PatternMemory({ layout: recordLayout([{ name: 'rd_addr', width: 4 }]), depth: 4, mode: 'reloaded' }),
-    'PatternMemory: field rd_addr has the name of one of the memory\'s own signals']
+    'PatternMemory: field rd_addr has the name of one of the memory\'s own signals'],
+  // Built by a component, the memory's errors say which component's it is
+  ['a path with a quote, given to an injector', () => new RecordInjector({ name: 'inj_s_in', fields: FIELD, depth: 4, memory: 'preloaded', file: 'a".hex', records: 4 }),
+    'PatternMemory inj_s_in.pattern: the file path "a\\".hex" has a quote, a backslash or a line break'],
+  ['a path with a quote, given to a checker\'s second source', () => new RecordChecker({
+    name: 'chk_m_out', mode: 'perSource', fields: [{ name: 'src', width: 1 }, ...FIELD], sourceField: 'src', sources: 2, depth: 4, memory: 'preloaded', files: ['a.hex', 'b".hex'], records: [4, 4]
+  }),
+  'PatternMemory chk_m_out.pattern_1: the file path "b\\".hex" has a quote, a backslash or a line break'],
+  ['a path with a quote, given to a cycle table\'s player', () => new VectorPlayer({ name: 'play', rows: 4, lanes: [{ port: 'a', width: 4 }], file: 'a".hex' }),
+    'PatternMemory play.pattern: the file path "a\\".hex" has a quote, a backslash or a line break']
 ]
 for (const [what, f, message] of refusals) {
   void test(`${what} is refused`, () => { assert.throws(f, { message }) })

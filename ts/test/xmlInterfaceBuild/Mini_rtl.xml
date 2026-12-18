@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A small IP-XACT abstraction definition for ts/test/test_xmlInterfaceBuild.ts: a clock and a
+     reset that the qualifiers mark, a handshake, and a data port with no width -->
+<ipxact:abstractionDefinition xmlns:ipxact="http://www.accellera.org/XMLSchema/IPXACT/1685-2014">
+  <ipxact:vendor>example.com</ipxact:vendor>
+  <ipxact:library>test</ipxact:library>
+  <ipxact:name>Mini_rtl</ipxact:name>
+  <ipxact:version>r0p0_0</ipxact:version>
+  <ipxact:busType vendor="example.com" library="test" name="Mini" version="r0p0_0"/>
+  <ipxact:ports>
+    <ipxact:port>
+      <ipxact:logicalName>ACLK</ipxact:logicalName>
+      <ipxact:wire>
+        <ipxact:qualifier><ipxact:isClock>true</ipxact:isClock></ipxact:qualifier>
+        <ipxact:onMaster><ipxact:width>1</ipxact:width><ipxact:direction>in</ipxact:direction></ipxact:onMaster>
+        <ipxact:onSlave><ipxact:width>1</ipxact:width><ipxact:direction>in</ipxact:direction></ipxact:onSlave>
+      </ipxact:wire>
+    </ipxact:port>
+    <ipxact:port>
+      <ipxact:logicalName>ARESETn</ipxact:logicalName>
+      <ipxact:wire>
+        <ipxact:qualifier><ipxact:isReset>true</ipxact:isReset></ipxact:qualifier>
+        <ipxact:onMaster><ipxact:width>1</ipxact:width><ipxact:direction>in</ipxact:direction></ipxact:onMaster>
+        <ipxact:onSlave><ipxact:width>1</ipxact:width><ipxact:direction>in</ipxact:direction></ipxact:onSlave>
+      </ipxact:wire>
+    </ipxact:port>
+    <ipxact:port>
+      <ipxact:logicalName>VALID</ipxact:logicalName>
+      <ipxact:wire>
+        <ipxact:onMaster><ipxact:width>1</ipxact:width><ipxact:direction>out</ipxact:direction></ipxact:onMaster>
+        <ipxact:onSlave><ipxact:width>1</ipxact:width><ipxact:direction>in</ipxact:direction></ipxact:onSlave>
+      </ipxact:wire>
+    </ipxact:port>
+    <ipxact:port>
+      <ipxact:logicalName>DATA</ipxact:logicalName>
+      <ipxact:wire>
+        <ipxact:qualifier><ipxact:isData>true</ipxact:isData></ipxact:qualifier>
+        <ipxact:onMaster><ipxact:direction>out</ipxact:direction></ipxact:onMaster>
+        <ipxact:onSlave><ipxact:direction>in</ipxact:direction></ipxact:onSlave>
+      </ipxact:wire>
+    </ipxact:port>
+  </ipxact:ports>
+</ipxact:abstractionDefinition>

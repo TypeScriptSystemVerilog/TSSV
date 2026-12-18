@@ -17,17 +17,23 @@
  *         its own, it writes no package (#290)
  * Test 4: widths: ports() gives a typed port's width, as does signalWidth() to a typed signal or
  *         port, here or in a submodule, and a builder takes a member select's width, through a
- *         port, a signal or an interface member; a name that isn't a field throws
+ *         port, a signal or an interface member; a name that isn't a field throws, in addMux()'s
+ *         inputs too
  * Test 5: bindings: the same type from two objects binds, as does a member select of the port's
- *         type, and createMissing copies the type; two different types, or a plain and a typed
- *         signal, throw
+ *         type, and createMissing copies the type; two different types throw, as does a plain
+ *         signal on a typed port. A plain, unsigned port takes a typed signal of its width, except
+ *         a plain output that would drive an enum (#310)
  * Test 6: the declaration errors: a typed signal with a width, and a type of no interface
  * Test 7: Verilator lints each example's top under -Wall, with USE_INCLUDES naming only its file
  *         and with every file named in the returned order
  * Test 8: Verilator simulates the types example with the spec's hand-written testbench, tb_types.sv
+ * Test 9: a name that a builder makes from a member select or an interface member, as
+ *         addRegister(), addAdder() and autoWidthExtension do, has '_' for each '.'; two signals
+ *         whose names would become one throw (#310)
  */
 import { Interface, Module, Expr, TSSV_ROOT, type IOSignals, type LocalparamRequest } from 'tssv/lib/core/TSSV'
 import { Enum, PackedStruct, PackedUnion } from 'tssv/lib/core/Types'
+import { SFIFO } from 'tssv/lib/modules/SFIFO'
 import { emittedFiles } from 'tssv/test/models/emitted'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -107,7 +113,10 @@ class PacketBus extends Interface {
     ])
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
-    this.types = { kind_e: kind, head_t: head, beat_t: beat, word_t: word }
+    this.addType(kind)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
     this.signals = { word: { type: word }, is_head: { width: 1 }, valid: { width: 1 } }
     this.modports = {
       source: { word: 'output', is_head: 'output', valid: 'output' },
@@ -201,7 +210,12 @@ class Inner extends Interface {
     const beat = new PackedStruct('beat_t', [{ name: 'data', width: dataWidth }])
     const word = new PackedUnion('word_t', [{ name: 'head', type: head }, { name: 'beat', type: beat }])
     const frame = new PackedStruct('frame_t', [{ name: 'valid', width: 1 }, { name: 'word', type: word }])
-    this.types = { kind_e: kind, coord_t: coord, head_t: head, beat_t: beat, word_t: word, frame_t: frame }
+    this.addType(kind)
+    this.addType(coord)
+    this.addType(head)
+    this.addType(beat)
+    this.addType(word)
+    this.addType(frame)
   }
 }
 
@@ -213,7 +227,8 @@ class Outer extends Interface {
     super('Outer', { name: `Outer_d${dataWidth}`, dataWidth })
     const tagged = new PackedStruct('tagged_t', [{ name: 'frame', type: inner.types.frame_t }, { name: 'tag', width: 2 }])
     const word2 = new PackedUnion('word2_t', [{ name: 'head', type: inner.types.head_t }, { name: 'beat', type: inner.types.beat_t }])
-    this.types = { tagged_t: tagged, word2_t: word2 }
+    this.addType(tagged)
+    this.addType(word2)
   }
 }
 
@@ -300,6 +315,63 @@ class FrameTop extends Module {
   }
 }
 
+// Takes an enum on a plain port
+class KindIsWrite extends Module {
+  static takesName = true
+  constructor () {
+    super({ name: 'KindIsWrite' }, { kind: { direction: 'input', width: 2 }, is_write: { direction: 'output' } })
+    this.addAssign({ in: new Expr("(kind == 2'd1)"), out: 'is_write' })
+  }
+}
+
+// A typed word through an SFIFO, whose ports are plain, and its enum field into a plain input (#310)
+class WordFifo extends Module {
+  static takesName = true
+  constructor () {
+    const bus = new PacketBus({ dataWidth: 8 }) // only for its types: no instance
+    super({ name: 'WordFifo' }, {
+      ...clkRst(),
+      push_en: { direction: 'input' },
+      pop_en: { direction: 'input' },
+      in_word: { direction: 'input', type: bus.types.word_t },
+      out_word: { direction: 'output', type: bus.types.word_t },
+      out_is_write: { direction: 'output' },
+      empty: { direction: 'output' },
+      full: { direction: 'output' }
+    })
+    this.addSubmodule('u_fifo', new SFIFO({ dataWidth: 12n, depth: 4n }), { push_data: 'in_word', pop_data: 'out_word' }, true, true)
+    this.addSubmodule('u_kind', new KindIsWrite(), { kind: 'out_word.head.kind', is_write: 'out_is_write' })
+    this.addSignal('unused_depth', {})
+    this.addAssign({ in: new Expr('^curr_depth'), out: 'unused_depth' })
+  }
+}
+
+// Every builder that names its own result, given a member select or an interface member (Test 9)
+class MadeNames extends Module {
+  static takesName = true
+  constructor () {
+    const bus = new PacketBus({ dataWidth: 8 })
+    super({ name: 'MadeNames' }, { ...clkRst(), word: { direction: 'input', type: bus.types.word_t }, o: { direction: 'output', width: 8 } })
+    this.addInterface('bus', bus)
+    this.addAssign({ in: new Expr('word'), out: 'bus.word' })
+    this.addAssign({ in: new Expr("1'b1"), out: 'bus.valid' })
+    this.addAssign({ in: new Expr("1'b0"), out: 'bus.is_head' })
+    const dest = this.addRegister({ d: 'word.head.dest', clk: 'clk', reset: 'rst_n' })
+    const valid = this.addRegister({ d: 'bus.valid', clk: 'clk', reset: 'rst_n' })
+    const sum = this.addAdder({ a: 'word.head.dest', b: 'bus.word.head.len' })
+    this.addSubmodule('u_mask', new ByteMask(), { a: 'word.head.len', b: sum, o: 'o' }, true, false, true)
+    this.addSignal('unused_regs', {})
+    this.addAssign({ in: new Expr(`^{${dest.toString()}, ${valid.toString()}, bus.valid, bus.is_head, bus.word.head.kind, bus.word.head.dest, word.head.kind}`), out: 'unused_regs' })
+  }
+}
+class ByteMask extends Module {
+  static takesName = true
+  constructor () {
+    super({ name: 'ByteMask' }, { a: { direction: 'input', width: 8 }, b: { direction: 'input', width: 8 }, o: { direction: 'output', width: 8 } })
+    this.addAssign({ in: new Expr('a & b'), out: 'o' })
+  }
+}
+
 // ---- Write each example, and lint it (Test 7) ----------------------------------------------
 const verilator = spawnSync('verilator', ['--version'], { encoding: 'utf8' }).status === 0
 const examples: Array<{ dir: string, top: Module }> = [
@@ -307,7 +379,9 @@ const examples: Array<{ dir: string, top: Module }> = [
   { dir: 'types', top: new PacketParse() },
   { dir: 'nesting', top: new NestTop() },
   { dir: 'nesting', top: new InnerUse() },
-  { dir: 'interface_types', top: new FrameTop() }
+  { dir: 'interface_types', top: new FrameTop() },
+  { dir: 'plain_ports', top: new WordFifo() },
+  { dir: 'made_names', top: new MadeNames() }
 ]
 const written: Record<string, string[]> = {}
 for (const { dir, top } of examples) {
@@ -413,6 +487,19 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
     /word\.head\.size signal not found in addRegister\(\): head_t: it has no field size/)
   throws('Test 4: a field of a plain field throws', () => probe().addRegister({ d: 'word.head.dest.x', q: 'o2', clk: 'sel' }),
     /head_t: field dest is plain, so it has no field x/)
+  throws('Test 4: an addMux() input that names no field throws, with the type\'s reason', () => probe().addMux({ in: ['word.head.dst', 'word.head.dest'], sel: 'sel', out: 'o8' }),
+    /^word\.head\.dst signal not found in addMux\(\): head_t: it has no field dst$/)
+  throws('Test 4: so does one through an interface member', () => probe().addMux({ in: ['word.head.dest', 'bus.word.head.dst'], sel: 'sel', out: 'o8' }),
+    /^bus\.word\.head\.dst signal not found in addMux\(\): head_t: it has no field dst$/)
+  check('Test 4: a string input that is an expression over fields is still written as given', thrown(() => {
+    const x = probe()
+    x.addMux({ in: ['word.head.dest & bus.word.head.dest', 'word.head.dest'], sel: 'sel', out: 'o8' })
+  }) === '')
+  throws('Test 4: a typed select that is too narrow throws, with its width', () => {
+    const x = probe()
+    x.addSignal('k', { type: new PacketBus().types.kind_e })
+    x.addMux({ in: ['sel', 'sel', 'sel', 'sel', 'sel'], sel: 'k', out: 'o8' })
+  }, /^k signal does not have enough bits as Mux select, select signal width: 2 is less than select width 3$/)
   throws('Test 4: a select through a plain signal is not found, as today', () => probe().addRegister({ d: 'sel.x', q: 'o2', clk: 'sel' }),
     /^sel\.x signal not found in addRegister\(\)$/)
 }
@@ -438,8 +525,28 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
     /the port is of type PacketBus_d8::word_t, and s, bound to it, is of type PacketBus_d16::word_t/)
   throws('Test 5: a plain signal of the width doesn\'t bind a typed port', () => { const m = bind(word, p => p.addSignal('s', { width: 12 }), 's'); if (m !== '') throw Error(m) },
     /the port is of type PacketBus_d8::word_t, and s, bound to it, is a plain 12-bit signal/)
-  throws('Test 5: a typed signal doesn\'t bind a plain port', () => { const m = bind({ direction: 'input', width: 12 }, p => p.addSignal('s', { type: bus.types.word_t }), 's'); if (m !== '') throw Error(m) },
-    /the port is a plain 12-bit signal, and s, bound to it, is of type PacketBus_d8::word_t/)
+  // A plain port, and a parent signal `s` of one of the bus's types
+  const plain = (port: IOSignals[string], type: 'word_t' | 'kind_e'): string => bind(port, p => p.addSignal('s', { type: bus.types[type] }), 's')
+  check('Test 5: a typed signal binds a plain input of its width', plain({ direction: 'input', width: 12 }, 'word_t') === '', plain({ direction: 'input', width: 12 }, 'word_t'))
+  check('Test 5: a plain output of its width drives a union signal', plain({ direction: 'output', width: 12 }, 'word_t') === '', plain({ direction: 'output', width: 12 }, 'word_t'))
+  check('Test 5: an enum signal binds a plain input of its width', plain({ direction: 'input', width: 2 }, 'kind_e') === '', plain({ direction: 'input', width: 2 }, 'kind_e'))
+  check('Test 5: a plain output doesn\'t drive an enum signal', /^p type mismatch on TypedChild: the port is a plain 2-bit signal, and s, bound to it, is of type PacketBus_d8::kind_e, an enum, which a plain port can't drive: bind a plain signal, and cast it to the type with addAssign\(\)$/
+    .test(plain({ direction: 'output', width: 2 }, 'kind_e')), plain({ direction: 'output', width: 2 }, 'kind_e'))
+  check('Test 5: a typed signal doesn\'t bind a plain port of another width', /^p type mismatch on TypedChild: the port is a plain 16-bit signal, and s, bound to it, is of type PacketBus_d8::word_t, 12 bits wide: a plain port takes a typed signal only of its own width$/
+    .test(plain({ direction: 'input', width: 16 }, 'word_t')), plain({ direction: 'input', width: 16 }, 'word_t'))
+  check('Test 5: a typed signal doesn\'t bind a signed plain port', /the port is a plain signed 12-bit signal, .* only if the port is unsigned$/
+    .test(plain({ direction: 'input', width: 12, isSigned: true }, 'word_t')), plain({ direction: 'input', width: 12, isSigned: true }, 'word_t'))
+  const constant = (direction: 'input' | 'output'): string => bind({ direction, width: 12 }, p => p.addConstSignal('s', 0n, false, bus.types.word_t), 's')
+  check('Test 5: a typed constant binds a plain input', constant('input') === '', constant('input'))
+  check('Test 5: a plain output doesn\'t drive a typed constant', constant('output') === 'illegal binding p(s)', constant('output'))
+  throws('Test 5: autoWidthExtension doesn\'t extend a typed signal', () => {
+    const parent = new Module({ name: 'ExtendParent' })
+    parent.addSignal('s', { type: bus.types.word_t })
+    parent.addSubmodule('u', new Module({ name: 'WideChild' }, { p: { direction: 'input', width: 16 } }), { p: 's' }, true, false, true)
+  }, /12 bits wide: a plain port takes a typed signal only of its own width$/)
+  const fifo = squash(text('plain_ports', 'WordFifo'))
+  check('Test 5: WordFifo binds a union straight to an SFIFO\'s plain ports, and its enum field to a plain input',
+    fifo.includes('.push_data(in_word)') && fifo.includes('.pop_data(out_word)') && fifo.includes('.kind(out_word.head.kind)'), fifo)
   throws('Test 5: a typed interface member doesn\'t bind a port of another type', () => {
     const m = bind({ direction: 'input', type: bus.types.head_t }, p => p.addInterface('bus', new PacketBus()), 'bus.word')
     if (m !== '') throw Error(m)
@@ -462,8 +569,40 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
     m.addSignal('s', { type: bus.types.word_t, isSigned: true })
     return emittedFiles(m)
   }, /BadSignal\.s: it has type PacketBus_d8::word_t, which sets its width and sign/)
-  throws('Test 6: a type of no interface throws', () => emittedFiles(withPort({ direction: 'input', type: new Enum('free_e', 1, { A: 0, B: 1 }) })),
-    /BadPort\.p: type free_e belongs to no interface: add it to an interface's types/)
+  throws('Test 6: a type of no interface or module throws', () => emittedFiles(withPort({ direction: 'input', type: new Enum('free_e', 1, { A: 0, B: 1 }) })),
+    /BadPort: port p has type free_e, which belongs to no interface or module: add it with an interface's addType\(\)/)
+}
+
+// ---- Test 9: the names builders make -----------------------------------------------------------
+{
+  const sv = squash(text('made_names', 'MadeNames'))
+  check('Test 9: addRegister() without a q names the register of a member select word_head_dest_q, and of an interface member bus_valid_q',
+    sv.includes('logic[3:0]word_head_dest_q;') && sv.includes('word_head_dest_q<=word.head.dest;') && sv.includes('bus_valid_q<=bus.valid;'), sv)
+  check('Test 9: addAdder() without a result names its sum of two member selects', sv.includes('assign sum_word_head_destxbus_word_head_len=word.head.dest+bus.word.head.len;'), sv)
+  check('Test 9: autoWidthExtension names the extension of a member select', sv.includes("assign ext_w2u_word_head_len={2'd0,word.head.len};") && sv.includes('.a(ext_w2u_word_head_len)'), sv)
+
+  // `bus.valid` and a signal `bus_valid` give one name, which the two must not share
+  const both = (): Module => {
+    const m = new Module({ name: 'BothNames' }, { ...clkRst(), bus_valid: { direction: 'input' } })
+    m.addInterface('bus', new PacketBus())
+    return m
+  }
+  throws('Test 9: addRegister() throws for a name it made for another signal', () => {
+    const m = both()
+    for (const d of ['bus.valid', 'bus_valid']) m.addRegister({ d, clk: 'clk', reset: 'rst_n' })
+  }, /^bus_valid_q signal already exists$/)
+  throws('Test 9: addAdder() throws for a name it made for other signals', () => {
+    const m = both()
+    for (const a of ['bus.valid', 'bus_valid']) m.addAdder({ a, b: 1n })
+  }, /^addAdder\(\): the sum of bus_valid and 1 would be named sum_bus_validx2d1, the name of the sum of bus\.valid and 1\. Give one of the two a result$/)
+  throws('Test 9: autoWidthExtension throws for a name it made for another signal', () => {
+    const m = both()
+    for (const p of ['bus.valid', 'bus_valid']) m.addSubmodule(`u_${p.replace('.', '')}`, new Module({ name: 'Wide' }, { p: { direction: 'input', width: 4 } }), { p }, true, false, true)
+  }, /^addSubmodule\(\): the extension of bus_valid to 4 bits would be named ext_w3u_bus_valid, the name of the extension of bus\.valid to 4 bits\. Rename one of the two signals$/)
+  const twice = both()
+  check('Test 9: two bindings of one interface member share its extension', thrown(() => {
+    for (const u of ['u0', 'u1']) twice.addSubmodule(u, new Module({ name: 'Wide' }, { p: { direction: 'input', width: 4 } }), { p: 'bus.valid' }, true, false, true)
+  }) === '' && twice.signalWidth('ext_w3u_bus_valid') === 4)
 }
 
 // ---- Test 8: the types example's simulation --------------------------------------------------

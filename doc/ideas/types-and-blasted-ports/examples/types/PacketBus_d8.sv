@@ -15,7 +15,7 @@
 // ------------------------------------------------------------------
 package PacketBus_d8;
   /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
-  localparam int unsigned dataWidth = 8;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
 
   typedef enum logic [1:0] {

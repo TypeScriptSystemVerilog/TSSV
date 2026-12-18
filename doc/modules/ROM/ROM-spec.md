@@ -156,7 +156,7 @@ new ROM({ dataWidth: 32, ROMContents: new Uint8Array([0xDE, 0xAD, 0xBE, 0xEF, 0x
 
 ### Rejected contents
 
-Before building anything, the constructor throws an error that starts with `ROM <name>:`, or `ROM:` without a `name` (TSSV guide PARAM-5), for:
+Before building anything, the constructor throws an error that starts with `ROM:` (TSSV guide PARAM-5), for:
 
 - a `ROMContents` file path it can't read;
 - contents with no entries, or only blank ones;

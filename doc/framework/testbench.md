@@ -392,21 +392,24 @@ A protocol package and a TB spec use these names, so that a protocol's injector 
 | A checker's checks | `order` for `fail` (with a suffix per output when there are several), `after` for `fail_after`, `progress` for TrafficPhases' `stuck` |
 | A manifest's memory paths | the instance paths above, under `h.`: `h.inj_s_in.pattern`, `h.chk_m_out.pattern_1` |
 
-Module and instance names follow one rule, so that a harness's SV says what each part is and what
+Module and instance names follow these rules, so that a harness's SV says what each part is and what
 it does there:
 
-- **A module's name is its class, then its owner.**
-  - A component a harness builds is `<Class>_<harness>`, such as `TrafficPhases_<harness>`. An
-    injector or checker adds its port, as in `RecordInjector_<harness>_s_in`. So does any
-    component the harness has more than one of: `VectorChecker_<harness>_<tag>`.
-  - A part a component builds is `<Class>_<component>`, after the component's module name. For
-    example, a RecordInjector's parts are `PatternMemory_RecordInjector_<harness>_s_in` and
-    `Throttle_RecordInjector_<harness>_s_in`, and the throttle's own LFSR is
-    `LFSR_Throttle_RecordInjector_<harness>_s_in`. The tier-1 components name their parts this
-    way.
-  - A module whose class names it from its parameters needs no name. Examples are the SFIFO DUT,
-    `SFIFO_8_4_false_false_default_1024_true`, and tssv-noc's `FlitStreamPipe_32_skidBuffer_1`.
-    A DUT that needs a name gets `<Class>_<harness>`, such as `StreamSlice_<harness>`.
+- **A module whose class takes a name is named for its class, then its owner.** Every other module's
+  name is derived from its parameters ([concepts.md §2](concepts.md#opting-in-to-name)).
+  - `RecordInjector`, `RecordChecker`, `VectorPlayer` and `VectorChecker` take a name. A harness
+    names each one `<Class>_<harness>`, such as `VectorPlayer_<harness>`. An injector or checker
+    adds its port, as in `RecordInjector_<harness>_s_in`. So does any component the harness has more
+    than one of: `VectorChecker_<harness>_<tag>`.
+  - `TrafficPhases` takes none, and neither do the parts that a component builds: `PatternMemory`,
+    `Throttle` and `LFSR`. Their names look like `TrafficPhases_5zlcly9z_16_2_9`,
+    `PatternMemory_4_X_n9mdftcl_reloaded` and `Throttle_1`, and two parts with the same parameters
+    share one module. The instance path says whose part it is, as in `inj_s_in.pattern`, and a
+    `PatternMemory`'s errors start with it: `PatternMemory RecordInjector_<harness>_s_in.pattern: ...`.
+  - A DUT is the same. The SFIFO DUT is `SFIFO_8_4_false_false_default_1024_true`, and tssv-noc's
+    `FlitStreamPipe` is `FlitStreamPipe_32_skidBuffer_1`. A DUT whose class takes a name is named
+    for its configuration too, not for the harness, since the harnesses of one configuration share
+    its files: the examples' `StreamSlice_33_2` is 33 bits wide, with 2 stages.
 - **An instance's name says what it does in its parent.**
   - The injector and checker of a port are `inj_<port>` and `chk_<port>`, as above.
   - Every other checker's name starts with `chk_` too, such as tssv-noc's `chk_timing`.

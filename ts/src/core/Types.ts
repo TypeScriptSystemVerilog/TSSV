@@ -1,10 +1,11 @@
 /**
- * User types for an interface's package: enums, packed structs and packed unions
- * (types-and-blasted-ports spec §4.4 and §5.2), and SystemVerilog's reserved words.
+ * User types: enums, packed structs and packed unions (types-and-blasted-ports spec §4.4 and
+ * §5.2), and SystemVerilog's reserved words.
  *
- * A type belongs to the interface whose `types` holds it: the interface links it when its
- * constructor assigns `this.types`. TSSV then writes it in that interface's package, and names it
- * in full, `<package>::<type>`, everywhere else.
+ * A type belongs to the interface or module whose `addType()` added it. An interface's type is
+ * written in the interface's package, and named in full, `<package>::<type>`, everywhere else. A
+ * module's type is written as a `typedef` in the module, named bare, and only the module's own
+ * signals, constants and text use it.
  * @module Types
  */
 
@@ -41,10 +42,33 @@ export const SV_KEYWORDS: ReadonlySet<string> = new Set([
   'wand', 'weak', 'weak0', 'weak1', 'while', 'wildcard', 'wire', 'with', 'within', 'wor', 'xnor', 'xor'
 ])
 
-/** What a type needs of the interface it belongs to */
+/**
+ * Where a type is declared: in an interface's package, `{ package: <interface's expanded name> }`,
+ * or in a module's own text, `{ module: <module name> }`
+ */
+export type TypeScope =
+  | {
+    /** the package's name: the interface's expanded name */
+    package: string
+  }
+  | {
+    /** the module's name */
+    module: string
+  }
+
+/** What a type needs of the interface or module it belongs to: where that declares its types */
 export interface TypeOwner {
-  /** the name of the interface's package, which is the interface's expanded name */
-  interfaceName: () => string
+  /** where the owner declares its types */
+  typeScope: () => TypeScope
+}
+
+/**
+ * The owner of a type, as an error message names it: the package's name, or `module <name>`
+ * @internal
+ */
+export function ownerName (owner: TypeOwner): string {
+  const scope = owner.typeScope()
+  return 'package' in scope ? scope.package : `module ${scope.module}`
 }
 
 /**
@@ -147,16 +171,16 @@ function checkField (where: string, f: TypeField, names: Set<string>): TypeField
 
 /**
  * A user type: an enum, a packed struct or a packed union. Every type is packed, and each has a
- * name that is unique in its package. Types are compared by their full names, so two objects that
- * describe one type, from two objects of one interface class with the same parameters, are the
- * same type.
+ * name that is unique among its owner's types. Types are compared by their full names, so two
+ * objects that describe one type, from two objects of one interface class with the same
+ * parameters, are the same type.
  */
 export abstract class SVType {
   /** the type's name in its package, such as `word_t` */
   readonly name: string
   /**
-   * The interface whose package declares it. The interface sets it when its constructor assigns
-   * `this.types`; a type belongs to one interface.
+   * The interface or module that declares it, set when its `addType()` adds the type. A type
+   * belongs to one owner.
    */
   owner?: TypeOwner
 
@@ -170,7 +194,7 @@ export abstract class SVType {
   /** the types it uses directly, in its fields or members */
   abstract fieldTypes (): SVType[]
 
-  /** the `typedef` that declares it in its package, unformatted */
+  /** the `typedef` that declares it in its package or module, unformatted */
   abstract definition (): string
 
   /**
@@ -232,27 +256,45 @@ export abstract class SVType {
   }
 
   /**
-   * The package that declares it: the name of the interface whose `types` holds it.
-   * @throws `type <name> belongs to no interface: ...` if no interface's `types` holds it
+   * The package that declares it: the expanded name of the interface whose `addType()` added it.
+   * Undefined for a module's own type, which the module declares in its text.
+   * @throws `type <name> belongs to no interface or module: ...` if no `addType()` added it
    */
-  packageName (): string {
+  packageName (): string | undefined {
     if (this.owner === undefined) {
-      throw Error(`type ${this.name} belongs to no interface: add it to an interface's types`)
+      throw Error(`type ${this.name} belongs to no interface or module: add it with an interface's or a module's addType()`)
     }
-    return this.owner.interfaceName()
+    const scope = this.owner.typeScope()
+    return 'package' in scope ? scope.package : undefined
   }
 
-  /** its full name, `<package>::<type>`, as every use outside its package writes it */
+  /**
+   * A name that its owner declares, such as its own or an enum member's, as written outside the
+   * owner's package: `<package>::<name>` for an interface's type, and `<name>` for a module's
+   * @param name the name
+   * @returns the name as written
+   * @throws as {@link SVType.packageName} does
+   */
+  qualify (name: string): string {
+    const pkg = this.packageName()
+    return pkg === undefined ? name : `${pkg}::${name}`
+  }
+
+  /**
+   * Its full name, as every use outside its package writes it: `<package>::<type>` for an
+   * interface's type, and the bare name for a module's own type
+   * @throws as {@link SVType.packageName} does
+   */
   qualifiedName (): string {
-    return `${this.packageName()}::${this.name}`
+    return this.qualify(this.name)
   }
 
-  /** how this type's package names `t`: its own types by name, another package's in full */
+  /** how this type's owner names `t`: its own types by name, another package's in full */
   protected nameFor (t: SVType): string {
     return t.packageName() === this.packageName() ? t.name : t.qualifiedName()
   }
 
-  /** a field's declaration in this type's package, with a comment if it has one */
+  /** a field's declaration in this type's definition, with a comment if it has one */
   protected fieldDeclaration (f: TypeField, comment?: string): string {
     const note = comment !== undefined ? `  // ${comment}` : ''
     if (f.type !== undefined) return `${this.nameFor(f.type)} ${f.name};${note}`
@@ -281,7 +323,7 @@ export abstract class SVType {
 
 /**
  * An enum, written as `typedef enum logic [W-1:0] { A = W'd0, ... } <name>;`. Its members are
- * declared in its package, so each member's name is unique there.
+ * declared beside it, in its package or module, so each member's name is unique there.
  */
 export class Enum extends SVType {
   /** each member's name and value */
@@ -379,15 +421,15 @@ export class PackedStruct extends SVType {
    * @param to the width
    * @param by the union, for the field's comment
    * @returns the pad field's width
-   * @throws `struct <name>: ...` if it already belongs to an interface, whose package would
-   * change, or a union already padded it
+   * @throws `struct <name>: ...` if it already belongs to an interface or a module, whose
+   * declaration of it would change, or a union already padded it
    */
   padTo (to: number, by: string): number {
     const short = to - this.width
     if (short <= 0) return 0
     if (this.owner !== undefined) {
-      throw Error(`struct ${this.name}: union ${by} would pad it, but it already belongs to ${this.owner.interfaceName()}, ` +
-        'whose package would change. Pad it by hand, or declare the union in that package')
+      throw Error(`struct ${this.name}: union ${by} would pad it, but it already belongs to ${ownerName(this.owner)}, ` +
+        'whose declaration of it would change. Build the union before you add the struct with addType(), or pad the struct by hand')
     }
     if (this.padBits > 0) {
       throw Error(`struct ${this.name}: union ${by} would pad it to ${to} bits, but a union already padded it to ${this.width}`)
@@ -520,8 +562,8 @@ export class PackedUnion extends SVType {
 }
 
 /**
- * Every type that `types` uses, its own and other packages', each after the types it uses: the
- * order a package declares its own in
+ * Every type that `types` uses, its own and other owners', each after the types it uses: the
+ * order a package or a module declares its own in
  */
 export function typeClosure (types: readonly SVType[]): SVType[] {
   const out: SVType[] = []

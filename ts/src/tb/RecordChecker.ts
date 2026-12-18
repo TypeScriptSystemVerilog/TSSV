@@ -171,6 +171,11 @@ function bitsOf (value: string, total: number, lo: number, width: number): strin
 export class RecordChecker extends TSSV.Module {
   /** A checker takes a `name`, which a harness gives it, and names its messages after it. */
   static takesName = true
+  /**
+   * Each field the user names becomes a port, so the checker writes none of its own parameters as
+   * a localparam that a field could share a name with (#297 item 18)
+   */
+  static localparams = { omit: ['depth', 'limitWidth', 'records', 'sources', 'rows'] }
   declare params: RecordChecker_Parameters
   /**
    * Its pattern memories, for a harness to register (Harness.registerMemories()): `pattern`, or
@@ -314,7 +319,7 @@ export class RecordChecker extends TSSV.Module {
         memBindings[f.name] = `want${s}_${f.name}`
       }
       this.addRegister({ d: `idx_nxt${s}`, clk: 'clk', reset: 'rst_b', q: `idx${s}` })
-      this.addSubmodule(`pattern${s}`, new PatternMemory({ layout, depth, mode: memory, file: files?.[k] }), memBindings, false)
+      this.addSubmodule(`pattern${s}`, new PatternMemory({ layout, depth, mode: memory, file: files?.[k] }, `${this.name}.pattern${s}`), memBindings, false)
       this.memories.push({ path: `pattern${s}`, depth, layout, mode: memory, file: files?.[k], records: records?.[k] })
 
       // LFSR payloads: the seed restarts the LFSR, 0 continues it, and it steps with each record

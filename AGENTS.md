@@ -7,7 +7,7 @@ TSSV (TypeScript SystemVerilog) is a meta-HDL framework that generates synthesiz
 ## Repo Structure
 
 ```
-ts/src/core/          Framework base classes: Module, Sig, Expr, Interface, Registers
+ts/src/core/          Framework base classes: Module, Sig, Expr, Interface, Registers; the SV types that addType() adds (Types.ts: Enum, PackedStruct, PackedUnion)
 ts/src/modules/       Pre-built parameterized modules, one folder each (FIR, SRAM, SFIFO, AFIFO, ROM, LZC, LFSR, AXI4XBar, shift, IpXactComponent, APB_to_Memory, AXI4Lite_to_Memory, ...)
 ts/src/interfaces/    Signal-bundle definitions — AMBA 2–5 (100+ specs), TileLink, Memory
 ts/src/tools/         CLI utilities: xml_interface_build (XML→TSSV)
@@ -47,7 +47,7 @@ folder, `ts/src/modules/<Module>/`, however many files it holds.
 | Document | Authoritative For |
 |---|---|
 | `ts/src/core/Base.ts` | All builder APIs: `addSignal`, `addRegister`, `addSubmodule`, `addCombAlways`, etc. |
-| `doc/reference/README.md` | The core's API reference (`Base.ts`, `Registers.ts`, `SVModuleHeader.ts`, `SVFileList.ts`, `Paths.ts`): one markdown page per file, generated from the JSDoc by `npm run docs`. Never hand-edit |
+| `doc/reference/README.md` | The core's API reference (`Base.ts`, `Registers.ts`, `SVModuleHeader.ts`, `SVFileList.ts`, `Paths.ts`, `PortContract.ts`, `Types.ts`, and the `Memory` interface): one markdown page per file, generated from the JSDoc by `npm run docs`. Never hand-edit |
 | `doc/framework/concepts.md` | How a module is elaborated and emitted: parameters and module naming, `Sig`/`Expr` and signal metadata, interfaces and binding checks, an interface's package with its constants and types, typed signals and ports, `usePackage()`, `noInterfacePorts` and which Yosys front end a typed design needs, submodule binding (`autoBind`, `createMissing`, `autoWidthExtension`), `addRegister` grouping, emission one guarded file per module (`writeSystemVerilogFiles`) and building it with `USE_INCLUDES`, port contracts and their check, the Verible formatter, importing SV, views (RTL under `` `ifdef ``: `inView`, `views`, named builds, the checks and `views.json` for each view, the null view). Read before changing `ts/src/core/` |
 | `doc/framework/registers.md` | `RegisterBlock`: register types and the logic they generate, the YAML → `scripts/gen_regblock.sh` flow, RALF output (`writeRALF`), current limitations |
 | `doc/interfaces/adding-an-interface.md` | Writing an interface class: the signal/modport pattern (`AXI4.ts`), its types and constants, AMBA file naming, generating a draft from IP-XACT XML with `xml_interface_build` |
@@ -171,12 +171,13 @@ Builder methods add logic inside the constructor. Nothing is emitted until `writ
 | `addMultiplier()`, `addAdder()`, `addMux()`, etc. | Arithmetic/logic primitives |
 | `addInterface()` | Add an `Interface` bundle to the module |
 | `usePackage()` | Declare an interface's package that the module's own text names; its `ref()` writes a name in full |
+| `addType()` | Declare a type that only the module's own logic uses, such as a state machine's state enum, written as a `typedef` in the module (TSSV guide MOD-7). An interface declares its types with its own `addType()` |
 | `setNoInterfacePorts()` | Write the module's interface ports as plain ports, `<port>_<member>` |
 | `addBody()` / `addBodyLine()` | Append raw SV to the module body |
 | `writeSystemVerilogFiles()` | Write the module and everything it reaches, one guarded file per module and interface; build with `+define+USE_INCLUDES +incdir+<dir> <dir>/<top>.sv`. It is the only way to emit SV |
 
 ### Interface (`ts/src/core/Base.ts`)
-`Interface` wraps a group of signals with modports. An instance's role picks one of its modports (`inward` or `outward`; the generated AMBA5 `*_rtl.ts` classes use `master`/`slave`). An instance without a role is a local bundle, not a port. Interfaces in `ts/src/interfaces/` follow this pattern: each file defines a class with `signals` and `modports`. Each interface writes one file, `{NAME}.sv`, holding the package `{NAME}` with its constants and types, and the SV interface `{NAME}_intf`; a module can type its ports with the package's types, or write its interface ports as plain ports with `setNoInterfacePorts()`. How roles, SV type names, binding checks, packages and types work is in `doc/framework/concepts.md` §4; how to write a new one, its types and constants included, is in `doc/interfaces/adding-an-interface.md`.
+`Interface` wraps a group of signals with modports. An instance's role picks one of its modports (`inward` or `outward`; the generated AMBA5 `*_rtl.ts` classes use `master`/`slave`). An instance without a role is a local bundle, not a port. Interfaces in `ts/src/interfaces/` follow this pattern: each file defines a class with `signals` and `modports`, and adds any types with `addType()`. Each interface writes one file, `{NAME}.sv`, holding the package `{NAME}` with its constants and types, and the SV interface `{NAME}_intf`; a module can type its ports with the package's types, or write its interface ports as plain ports with `setNoInterfacePorts()`. How roles, SV type names, binding checks, packages and types work is in `doc/framework/concepts.md` §4; how to write a new one, its types and constants included, is in `doc/interfaces/adding-an-interface.md`.
 
 ### Signals and Expressions
 - `Sig` — a named signal reference
@@ -196,7 +197,7 @@ Builder methods add logic inside the constructor. Nothing is emitted until `writ
 
 | Area | Status | Notes |
 |---|---|---|
-| Core framework (`Base.ts`, `Registers.ts`) | Complete | `Module` base class with the full builder API. Emits SV one guarded file per module and interface with `USE_INCLUDES` submodule includes (`writeSystemVerilogFiles()`, #172), the only way to emit SV since the single-string API was removed (#188). Views: RTL under `` `ifdef `` that only some builds compile, checked and linted with each set of views, and null views (#247; `doc/framework/concepts.md` §9). Names: a class opts in to `name` (`static takesName = true`, #179), and one name is one definition, checked during elaboration (#122). Packages, types and blasted ports (epic #257; `doc/framework/concepts.md` §2 and §4): each interface's file holds a package `{NAME}` with its parameters as constants and its enums, packed structs and unions, if it has any, beside its SV interface `{NAME}_intf`; typed ports and signals, with the type checked on bindings, reset checks and written values; `usePackage()` for a module's own text; a module's parameters as localparams; and `setNoInterfacePorts()`, which writes a module's interface ports as plain ports and its parents' bindings member by member |
+| Core framework (`Base.ts`, `Registers.ts`) | Complete | `Module` base class with the full builder API. Emits SV one guarded file per module and interface with `USE_INCLUDES` submodule includes (`writeSystemVerilogFiles()`, #172), the only way to emit SV since the single-string API was removed (#188). Views: RTL under `` `ifdef `` that only some builds compile, checked and linted with each set of views, and null views (#247; `doc/framework/concepts.md` §9). Names: a class opts in to `name` (`static takesName = true`, #179), and one name is one definition, checked during elaboration (#122). Packages, types and blasted ports (epic #257; `doc/framework/concepts.md` §2 and §4): each interface's file holds a package `{NAME}` with its parameters as constants and its enums, packed structs and unions, if it has any, beside its SV interface `{NAME}_intf`; typed ports and signals, with the type checked on bindings, reset checks and written values; a module's own types, with `addType()`, as an interface's are added (#313); `usePackage()` for a module's own text; a module's parameters as localparams; and `setNoInterfacePorts()`, which writes a module's interface ports as plain ports and its parents' bindings member by member |
 | AMBA 2–5 interfaces | Complete | 100+ files across AHB, APB, ATB, AXI, AXI4, ACE, CHI, CXS, LPI, GFB, LTI, P/Q-Channel |
 | TileLink + Memory interfaces | Complete | |
 | Built-in modules | Complete | FIR, SRAM, SFIFO, AFIFO, TwoClockRegFile, GrayPointer, CDCSynchronizer, ROM, LZC, LFSR, AXI4XBar, shift, IpXactComponent, APB_to_Memory, AXI4Lite_to_Memory |
@@ -231,7 +232,7 @@ Builder methods add logic inside the constructor. Nothing is emitted until `writ
 
 ## Documentation
 
-The core's API reference is generated by **TypeDoc** with `typedoc-plugin-markdown` from the JSDoc in `ts/src/core/Base.ts`, `Registers.ts`, `SVModuleHeader.ts`, `SVFileList.ts` and `Paths.ts`. It is written to `doc/reference/` as markdown, one page per source file plus a `README.md` index and an SVG per `@wavedrom` diagram, and committed. Never hand-edit those files. Regenerate them with:
+The core's API reference is generated by **TypeDoc** with `typedoc-plugin-markdown` from the JSDoc in `ts/src/core/Base.ts`, `Registers.ts`, `SVModuleHeader.ts`, `SVFileList.ts`, `Paths.ts`, `PortContract.ts` and `Types.ts`, and in `ts/src/interfaces/Memory.ts`. It is written to `doc/reference/` as markdown, one page per source file plus a `README.md` index and an SVG per `@wavedrom` diagram, and committed. Never hand-edit those files. Regenerate them with:
 
 ```bash
 npm run docs

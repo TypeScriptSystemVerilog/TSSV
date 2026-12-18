@@ -17,8 +17,20 @@
  *         that declare one module, or an import and a TSSV module, throw
  * Test 7: Module and Interface objects built directly share a name only if they write the same SV,
  *         which writeSystemVerilogFiles() checks
+ * Test 8: below two modules of one name, and below a module in omit, the objects are compared
+ *         too, though only one of them is written (#308)
+ * Test 9: two files that declare one module, in two branches of one views() call, throw (#308)
+ * Test 10: the errors: a long parameter value is cut short, two classes of one name from one file
+ *          are said to be two classes, and two imports get the rule for imports (#308)
+ * Test 11: plain objects whose parameters differ only as 8n and 8 are one definition (#308)
+ * Test 12: a module or interface named like an interface's SV interface, <name>_intf, throws (#308)
+ * Test 13: two interfaces of one class and parameter values that use different types throw, also
+ *          when only a type of another package differs (#308)
+ * Test 14: a type, or an interface with a typed signal, as a module parameter: a derived name, a
+ *          readable parameter comment, and two names for two types (#308)
  */
 import { Interface, Module, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
+import { Enum, PackedStruct, type SVType } from 'tssv/lib/core/Types'
 import { RegisterBlock } from 'tssv/lib/core/Registers'
 import { Memory } from 'tssv/lib/interfaces/Memory'
 import { emittedFiles } from 'tssv/test/models/emitted'
@@ -104,8 +116,8 @@ expectThrow('Test 2: 8 and \'8\' share a derived name and throw',
   () => derived.addSubmodule('u3', new Leaf({ w: 8 }), {}),
   ['two different modules are named Leaf_8: Leaf {"w":"8"} at derived.u2, and Leaf {"w":8} at derived.u3'])
 
-// The reproducer's derived names: two register maps give two names since #123, and createMissing's
-// bundle, a plain Interface, takes the class of the Memory port it copies
+// The reproducer's derived names: two register maps give two names since #123. createMissing's
+// bundle is a copy of the port, of the port's class, Memory, so both blocks' buses are one definition
 const block = (regs: Record<string, bigint>): RegisterBlock<Record<string, bigint>> =>
   new RegisterBlock({ busAddressWidth: 32 }, { wordSize: 32, addrMap: regs, registers: {} }, new Memory())
 const repro = new Module({ name: 'top' }, {
@@ -160,14 +172,14 @@ expectThrow('Test 4: a submodule with the top\'s name throws',
   () => selfNamed.addSubmodule('u0', new Leaf8(), {}),
   ['two different modules are named leaf: Module {} at leaf, and Leaf8 {} at leaf.u0'])
 
-// two classes of one name say where each is from
+// two classes of one name from one file say that they are two classes
 const LeafA = class Twin extends Module { static takesName = true; constructor () { super({ name: 'twin' }) } }
 const LeafB = class Twin extends Module { static takesName = true; constructor () { super({ name: 'twin' }); this.IOs = { a: { direction: 'input' } } } }
 const twins = new Module({ name: 'twins' }, { a: { direction: 'input' } })
 twins.addSubmodule('u0', new LeafA(), {})
-expectThrow('Test 4: two classes of one name are told apart by their source files',
+expectThrow('Test 10: two classes of one name from one file are said to be two classes',
   () => twins.addSubmodule('u1', new LeafB(), {}),
-  ['Twin {} (ts/test/test_nameCheck.ts) at twins.u0, and Twin {} (ts/test/test_nameCheck.ts) at twins.u1'])
+  ['Twin {} at twins.u0, and Twin {} at twins.u1. These are two classes, both named Twin in ts/test/test_nameCheck.ts: two declarations of one name'])
 
 // ---- Test 5: interfaces -----------------------------------------------------------------------
 // Two classes whose SV interfaces are both bus_8
@@ -272,7 +284,8 @@ twoFiles.addSystemVerilogSubmodule('u0', fileA, {}, { a: 'a', y: 'y' }, false, {
 expectThrow('Test 6: one module name from two files throws, naming both files',
   () => twoFiles.addSystemVerilogSubmodule('u1', fileB, {}, { a: 'a', y: 'y' }, false, { moduleName: 'adder' }),
   ['two different modules are named adder: a module imported from ', 'ts/test/nameCheck/adder_a.sv at two_files.u0, and a module imported from ',
-    'ts/test/nameCheck/adder_b.sv at two_files.u1'])
+    'ts/test/nameCheck/adder_b.sv at two_files.u1',
+    'An imported module is one definition with another only if one file, by its real path, declares both'])
 
 class Adder extends Module { static takesName = true; constructor () { super({ name: 'adder' }); this.IOs = { a: { direction: 'input', width: 8 } } } }
 const mixed = importer('mixed')
@@ -317,6 +330,173 @@ expectNoThrow('Test 7: two Interface objects with one name and different signals
 expectThrow('Test 7: writing them throws',
   () => emittedFiles(plainBus),
   ['writeSystemVerilogFiles: two different interfaces are named flit_: the Interface objects at plain_bus.u0.w and plain_bus.u1.w write different SV'])
+
+// ---- Test 8: below a module that isn't written -----------------------------------------------
+// A plain Module named wrap, holding `inner`: two wraps write the same SV, whatever they hold
+const wrapOf = (inner: Module): Module => {
+  const w = new Module({ name: 'wrap' })
+  w.addSubmodule('u_leaf', inner, {})
+  return w
+}
+const leafOf = (body: string): Module => new Module({ name: 'leaf' }, {}, {}, body)
+const twoWraps = (a: Module, b: Module): Module => {
+  const top = new Module({ name: 'two_wraps' })
+  top.addSubmodule('u0', a, {})
+  top.addSubmodule('u1', b, {})
+  return top
+}
+expectThrow('Test 8: different plain modules below two plain modules of one name throw when written',
+  () => emittedFiles(twoWraps(wrapOf(leafOf('// one')), wrapOf(leafOf('// two')))),
+  ['writeSystemVerilogFiles: two different modules are named leaf: the Module objects at two_wraps.u0.u_leaf and two_wraps.u1.u_leaf write different SV'])
+check('Test 8: the same plain modules below them are written once',
+  modulesIn(twoWraps(wrapOf(leafOf('// one')), wrapOf(leafOf('// one')))).join(' ') === 'leaf wrap two_wraps')
+// A plain Module named holder, with a local bundle of a plain Interface named flit
+const holderOf = (width: number): Module => {
+  const h = new Module({ name: 'holder' })
+  h.addInterface('w', new Interface('flit', { name: 'flit' }, undefined, { d: { width } }))
+  return h
+}
+expectThrow('Test 8: different plain interfaces below two plain modules of one name throw when written',
+  () => emittedFiles(twoWraps(holderOf(8), holderOf(4))),
+  ['writeSystemVerilogFiles: two different interfaces are named flit: the Interface objects at two_wraps.u0.w and two_wraps.u1.w write different SV'])
+const omittedWrap = wrapOf(leafOf('// one'))
+expectThrow('Test 8: so do different plain modules when one of the two wraps is in omit',
+  () => twoWraps(omittedWrap, wrapOf(leafOf('// two'))).writeSystemVerilogFiles('sv-examples/test_nameCheck/omit', { omit: [omittedWrap] }),
+  ['two different modules are named leaf: the Module objects at two_wraps.u0.u_leaf and two_wraps.u1.u_leaf write different SV'])
+
+// ---- Test 9: two files for one module in two views --------------------------------------------
+expectThrow('Test 9: two files that declare one module, in two branches of one views() call, throw', () => {
+  const m = importer('ram_views')
+  m.views({
+    TSSV_XILINX: () => { m.addSystemVerilogSubmodule('u_ram_xilinx', fileA, {}, { a: 'a', y: 'y' }, false, { moduleName: 'adder' }) },
+    default: () => { m.addSystemVerilogSubmodule('u_ram', fileB, {}, { a: 'a', y: 'y' }, false, { moduleName: 'adder' }) }
+  })
+}, ['two different modules are named adder: a module imported from ', 'adder_a.sv at ram_views.u_ram_xilinx', 'adder_b.sv at ram_views.u_ram'])
+
+// ---- Test 10: a long parameter value ----------------------------------------------------------
+const longValues = new Module({ name: 'long_values' }, { a: { direction: 'input', width: 4 } })
+longValues.addSubmodule('u0', new Leaf({ name: 'leaf', contents: Array<bigint>(4096).fill(1n) }), {})
+let longMessage = ''
+try {
+  longValues.addSubmodule('u1', new Leaf({ name: 'leaf', contents: Array<bigint>(4096).fill(2n) }), {})
+} catch (e) {
+  longMessage = (e as Error).message
+}
+check('Test 10: a long parameter value is cut short, with its length and its hash, so the two differ',
+  longMessage.length < 600 && /"contents":\[1,1,1,[0-9,]*\.\.\. \(8193 characters, hash \w{8}\)\} at long_values\.u0/.test(longMessage) &&
+  longMessage.includes('(8193 characters, hash ') && new Set([...longMessage.matchAll(/hash (\w{8})/g)].map(x => x[1])).size === 2, longMessage)
+
+// ---- Test 11: 8n and 8 ------------------------------------------------------------------------
+const bigAndSmall = new Module({ name: 'big_and_small' })
+const flitUser = (w: number | bigint, name: string): Module => {
+  const m = new Module({ name })
+  m.addInterface('w', new Interface('flit', { W: w }, undefined, { d: { width: 8 } }))
+  return m
+}
+bigAndSmall.addSubmodule('u0', flitUser(8n, 'flit_user_a'), {})
+bigAndSmall.addSubmodule('u1', flitUser(8, 'flit_user_b'), {})
+expectNoThrow('Test 11: two plain Interface objects whose parameters differ only as 8n and 8 are written as one', () => {
+  const files = [...emittedFiles(bigAndSmall).keys()]
+  if (files.filter(f => f === 'flit_8.sv').length !== 1) throw Error(files.join(' '))
+})
+const sized = (w: number | bigint): Module => new Module({ name: 'sized', W: w }, { a: { direction: 'input', width: 8 } })
+const twoSized = new Module({ name: 'two_sized' }, { a: { direction: 'input', width: 8 } })
+twoSized.addSubmodule('u0', sized(8n), {})
+twoSized.addSubmodule('u1', sized(8), {})
+expectNoThrow('Test 11: and so are two plain Module objects', () => {
+  if (modulesIn(twoSized).join(' ') !== 'sized two_sized') throw Error(modulesIn(twoSized).join(' '))
+})
+
+// ---- Test 12: <name>_intf ---------------------------------------------------------------------
+const pktUser = (): Module => {
+  const m = new Module({ name: 'pkt_user' })
+  m.addInterface('p', new Interface('pkt', { name: 'pkt' }, undefined, { d: { width: 8 } }))
+  return m
+}
+expectThrow('Test 12: a module named like an interface\'s SV interface throws', () => {
+  const top = new Module({ name: 'intf_names' })
+  top.addSubmodule('u0', pktUser(), {})
+  top.addSubmodule('u1', new Module({ name: 'pkt_intf' }), {})
+  emittedFiles(top)
+}, ['writeSystemVerilogFiles: module pkt_intf (used by intf_names) has the name of the SV interface of interface pkt (used by pkt_user), pkt_intf', 'MODDUP'])
+expectThrow('Test 12: so does another interface of that name', () => {
+  const top = pktUser()
+  top.addInterface('q', new Interface('pkt_intf', { name: 'pkt_intf' }, undefined, { e: { width: 2 } }))
+  emittedFiles(top)
+}, ['writeSystemVerilogFiles: interface pkt_intf (used by pkt_user) has the name of the SV interface of interface pkt (used by pkt_user), pkt_intf'])
+
+// ---- Test 13: one interface name, different types -----------------------------------------------
+// An interface whose enum's members come from its constructor, not from its parameters
+class KindBus extends Interface {
+  constructor (members: Record<string, number>, role?: string) {
+    super('KindBus', { W: 2 }, role)
+    const kind = this.addType(new Enum('kind_e', 2, members))
+    this.signals = { kind: { type: kind } }
+    this.modports = { inward: { kind: 'input' } }
+  }
+}
+expectThrow('Test 13: two interfaces of one class and parameter values with different types throw', () => {
+  const top = new Module({ name: 'kinds' })
+  top.addSubmodule('u0', portOf('k0', new KindBus({ A: 0, B: 1 }, 'inward')), {}, false)
+  top.addSubmodule('u1', portOf('k1', new KindBus({ A: 0, C: 1 }, 'inward')), {}, false)
+}, ['two different interfaces are named KindBus_2: the KindBus objects at kinds.u0.p and kinds.u1.p have the same parameter values but use different types',
+  "KindBus_2::kind_e = typedef enum logic [1:0] { A = 2'd0, B = 2'd1 } kind_e;", "and KindBus_2::kind_e = typedef enum logic [1:0] { A = 2'd0, C = 2'd1 } kind_e;"])
+// An interface whose struct has a field of another interface's enum
+class FrameBus extends Interface {
+  constructor (inner: KindBus, role?: string) {
+    super('FrameBus', { W: 2 }, role)
+    const frame = this.addType(new PackedStruct('frame_t', [{ name: 'kind', type: inner.types.kind_e }, { name: 'last', width: 1 }]))
+    this.signals = { frame: { type: frame } }
+    this.modports = { inward: { frame: 'input' } }
+  }
+}
+expectThrow('Test 13: so do two whose types use another package\'s type that differs', () => {
+  const top = new Module({ name: 'frames' })
+  top.addSubmodule('u0', portOf('f0', new FrameBus(new KindBus({ A: 0, B: 1 }), 'inward')), {}, false)
+  top.addSubmodule('u1', portOf('f1', new FrameBus(new KindBus({ A: 0, C: 1 }), 'inward')), {}, false)
+}, ['two different interfaces are named FrameBus_2: the FrameBus objects at frames.u0.p and frames.u1.p have the same parameter values but use different types',
+  "KindBus_2::kind_e = typedef enum logic [1:0] { A = 2'd0, B = 2'd1 } kind_e;"])
+expectNoThrow('Test 13: two with the same types share one definition', () => {
+  const top = new Module({ name: 'same_frames' })
+  top.addSubmodule('u0', portOf('f0', new FrameBus(new KindBus({ A: 0, B: 1 }), 'inward')), {}, false)
+  top.addSubmodule('u1', portOf('f1', new FrameBus(new KindBus({ A: 0, B: 1 }), 'inward')), {}, false)
+  emittedFiles(top)
+})
+
+// ---- Test 14: a type or an interface as a parameter -------------------------------------------
+// A register for any payload, which takes the payload's type as a parameter
+class PayloadReg extends Module {
+  constructor (params: { payload: SVType }) {
+    super({ payload: params.payload }, {
+      clk: { direction: 'input', isClock: 'posedge' },
+      d: { direction: 'input', type: params.payload },
+      q: { direction: 'output', type: params.payload }
+    })
+    this.addSequentialAlways({ clk: 'clk', outputs: ['q'] }, 'q <= d;')
+    this.addResetWaiver('q', 'a datapath register (RST-3)')
+  }
+}
+// A module that takes the interface it reads as a parameter
+class BusTap extends Module {
+  constructor (params: { bus: KindBus }) {
+    super({ bus: params.bus })
+    this.addInterface('in', params.bus)
+  }
+}
+{
+  const kindA = new KindBus({ A: 0, B: 1 })
+  const frameA = new FrameBus(kindA)
+  const reg = new PayloadReg({ payload: kindA.types.kind_e })
+  check('Test 14: a module that takes a type gets a derived name', /^PayloadReg_\w{8}$/.test(reg.name), reg.name)
+  const regSV = emittedFiles(reg).get(`${reg.name}.sv`) ?? ''
+  check('Test 14: its parameter comment names the type', regSV.includes('// payload = KindBus_2::kind_e'), regSV)
+  const other = new PayloadReg({ payload: frameA.types.frame_t })
+  check('Test 14: two types give two names', other.name !== reg.name && /^PayloadReg_\w{8}$/.test(other.name), `${reg.name} ${other.name}`)
+  const tap = new BusTap({ bus: new KindBus({ A: 0, B: 1 }, 'inward') })
+  check('Test 14: a module that takes an interface with a typed signal gets a derived name', /^BusTap_\w{8}$/.test(tap.name), tap.name)
+  const tapSV = emittedFiles(tap).get(`${tap.name}.sv`) ?? ''
+  check('Test 14: its parameter comment names the interface', tapSV.includes('// bus = KindBus_2'), tapSV)
+}
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

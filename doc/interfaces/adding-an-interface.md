@@ -174,28 +174,41 @@ class PacketBus extends Interface {
   constructor (params: PacketBus_Parameters = {}, role: 'source' | 'sink' | undefined = undefined) {
     const dataWidth = params.dataWidth ?? 8
     super('PacketBus', { name: `PacketBus_d${dataWidth}`, dataWidth }, role)
-    const kind = new Enum('kind_e', 2, { READ: 0, WRITE: 1 })
-    const head = new PackedStruct('head_t', [
+    // each type is added after the types it uses
+    const kind = this.addType(new Enum('kind_e', 2, { READ: 0, WRITE: 1 }))
+    const head = this.addType(new PackedStruct('head_t', [
       { name: 'kind', type: kind }, // the first field is the most significant
       { name: 'dest', width: 4 },
       { name: 'len', width: 6 }
-    ])
-    this.types = { kind_e: kind, head_t: head }
+    ]))
     this.signals = { head: { type: head }, data: { width: dataWidth }, valid: {} }
     // ... the modports, as above
   }
 }
 ```
 
-Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam int unsigned
-dataWidth = 8;`, `kind_e` and `head_t`, then `interface PacketBus_d8_intf`, whose `head` is a
+Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam longint dataWidth =
+8;`, `kind_e` and `head_t`, then `interface PacketBus_d8_intf`, whose `head` is a
 `PacketBus_d8::head_t`. The generated file is
 [`doc/examples/core/usePackage/PacketBus_d8.sv`](../examples/core/usePackage/PacketBus_d8.sv).
 
-**Declaring the types.** Build each type in the constructor, after `super()`, from the resolved
-parameters, and assign them all to `this.types`, keyed by their names. The assignment links each
-type to the interface: TSSV writes it in this package, names it `PacketBus_d8::head_t` everywhere
-else, and includes this file wherever it is used.
+**Declaring the types.** In the constructor:
+
+1. Resolve each parameter's default, and pass every parameter to `super()`.
+2. Build each type with `Enum`, `PackedStruct` or `PackedUnion`, from the resolved parameters,
+   each before the types that use it.
+3. Add each type with `this.addType()`, after the types of this interface that it uses. It
+   returns the type, so one line can build and add it: `const kind = this.addType(new Enum(...))`.
+4. Set `this.signals`. Give a typed signal `{ type: head }` and no `width`. Mark each clock with
+   its edge, `isClock: 'posedge'`, and each reset with its kind, such as `isReset: 'lowasync'`,
+   from the protocol's spec (rule 6 below).
+5. Set `this.modports`.
+6. Compile, write a module for each role, and lint it, as in
+   ["Checking a new interface"](#checking-a-new-interface).
+
+`addType()` links the type to the interface: TSSV writes it in this package, in the order added,
+names it `PacketBus_d8::head_t` everywhere else, and includes this file wherever it is used. The
+interface's `types` then holds it by name, as `bus.types.head_t`. The rules, for reference:
 
 - **The types are `Enum(name, width, members)`, `PackedStruct(name, fields)` and
   `PackedUnion(name, members)`,** from `tssv/lib/core/Types`. Every type is packed. A field or
@@ -203,14 +216,23 @@ else, and includes this file wherever it is used.
   first field is its most significant.
 - **Names.** A struct's or union's name ends in `_t`, an enum's in `_e`. Type, field and member
   names are legal SV identifiers and not keywords, and the package's type names, enum members
-  and constants are all different. The constructors and the assignment throw otherwise.
-- **List every type you use.** A type that a field or signal uses must be among `this.types`, or
-  belong to another interface. A type belongs to one interface only.
+  and constants are all different. The constructors and `addType()` throw on a bad name, and on
+  two types or enum members of one name. A constant named as a type or an enum member throws
+  when the file is written, or at `ref()`.
+- **Add a type after the types it uses.** Adding one that uses a type that belongs to no
+  interface yet throws; add that type first. A type of another interface needs no adding. A type
+  belongs to one interface only, and `addType()` throws on one that already belongs to another.
 - **A union pads a narrower struct member** with a `pad` field at its top, in place, and reports
-  it in `padding`. So a struct used in two unions of different widths throws; give each union
-  its own.
+  it in `padding`. So build such a union before you add the struct, since a struct that belongs
+  to an interface can't change. A struct used in two unions of different widths throws; give each
+  union its own.
+- **A subclass adds its own types** with `addType()` after `super()`, and they may use the types
+  its base class added. The package holds both.
 - **A signal takes a type as `{ type: head }`,** with no `width` or `isSigned`: its width is the
   type's. Size every other signal from the parameters, as before.
+- **A type that only one module's logic uses,** such as a state machine's state enum, belongs to
+  that module, not to an interface: the module adds it with its own `addType()`
+  ([concepts.md §4](../framework/concepts.md#a-modules-own-types), TSSV guide MOD-7).
 
 **Another interface's types.** A field or signal may have a type of another interface's package.
 Build that interface in the constructor from your own parameters, and take the type from its
@@ -227,7 +249,7 @@ package's needs Yosys's slang front end
 ([concepts.md §4](../framework/concepts.md#which-yosys-front-end-a-design-needs)).
 
 **Choosing the constants.** TSSV writes each parameter that you pass to `super()` as a constant
-in the package, if its value is a whole number, a bigint or a boolean, with its TypeScript name:
+in the package, if its value is a whole number, a bigint, a `Bits` or a boolean, with its TypeScript name:
 `PacketBus_d8::dataWidth`. A module's own parameters follow the same rules
 ([concepts.md §2](../framework/concepts.md#systemverilog-parameters)). So:
 
@@ -235,13 +257,14 @@ in the package, if its value is a whole number, a bigint or a boolean, with its 
   of the package's types or enum members: that throws. Rename the parameter, or leave it out with
   `static localparams = { omit: ['type'] }`. `Memory`'s `type` parameter is a string, which isn't
   written, so it needs no `omit`.
-- **A string, an array or a number that isn't whole is written only if you ask,** with
+- **A string or an array is written only if you ask,** with
   `static localparams = { add: ['mode'] }`. Ask only when SV text needs it: Yosys's own reader
-  rejects a string or array constant, and some such parameters are whole data sets.
+  rejects a string or array constant, and some such parameters are whole data sets. A number that
+  isn't whole throws, since no constant is `real`, so leave it out with `omit`.
 - **A choice among a few names is better as an enum type** than as a string parameter. SV text
   can compare with the enum's members, `PacketBus_d8::WRITE`, and a typed signal holds one.
-- **A constant names a value; it sizes nothing.** It has no width of its own: TSSV gives it 32
-  bits, 64 or a multiple of 64. Signals are still sized with numbers from the parameters.
+- **A constant names a value; it sizes nothing.** A whole number or bigint is a 64-bit `longint`,
+  and a `Bits` has its own width. Signals are still sized with numbers from the parameters.
 
 **A short name.** The expanded name joins the base name and every parameter value. A class that
 builds a shorter, clearer one, as `PacketBus` does with `PacketBus_d8`, opts in with
@@ -254,7 +277,7 @@ callers should pass the name, the parameters type extends `NamedParameters` inst
 
 The core doesn't check any of these, unlike the type and constant rules above. The test in
 [Checking a new interface](#checking-a-new-interface) checks rules 2 and 3 for the classes in
-`ts/src/interfaces/`.
+`ts/src/interfaces/`. Breaking rule 7 shows up as an unclear `TypeError`.
 
 1. **Every parameter that changes a signal, a width, a type or a constant goes into the
    parameter set passed to `super()`.** That set is the SV type name, and the type name is what
@@ -277,7 +300,16 @@ The core doesn't check any of these, unlike the type and constant rules above. T
    `_`: the class `AXI4_Lite` in `AXI4-Lite.ts` passes `'AXI4_Lite'`.
 6. **Widths default to 1.** Set `isSigned` on a signal only if the bundle really carries a signed
    value. The emitted declarations are `logic`, unless a signal takes one of the package's types
-   or another interface's (above).
+   or another interface's (above). Mark the clocks and resets, as step 4 of "Declaring the
+   types" says: without the mark, `addRegister({ clk: 'bus.ACLK' })` throws `bus.ACLK is not a
+   clock signal`, and the reset checks don't see the reset
+   ([concepts.md §4](../framework/concepts.md#interface-ports-as-plain-ports-nointerfaceports)).
+7. **Make a field of your own `private`, never `#private`.** With `createMissing`, `addSubmodule`
+   gives a parent a copy of a child's port
+   ([concepts.md §5](../framework/concepts.md#autobind-default-true)), and a copy doesn't get the
+   `#` fields. If `interfaceName()` reads one, the copy throws `TypeError: Cannot read private
+   member ... from an object whose class did not declare it`, which names neither the port nor
+   the class. TypeScript's `private` fields are copied.
 
 ### Checking a new interface
 
@@ -366,6 +398,7 @@ How the XML maps to the class:
 | Each `<port>`'s `logicalName` (`.` becomes `_`) | A signal |
 | `wire/onMaster/width`, else `wire/onSlave/width` | The signal's width |
 | No width given | A parameter chosen by the port's qualifier: `isAddress` → `AW`, `isData` → `DW`, `isClock`/`isReset`/`isClockEnable` → `AIW`, anything else → `DIW` |
+| `wire/qualifier/isClock`, `wire/qualifier/isReset` | `isClock: 'posedge'`, `isReset: 'lowasync'` on the signal |
 | `wire/onMaster/direction` | The `outward` modport (`in` → `input`, otherwise `output`) |
 | `wire/onSlave/direction` | The `inward` modport |
 
@@ -374,6 +407,11 @@ The output is a draft. Before committing it:
 - **Replace the parameters.** Every generated class gets the same four parameters (`AIW`,
   `AW`, `DIW`, `DW`) with defaults 8, 32, 8 and 32, whatever the protocol. Replace them with the
   protocol's real parameters, and give clocks and resets width 1 rather than `AIW`.
+- **Check each clock's edge and each reset's kind.** The XML says only that a port is a clock or
+  a reset, so the tool writes `isClock: 'posedge'` and `isReset: 'lowasync'`, which is right for
+  AMBA's `ACLK` and `ARESETn`. Correct any mark that the protocol's spec contradicts, such as an
+  active-high reset, and mark a clock or reset that the XML doesn't qualify (step 4 of
+  "Declaring the types", in §1).
 - **Make optional signals conditional.** Every port in the XML becomes a signal, including those
   the spec marks optional. Add parameters for them as `AXI4.ts` does, and follow the rules in §1.
 - **Move the file** to its AMBA path (§2) and check that its imports resolve.

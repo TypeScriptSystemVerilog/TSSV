@@ -1,29 +1,36 @@
 /**
  * Self-checking test for a module's parameters as localparams (#261, types-and-blasted-ports spec
- * §6, with the constant rules of §4.3). A module writes each parameter whose value is a whole
- * number, a bigint or a boolean as a localparam, at the top of its body, below the parameter
- * comment, inside an UNUSEDPARAM waiver with its reason. `static localparams` adds a string, an
- * array or a number that isn't whole, and leaves a parameter out. A parameter written may not take
- * the name of a port, a signal, an interface or submodule instance, or an SV keyword.
+ * §6, with the constant rules of §4.3 as #307 set them). A module writes each parameter whose value
+ * is a whole number or a bigint as a `longint`, a `Bits` as `logic [width-1:0]`, and a boolean as
+ * `bit`, at the top of its body, below the parameter comment, inside an UNUSEDPARAM waiver with its
+ * reason. `static localparams` adds a string or an array, and leaves a parameter out. A parameter
+ * written may not take the name of a port, a signal, an interface or submodule instance, or an SV
+ * keyword.
  *
  * Test 1: the localparams follow the parameter comment, sorted, in the waiver; `name` and a string
- *         aren't written; each value takes int unsigned, int, longint unsigned, longint,
- *         logic [N-1:0] or bit by the bits it needs, 32, 64 or a multiple of 64
- * Test 2: the type changes exactly at 32 and 64 bits, unsigned and signed
+ *         aren't written; each whole number and bigint is a longint, each Bits a logic vector of
+ *         its width, signed or not, and a boolean a bit
+ * Test 2: a longint's literal is plain decimal from −2^31+1 to 2^31−1 and sized outside it, up to
+ *         the longint's bounds, in a module and in a package; past them, writing it throws
  * Test 3: a module whose only parameter is `name` writes no localparams and no waiver
- * Test 4: `add` writes a string, an array of numbers and a number that isn't whole; a subclass
- *         inherits the request
+ * Test 4: `add` writes a string and an array of whole numbers, as longints; a subclass inherits the
+ *         request
  * Test 5: `omit` leaves a number out, and wins over `add`
- * Test 6: `add` refuses an object, a string with a quote, and an empty array
+ * Test 6: `add` refuses an object, a string with a quote, an empty array and an array element
+ *         outside longint; a number that isn't whole throws, added or not, and `omit` lifts it
  * Test 7: a parameter named as a port, a signal, an interface instance, a submodule instance or
  *         an SV keyword throws, naming the parameter and the clash; `omit` lifts it, and a string
  *         named `type`, not written, passes
  * Test 8: a module imported with addSystemVerilogSubmodule() is copied unchanged, and its
  *         instance still sets its SV parameters
- * Test 9: Verilator lints the module clean under -Wall, with the 32-, 64- and 128-bit constants
- *         used on ports of their width; without the waiver, it flags UNUSEDPARAM
+ * Test 9: Verilator lints the module clean under -Wall, with the constants used on ports of their
+ *         widths; without the waiver, it flags UNUSEDPARAM
+ * Test 10: a parameter's type doesn't follow its value: 3 and −3 are both longint, so text that
+ *         compares a signed port with it compares signed for both, as Verilator shows
+ * Test 11: Bits holds a width and a value, refuses a value that doesn't fit, and Bits.from() gives
+ *         the narrowest width
  */
-import { Interface, Module, Expr, TSSV_ROOT, type LocalparamRequest, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
+import { Bits, Interface, Module, Expr, TSSV_ROOT, type LocalparamRequest, type NamedParameters, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { emittedFiles, moduleSV } from 'tssv/test/models/emitted'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -62,8 +69,9 @@ function waiverLines (sv: string): string[] {
 }
 
 // ---- The designs --------------------------------------------------------------------------
-// Wide brings a 32-, a 64- and a 128-bit constant out on ports of their widths, through body text
-// that names the localparams, so that Verilator checks their widths.
+// Wide brings a number, a 64-bit bigint and a 128-bit Bits out on ports of their widths, through
+// body text that names the localparams, so that Verilator checks their widths. A longint is 64
+// bits, so the 32-bit port casts it.
 class Wide extends Module {
   constructor (params: TSSVParameters) {
     super(params, {
@@ -71,19 +79,19 @@ class Wide extends Module {
       o64: { direction: 'output', width: 64 },
       o128: { direction: 'output', width: 128 }
     })
-    this.addBody('assign o32 = depth;\nassign o64 = seed;\nassign o128 = big;')
+    this.addBody("assign o32 = 32'(depth);\nassign o64 = seed;\nassign o128 = big;")
   }
 }
 
 const WIDE = {
-  big: (1n << 100n) + 5n,
+  big: new Bits(128, (1n << 100n) + 5n),
   bypass: true,
   depth: 16,
   macroConfig: 'sram_1rw',
   offset: -3,
   seed: 0x0123456789abcdefn,
   skew: -(1n << 40n),
-  wideNeg: -(1n << 70n)
+  wideNeg: new Bits(128, -(1n << 70n), { signed: true })
 }
 
 // Holder writes what its class asks for; each subclass sets `static localparams`
@@ -106,6 +114,25 @@ class Bus extends Interface {
   }
 }
 
+// An interface whose only parameter is a number, for a package's constants
+class Numbered extends Interface {
+  static takesName = true
+  constructor (params: NamedParameters) {
+    super('Numbered', params, undefined, {})
+  }
+}
+
+// Below compares the signed input `a` with `threshold`, the way a module's own text would
+class Below extends Module {
+  constructor (params: TSSVParameters) {
+    super(params, {
+      a: { direction: 'input', width: 8, isSigned: true },
+      below: { direction: 'output' }
+    })
+    this.addBody("assign below = a < 8'(threshold);")
+  }
+}
+
 // ---- Tests --------------------------------------------------------------------------------
 const scratch = mkdtempSync(join(tmpdir(), 'tssv-moduleLocalparams-'))
 try {
@@ -120,38 +147,52 @@ try {
   const expected = [
     "localparam logic [127:0] big = 128'h10000000000000000000000005;",
     "localparam bit bypass = 1'b1;",
-    'localparam int unsigned depth = 16;',
-    'localparam int offset = -3;',
-    "localparam longint unsigned seed = 64'h123456789abcdef;",
+    'localparam longint depth = 16;',
+    'localparam longint offset = -3;',
+    "localparam longint seed = 64'sd81985529216486895;",
     "localparam longint skew = -64'sd1099511627776;",
     "localparam logic signed [127:0] wideNeg = -128'sd1180591620717411303424;"
   ]
   const block = waiverLines(wideSV)
-  check('Test 1: each whole number, bigint and boolean is a localparam, sorted, with its type; the string and name are not',
+  check('Test 1: each whole number and bigint is a longint, each Bits a logic vector of its width, a boolean a bit, sorted; the string and name are not written',
     JSON.stringify(block.slice(1, -1)) === JSON.stringify(expected), block.join('\n'))
+  check('Test 1: the parameter comment writes a Bits as its literal', wideSV.includes("// big = 128'h10000000000000000000000005"), wideSV)
 
   // Test 2
-  const boundaries = new Wide({
-    a32: 4294967295,
-    a33: 4294967296,
-    a64: (1n << 64n) - 1n,
-    a65: 1n << 64n,
-    n32: -2147483648,
-    n33: -2147483649,
-    n64: -(1n << 63n),
-    n65: -(1n << 63n) - 1n,
-    big: 0n,
-    depth: 0,
-    seed: 0n
-  })
-  const types = waiverLines(moduleSV(boundaries)).slice(1, -1).map(l => l.replace(/ = .*/, ''))
-  check('Test 2: 32, 64 and multiples of 64 bits, unsigned and signed, change type at their bounds',
-    JSON.stringify(types) === JSON.stringify([
-      'localparam int unsigned a32', 'localparam longint unsigned a33', 'localparam longint unsigned a64',
-      'localparam logic [127:0] a65', 'localparam int unsigned big', 'localparam int unsigned depth',
-      'localparam int n32', 'localparam longint n33', 'localparam longint n64',
-      'localparam logic signed [127:0] n65', 'localparam int unsigned seed'
-    ]), types.join('\n'))
+  const bounds = {
+    a: (1n << 31n) - 1n,
+    b: 1n << 31n,
+    c: -(1n << 31n) + 1n,
+    d: -(1n << 31n),
+    e: (1n << 63n) - 1n,
+    f: -(1n << 63n)
+  }
+  const literals = waiverLines(moduleSV(new Wide({ ...bounds, big: new Bits(128, 0n), depth: 0, seed: 0n }))).slice(1, -1)
+  check('Test 2: a longint is plain decimal from -2^31+1 to 2^31-1, and sized outside it, up to its bounds',
+    JSON.stringify(literals) === JSON.stringify([
+      'localparam longint a = 2147483647;',
+      "localparam longint b = 64'sd2147483648;",
+      "localparam logic [127:0] big = 128'h0;",
+      'localparam longint c = -2147483647;',
+      "localparam longint d = -64'sd2147483648;",
+      'localparam longint depth = 0;',
+      "localparam longint e = 64'sd9223372036854775807;",
+      "localparam longint f = 64'sh8000000000000000;",
+      'localparam longint seed = 0;'
+    ]), literals.join('\n'))
+  const user = new Module({ name: 'PackageUser' }, { o: { direction: 'output' } })
+  user.addAssign({ in: new Expr("1'b0"), out: 'o' })
+  user.usePackage(new Numbered({ name: 'Numbered', upper: 1n << 31n, fits: (1n << 31n) - 1n, lower: -(1n << 31n) }))
+  // the formatter aligns the declarations, so spaces are squeezed before comparing
+  const pkg = (emittedFiles(user).get('Numbered.sv') ?? '').replace(/ +/g, ' ')
+  check('Test 2: a package\'s constants are written by the same rules',
+    pkg.includes("localparam longint upper = 64'sd2147483648;") && pkg.includes('localparam longint fits = 2147483647;') &&
+    pkg.includes("localparam longint lower = -64'sd2147483648;"), pkg)
+  const over = thrown(() => moduleSV(new Wide({ over: 1n << 63n, big: new Bits(128, 0n), depth: 0, seed: 0n })))
+  check('Test 2: a bigint past longint throws, naming Bits',
+    over.includes("parameter over can't be written as a localparam: its value 9223372036854775808 doesn't fit a longint. Declare it as a Bits"), over)
+  const under = thrown(() => moduleSV(new Wide({ under: -(1n << 63n) - 1n, big: new Bits(128, 0n), depth: 0, seed: 0n })))
+  check('Test 2: a bigint below longint throws', under.includes("parameter under can't be written as a localparam: its value -9223372036854775809 doesn't fit a longint"), under)
 
   // Test 3
   const plain = new Module({ name: 'Plain' }, { o: { direction: 'output' } })
@@ -161,24 +202,21 @@ try {
     !plainSV.includes('localparam') && !plainSV.includes('UNUSEDPARAM'), plainSV)
 
   // Test 4
-  class Added extends Holder { static localparams = { add: ['mode', 'depths', 'ratio'] } }
+  class Added extends Holder { static localparams = { add: ['mode', 'depths', 'wide'] } }
   class AddedChild extends Added {}
-  const added = waiverLines(moduleSV(new AddedChild({ name: 'Added', mode: 'fast', depths: [4, 8, 16], ratio: 1.5, wide: [1, 1n << 40n], size: 2 })))
-  check('Test 4: add writes a string, an array of numbers and a number that is not whole; a subclass inherits it',
+  const added = waiverLines(moduleSV(new AddedChild({ name: 'Added', mode: 'fast', depths: [4, 8, 16], wide: [1, 1n << 40n], size: 2 })))
+  check('Test 4: add writes a string and an array of whole numbers, as longints; a subclass inherits it',
     JSON.stringify(added.slice(1, -1)) === JSON.stringify([
-      "localparam int unsigned depths[3] = '{4, 8, 16};",
+      "localparam longint depths[3] = '{4, 8, 16};",
       'localparam string mode = "fast";',
-      'localparam real ratio = 1.5;',
-      'localparam int unsigned size = 2;'
+      'localparam longint size = 2;',
+      "localparam longint wide[2] = '{1, 64'sd1099511627776};"
     ]), added.join('\n'))
-  const wideArray = waiverLines(moduleSV(holder({ add: ['wide'] }, { name: 'WideArray', wide: [1, 1n << 40n] })))
-  check('Test 4: an array takes the type that holds its widest element',
-    wideArray[1] === "localparam longint unsigned wide[2] = '{64'h1, 64'h10000000000};", wideArray.join('\n'))
 
   // Test 5
   const omitted = waiverLines(moduleSV(holder({ add: ['mode'], omit: ['depth', 'mode'] }, { name: 'Omitted', depth: 4, width: 8, mode: 'fast' })))
   check('Test 5: omit leaves a number out, and wins over add',
-    JSON.stringify(omitted.slice(1, -1)) === JSON.stringify(['localparam int unsigned width = 8;']), omitted.join('\n'))
+    JSON.stringify(omitted.slice(1, -1)) === JSON.stringify(['localparam longint width = 8;']), omitted.join('\n'))
 
   // Test 6
   const objectErr = thrown(() => moduleSV(holder({ add: ['cfg'] }, { name: 'Obj', cfg: { a: 1 } })))
@@ -187,6 +225,14 @@ try {
   check('Test 6: add refuses a string with a quote', quoteErr.includes('Quote: parameter mode') && quoteErr.includes('a quote, backslash or newline'), quoteErr)
   const emptyErr = thrown(() => moduleSV(holder({ add: ['depths'] }, { name: 'Empty', depths: [] })))
   check('Test 6: add refuses an empty array', emptyErr.includes('Empty: parameter depths') && emptyErr.includes('no elements'), emptyErr)
+  const elementErr = thrown(() => moduleSV(holder({ add: ['wide'] }, { name: 'Element', wide: [1, 1n << 64n] })))
+  check('Test 6: add refuses an array element outside longint', elementErr.includes("Element: parameter wide can't be written as a localparam: its element 18446744073709551616 doesn't fit a longint"), elementErr)
+  const realErr = thrown(() => moduleSV(holder({}, { name: 'Ratio', ratio: 1.5 })))
+  check('Test 6: a number that isn\'t whole throws, since no localparam is real',
+    realErr.includes("Ratio: parameter ratio can't be written as a localparam: its value 1.5 isn't a whole number, and no localparam is real") &&
+    realErr.includes("static localparams = { omit: ['ratio'] }"), realErr)
+  check('Test 6: it throws when added too', thrown(() => moduleSV(holder({ add: ['ratio'] }, { name: 'RatioAdded', ratio: 1.5 }))).includes("isn't a whole number"))
+  check('Test 6: omit lifts it', thrown(() => moduleSV(holder({ omit: ['ratio'] }, { name: 'RatioOmitted', ratio: 1.5 }))) === '')
 
   // Test 7
   const leaf = new Module({ name: 'Leaf' }, { o: { direction: 'output' } })
@@ -210,7 +256,7 @@ try {
   check('Test 7: omit lifts a clash', thrown(() => moduleSV(lifted)) === '' && !moduleSV(lifted).includes('localparam'))
   const typed = new Holder({ name: 'Typed', type: 'sram', depth: 4 })
   check('Test 7: a string parameter named type is not written, so it passes',
-    JSON.stringify(waiverLines(moduleSV(typed)).slice(1, -1)) === JSON.stringify(['localparam int unsigned depth = 4;']))
+    JSON.stringify(waiverLines(moduleSV(typed)).slice(1, -1)) === JSON.stringify(['localparam longint depth = 4;']))
 
   // Test 8
   const importer = new Module({ name: 'Importer' }, {
@@ -228,7 +274,34 @@ try {
   const importerSV = importerFiles.get('Importer.sv') ?? ''
   check('Test 8: its instance still sets its SV parameters', /testImport\s*#\(/.test(importerSV) && /\.aWidth\s*\(8\)/.test(importerSV), importerSV)
 
-  // Test 9
+  // Test 10, without Verilator
+  const pos = waiverLines(moduleSV(new Below({ threshold: 3 }))).slice(1, -1)
+  const neg = waiverLines(moduleSV(new Below({ threshold: -3 }))).slice(1, -1)
+  check('Test 10: threshold 3 and -3 are both longint',
+    JSON.stringify(pos) === JSON.stringify(['localparam longint threshold = 3;']) &&
+    JSON.stringify(neg) === JSON.stringify(['localparam longint threshold = -3;']), `${pos.join('; ')} | ${neg.join('; ')}`)
+
+  // Test 11
+  check('Test 11: Bits.from gives the narrowest width',
+    Bits.from(0xace1n).width === 16 && Bits.from(-5n, { signed: true }).width === 4 && Bits.from(0n).width === 1 &&
+    Bits.from(5n, { signed: true }).width === 4 && Bits.from(-1n, { signed: true }).width === 1)
+  check('Test 11: Bits writes hex, and a negative signed value in decimal',
+    new Bits(16, 0xace1n).literal() === "16'hace1" && new Bits(8, -5n, { signed: true }).literal() === "-8'sd5" &&
+    new Bits(8, 5n, { signed: true }).literal() === "8'sh5" && new Bits(8, -128n, { signed: true }).literal() === "8'sh80")
+  const refusals: Array<[string, () => unknown, string]> = [
+    ['a value too wide', () => new Bits(4, 16n), "Bits: 16 doesn't fit in 4 bits, which hold 0 to 15"],
+    ['a negative unsigned value', () => new Bits(4, -1n), "Bits: -1 doesn't fit in 4 bits, which hold 0 to 15"],
+    ['a signed value too wide', () => new Bits(4, 8n, { signed: true }), "Bits: 8 doesn't fit in 4 signed bits, which hold -8 to 7"],
+    ['a width of 0', () => new Bits(0, 0n), 'Bits: the width must be a whole number from 1 up, got 0'],
+    ['a value that isn\'t whole', () => new Bits(8, 1.5), 'Bits: the value must be a whole number, got 1.5'],
+    ['a negative value from from() without signed', () => Bits.from(-5n), 'Bits: -5 is negative, so it needs { signed: true }']
+  ]
+  for (const [what, f, message] of refusals) {
+    const err = thrown(f)
+    check(`Test 11: Bits refuses ${what}`, err === message, err)
+  }
+
+  // Tests 9 and 10, with Verilator
   const probe = spawnSync('verilator', ['--version'], { encoding: 'utf8' })
   if (probe.status === 0) {
     const lint = (dir: string, top: string): { ok: boolean, out: string } => {
@@ -244,6 +317,26 @@ try {
     writeFileSync(path, readFileSync(path, 'utf8').split('\n').filter(l => !l.includes('UNUSEDPARAM')).join('\n'))
     const r2 = lint(out, wide.name)
     check('Test 9: without the waiver, Verilator flags UNUSEDPARAM', !r2.ok && r2.out.includes('UNUSEDPARAM'), r2.out)
+
+    // Test 10: a testbench drives a = -1 into Below with threshold 3, and checks below
+    const below = new Below({ threshold: 3 })
+    const dir = join(scratch, 'below')
+    below.writeSystemVerilogFiles(dir)
+    writeFileSync(join(dir, 'tb.sv'), `module tb;
+  logic signed [7:0] a = -8'sd1;
+  logic below;
+  ${below.name} dut (.a(a), .below(below));
+  initial begin
+    #1 $display("below=%0d", below);
+    $finish;
+  end
+endmodule
+`)
+    const build = spawnSync('verilator', ['--binary', '--timing', '-Wno-fatal', '--top-module', 'tb', `+incdir+${dir}`,
+      join(dir, `${below.name}.sv`), join(dir, 'tb.sv'), '--Mdir', join(scratch, 'obj')], { encoding: 'utf8' })
+    const run = build.status === 0 ? spawnSync(join(scratch, 'obj', 'Vtb'), [], { encoding: 'utf8' }) : undefined
+    check('Test 10: with threshold 3, a = -1 compares signed, so below is 1',
+      run !== undefined && run.stdout.includes('below=1'), run === undefined ? `${build.stdout}${build.stderr}` : run.stdout)
   } else {
     console.log('SKIP: Verilator lints (verilator not found)')
   }

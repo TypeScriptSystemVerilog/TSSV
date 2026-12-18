@@ -137,6 +137,13 @@ Either way, `this.name` is then written back into `this.params.name`, so after `
 always set. Every parameter except `name` is also listed in a comment block at the top of the
 emitted module.
 
+**To build a module again from another's `params`, clear the name:**
+`new SFIFO({ ...fifo.params, name: undefined })`, or
+`new SFIFO({ ...fifo.params, depth: 8n, name: undefined })` to change a value. The name is then
+derived from the new values. Without `name: undefined`, the copy holds `fifo`'s name, so a class
+that takes no name throws ("Opting in to `name`", below). One that takes a name would use `fifo`'s
+for the new values too, so give it a name of its own.
+
 ### Opting in to `name`
 
 **A class takes a `name` only if it opts in** (#179). Every other class always gets its derived
@@ -189,8 +196,8 @@ instances in one design take. A name the class sets doesn't show the values, so 
 is the only thing that catches one name given to two parameter sets.
 
 In TSSV, these classes take a name: `RegisterBlock`, `FIR`, `IpXactComponent` and `AXI4XBar`, and
-the testbench's `Harness`, `SimTop`, `VectorPlayer`, `VectorChecker`, `RecordInjector` and
-`RecordChecker`. The other modules and testbench components, and every interface class, take
+the testbench's `Harness`, `SimTop`, `FPGATop`, `FPGASimTop`, `VectorPlayer`, `VectorChecker`,
+`RecordInjector` and `RecordChecker`. The other modules and testbench components, and every interface class, take
 none.
 
 ### One name, one definition
@@ -207,12 +214,19 @@ that every module carrying it is the same module. TSSV checks the promise during
   below a module that already has a parent.
 - **What is compared.** The class, the constructor itself and not only its name, and the
   parameter values other than `name`, as canonical JSON: the encoding that a derived name hashes
-  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't. Two objects of
-  one module must also agree on `noInterfacePorts` (§4), which isn't part of the name; two that
-  don't throw `two modules named <name> differ in noInterfacePorts`, with where each sits.
+  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't. A type in the
+  parameters is written as its full name, such as `PacketBus_d8::word_t`, and an interface as its
+  expanded name, so a module may take either, as a register for any payload takes the payload's
+  type; its derived name then holds a hash, and its parameter comment says
+  `payload = PacketBus_d8::word_t`. Two objects of one module must also agree on
+  `noInterfacePorts` (§4), which isn't part of the name; two that don't throw
+  `two modules named <name> differ in noInterfacePorts`, with where each sits.
 - **The error** names both classes, both parameter sets and where each sits, as a path of
-  instance names from the module where the two meet. When two classes share a class name, it
-  also gives each one's source file:
+  instance names from the module where the two meet. A parameter value longer than 60
+  characters is cut to its first 40, with its length and its hash. When two classes share a class
+  name, it also gives each one's source file. When the two also share a file, it says that they
+  are two classes: two declarations of one name, or one class declared inside a function or a
+  loop, which is a new class each time it runs. For example:
 
   ```text
   two different modules are named leaf: Leaf8 {} at top2.u8, and Leaf4 {} at top2.u4. Two modules in one design may share a name only if they are the same class with the same parameter values (doc/framework/concepts.md §2)
@@ -221,16 +235,23 @@ that every module carrying it is the same module. TSSV checks the promise during
 - **Interfaces** follow the same rule, by the expanded name from `interfaceName()` (§4), so
   two interface classes that both call their interface `bus_8` can't meet in one design. A local
   bundle that `createMissing` makes (§5) is a copy of the child's port, of its class and with its
-  parameter values, so it is the same definition.
+  parameter values, so it is the same definition. Two interfaces with one name must also use the
+  same types, their own and the other packages' types that those use, compared by full name and
+  definition, since TSSV writes one package per name. A class that takes a type from an argument
+  outside its parameters, as `Outer` takes `Inner`'s, could otherwise give two packages one name.
 - **Imported SV modules** (§8) are one definition when one file declares them, by its real path,
   whatever their `#(...)` overrides: two instances of one SV module with different widths share
   its file. An imported module can't share its name with another file's module, or with a TSSV
-  module.
+  module, in any view (§9).
 - **A `Module` or `Interface` built directly,** not through a class of its own, has parameters
   that say nothing about its ports or body: a `Module`'s are only `{ name }`. Such an object is
   also often filled in after its constructor returns, so elaboration can't compare what it
   holds. So `writeSystemVerilogFiles()` checks it where it would drop it: two such objects with
-  one name must write the same SV, or emission throws.
+  one name must write the same SV, apart from the comment that lists their parameters, or emission
+  throws. It compares what each of the two holds too, its submodules and interfaces, though it
+  writes only the first: two plain `wrap` modules write the same SV, but may hold different `leaf`
+  modules. A module in `omit` is compared the same way, with everything below it, since its folder
+  is compiled with this one.
 
 What the check can't see:
 
@@ -262,20 +283,29 @@ its SV isn't meant to be configured. It writes its parameters as `localparam`s i
 top of its body, below the parameter comment, so that its own body text can name one, as
 `depth`, and a testbench can read one through the hierarchy, as `u_fifo.depth`:
 
-- Each parameter whose value is a whole number, a bigint or a boolean is written, with its
-  TypeScript name. A constant has no width of its own, so it takes the smallest of 32 bits, 64
-  bits or a multiple of 64 that holds its value: `int unsigned`, or `int` if it is negative;
-  `longint unsigned` or `longint`; `logic [N-1:0]`; and `bit` for a boolean. Text that uses one
-  narrower casts it, as in `5'(depth)`.
-- A string, an array of numbers, or a number that isn't whole, is written only if the class asks,
-  and an object never is. `name` is never written. A class names the parameters to add or leave
-  out once, as `static localparams = { add: ['mode'], omit: ['type'] }`
+- Each parameter whose value is a whole number, a bigint, a `Bits` or a boolean is written, with
+  its TypeScript name. Every whole number and bigint is a `longint`, whatever its value, so its
+  sign never follows its value; one outside `longint`'s range throws. A bit pattern is a
+  [`Bits`](../reference/Base.md#bits), which holds a width and a value, `new Bits(16, 0xace1n)` or
+  `Bits.from(0xace1n)` for the narrowest, and is written as `logic [width-1:0]`, or
+  `logic signed [width-1:0]`. A class's parameters interface declares such a parameter as `Bits`,
+  as `LFSR`'s `seed` is. A boolean is a `bit`. Text that uses a constant narrower casts it, as in
+  `5'(depth)`. A `longint` outside −2^31+1 to 2^31−1 is written as a sized literal, such as
+  `64'sd2147483648`, so that no literal overflows 32 bits.
+- A string or an array of whole numbers is written only if the class asks, and an object never
+  is. A number that isn't whole throws, since no localparam is `real`, unless the class leaves it
+  out. `name` is never written. A class names the parameters to add or leave out once, as
+  `static localparams = { add: ['mode'], omit: ['type'] }`
   ([`Module.localparams`](../reference/Base.md#localparams-1)).
 - The localparams sit inside a `lint_off UNUSEDPARAM` waiver, since the module may name only
   some of them (LINT-3).
 - Writing the module throws on a parameter whose name is a port's, a signal's, an interface or
-  submodule instance's, or an SV keyword. Rename the parameter, or leave it out with `omit`. A
-  clash with a name that only body text declares shows up in lint.
+  submodule instance's, one of the module's own types or enum members (§4), or an SV keyword.
+  Rename the parameter, or leave it out with `omit`. A clash with a name that only body text
+  declares shows up in lint.
+- The module's own types, which only its own logic uses, come after the localparams, as
+  `typedef`s ([§4](#a-modules-own-types)). A constant that only the module's text names is a
+  signal, `addConstSignal('LAST', 7n, false, 8)`, never a `localparam` in the text.
 
 A module imported with `addSystemVerilogSubmodule()` (§8) is copied unchanged, with its own SV
 `parameter`s.
@@ -307,7 +337,7 @@ The metadata lives in those tables, as the `IOSignal` (ports) and `Signal` (inte
 | `isSigned` | Declared `signed` | Binding checks, arithmetic sign handling |
 | `isClock` | `'posedge'` or `'negedge'`; the edge flops on this clock use | `addRegister`, `addSequentialAlways` (both reject an unflagged clock) |
 | `isReset` | `'lowasync'`, `'highasync'`, `'lowsync'` or `'highsync'`; polarity, and whether the reset joins the sensitivity list | `addRegister`, `addSequentialAlways` (both reject an unflagged reset) |
-| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'`; or a type of an interface's package (§4), such as `bus.types.word_t` | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic`. `add*Always`, `addAssign`, `addMux` and `addRegister` drive a typed signal as it is (§4) |
+| `type` | `'logic'` (the default), `'wire'`, `'reg'` or `'const logic'`; or a type (§4): an interface's, such as `bus.types.word_t`, or, for a signal, the module's own | Declarations, binding rules; `add*Always`, `addMux` and `addRegister` promote `wire`/unset outputs to `logic`. `add*Always`, `addAssign`, `addMux` and `addRegister` drive a typed signal as it is (§4) |
 | `isArray` | Unpacked array depth (a bigint); internal signals only | Declarations. A port can't be an array, and most methods refuse an array signal |
 | `value` | The constant of a `'const logic'` signal | `addConstSignal` |
 | `attributes` | SystemVerilog attributes, emitted in front of the declaration as `(* ram_style = "distributed" *)`. A string value is quoted, a number or bigint is bare, and `true` emits the name alone. Not supported on interface signals | Declarations of ports and internal signals |
@@ -326,6 +356,10 @@ Some methods name the signals they create. You'll see these names in emitted SV:
 | `const_w<width><s\|u><value>` (`m` prefix for negative) | A bigint submodule binding (§5). The arithmetic helpers write bigint operands as literals instead |
 | `ext_w<bits><s\|u>_<signal>` | `addSubmodule` with `autoWidthExtension` (§5) |
 
+In a name made from a member select or an interface member, each `.` is written `_`: the register
+of `word.head.dest` is `word_head_dest_q`. Two signals whose made names would be the same, such as
+`bus.valid` and `bus_valid`, can't both have one, so the second call throws.
+
 ## 4. Interfaces
 
 An [`Interface`](../reference/Base.md#interface) is a bundle of signals plus a set of modports,
@@ -334,7 +368,9 @@ from `interfaceName()`, is the name followed by the parameter values: `memory_bi
 `AXI4_32_32_4_0_withQOS_noREGION`. Two instances are the same type only if those strings are
 equal. The expanded name names the interface's file and the package in it, if it has one. The SV
 interface in that file is named by `svInterfaceName()`: the expanded name followed by `_intf`, such
-as `memory_bidi_32_32_intf`, with or without a package.
+as `memory_bidi_32_32_intf`, with or without a package. No module and no other interface in a
+design may have that name: `writeSystemVerilogFiles()` throws, since Verilator rejects two
+definitions of one name (`MODDUP`).
 
 An interface gives a design more than a bundle of wires. Its file holds a package beside the SV
 interface, if the interface has constants or types, and a module can use the package with no
@@ -349,6 +385,9 @@ instance of the interface:
   interface's types.
 - **Typed signals and ports** ([below](#typed-signals-and-ports)): a module's ports and signals,
   and an interface's signals, take one of those types, with or without an instance.
+- **A module's own types** ([below](#a-modules-own-types)): a type that only one module's logic
+  uses, such as a state machine's state enum, belongs to that module, which writes it as a
+  `typedef` and names it bare.
 - **`usePackage()`** (with the constants): a module whose own text names a constant, a type or
   an enum member declares the package, and writes the name with `ref()`.
 - **`noInterfacePorts`** ([below](#interface-ports-as-plain-ports-nointerfaceports)): a module
@@ -417,12 +456,16 @@ with the interface's constants and types (below), then, if the interface declare
 interface `<svInterfaceName()>`. The package is written only when it holds something: an interface
 with no constants and no types writes none, and its SV interface keeps the `_intf` name. Verilator
 wants each declaration named as its file, so the SV interface sits inside a
-`DECLFILENAME` waiver. In a run that imports an SV file that sets a `` `timescale ``, the package
-sits inside a `TIMESCALEMOD` waiver too.
+`DECLFILENAME` waiver. The package always sits inside a `TIMESCALEMOD` waiver too: it has no
+timescale, and Verilator flags one compiled before a file that sets one. A port, signal or
+instance named like a package that the run writes throws, since it would hide the package's name
+in every module compiled after it.
 
 `writeSystemVerilogFiles()` writes an interface's file once, for every module that uses the
 interface: through a port, a local bundle, a type on a port or signal, `usePackage()`, or a typed
 input it ties off on a blasted child's unbound port (below). Each such module's file includes it.
+It also writes the file of an interface whose types another interface uses, and that interface's
+file includes it: `Outer_d16.sv` includes `Inner_d16.sv`, even if no module names `Inner_d16`.
 
 ### Constants and types in an interface's package
 
@@ -432,8 +475,10 @@ only if the class asks with `static localparams = { add, omit }`
 ([`Interface.localparams`](../reference/Base.md#localparams)). A constant names a value for
 text, such as `PacketBus_d8::dataWidth`; TSSV still sizes every signal and port with numbers.
 
-After the constants come the package's types, which the constructor assigns as
-`this.types = { kind_e: kind, word_t: word }` ([`Interface.types`](../reference/Base.md#types)).
+After the constants come the package's types, which the constructor adds one at a time, each
+after the types of this interface that it uses, as `const kind = this.addType(new Enum(...))`
+([`Interface.addType`](../reference/Base.md#addtype)). The interface's `types` then holds them by
+name, in the order added, as `bus.types.word_t`.
 The descriptions are in [`Types.ts`](../reference/Types.md): `Enum(name, width, members)`,
 `PackedStruct(name, fields)` and `PackedUnion(name, members)`. Every type is packed, a struct's
 or union's name ends in `_t` and an enum's in `_e`, and a struct's first field is its most
@@ -441,9 +486,12 @@ significant. A field is `{ name, width }` or `{ name, type }`. A union pads a na
 member with a `pad` field at its top, and reports it in `padding`. Each type gives the bit range of
 a field, `word.range('head.dest')`, and packs and unpacks values for tests.
 
-- **Assigning `types` links each type to the interface,** so TSSV writes it in this package and
-  names it `<package>::<type>` everywhere else. A type belongs to one interface, and a type it
-  uses must be among the `types` too, or belong to another interface.
+- **`addType()` links the type to the interface,** so TSSV writes it in this package and names it
+  `<package>::<type>` everywhere else. A type belongs to one interface or module. Adding a type
+  that uses one that belongs to no interface yet throws: add that one first. A type of another
+  interface needs no adding. A subclass adds its own types after its base class's constructor
+  has added the inherited ones, and they may use them. A union pads a narrower struct member when
+  it is built, so build the union before adding the struct.
 - **Types nest, across packages too.** A field may have another interface's type, such as
   `Inner_d16::frame_t`, always named in full: TSSV writes no `import`. That interface's file then
   comes first in the returned file list, and this one's includes it. Two packages whose types use
@@ -488,22 +536,64 @@ super({ name: 'PacketParse' }, {
   `usePackage()`. An interface's file includes the packages of its signals' types, as it does
   those of its types' fields, so an interface can type its signals with another interface's types.
 - **A member select through a typed signal has the field's width** (§3).
-- **Binding checks the type** (§5).
+- **Binding checks the type** (§5). A typed port takes only a signal of its type. A plain,
+  unsigned port takes a typed signal of its width, as its bits, except that a plain output can't
+  drive an enum.
+- **The arithmetic builders don't drive an enum.** `addAdder()`, `addSubtractor()`,
+  `addMultiplier()`, `addRound()` and `addSaturate()` throw for an enum output, since SV assigns an
+  enum only from its own type. Use a plain signal, and cast it with `addAssign()`. A struct or
+  union output takes the result as its bits.
 - **A value TSSV writes into a typed signal is one its type takes.** An enum takes the full name
-  of the member whose value it is, such as `PacketBus_d8::READ`, since Verilator and slang reject
-  `'0` or `2'd1` there; a value no member has throws, listing the members. A struct or union takes
+  of the member whose value it is, such as `PacketBus_d8::READ`, or for a module's own type its
+  bare name (below), since Verilator and slang reject `'0` or `2'd1` there; a value no member has throws, listing the members. A struct or union takes
   only 0, written `'0`, and any other value throws. Values stay bigints in TypeScript. This holds
   for every value TSSV writes:
   - a register's reset: `addRegister()` takes a typed `q`, whose signal `d` must have its type
     (§6);
   - a constant: `addConstSignal(name, value, false, bus.types.kind_e)` declares
     `const PacketBus_d8::kind_e <name> = PacketBus_d8::WRITE;`, and a bigint bound to a typed
-    port becomes one (§5). A typed constant can't be driven;
+    port becomes one (§5). Nothing can drive a typed constant or a field of one;
   - a null view's tie (§9);
   - a mux's default: `addMux()` with a typed `out` casts its X default to the type,
     `PacketBus_d8::kind_e'('x)`, and each signal input must have the type.
 
-  A plain `q`, `out` or port still takes a typed signal as its bits.
+  A plain `q` or `out` still takes a typed signal as its bits.
+
+### A module's own types
+
+A type that only one module's logic uses, such as a state machine's state enum, isn't part of any
+interface. The module adds it with its own
+[`addType()`](../reference/Base.md#addtype-1), as an interface does (TSSV guide MOD-7):
+
+```typescript
+const state = this.addType(new Enum('state_e', 2, { IDLE: 0, RUN: 1, DRAIN: 2 }))
+this.addConstSignal('LAST', BigInt(depth) - 1n, false, 8)   // const logic [7:0] LAST = 8'd7;
+this.addSignal('state_q', { type: state })                   // state_e state_q;
+this.addRegister({ d: 'state_nxt', q: 'state_q', clk: 'clk', reset: 'rst_n' })  // state_q <= IDLE;
+```
+
+- **It is written in the module** as a `typedef`, after the localparams (§2) and before the
+  signals, in the order added, each after the types of the module's own that it uses. The
+  generated example is
+  [`doc/examples/core/addType/TypeExample.sv`](../examples/core/addType/TypeExample.sv).
+- **It is named bare,** `state_e`, and so are an enum's members, `IDLE`, in every value TSSV
+  writes and in the module's text. A type of the module's own may use an interface's type, which
+  it names in full; the module's file then includes that interface's.
+- **Only the module's own signals, constants and text use it.** No other module can name it, so a
+  port, an interface's signal or another module's signal or type with it throws, naming MOD-7.
+  Declare such a type with an interface's `addType()` instead.
+- **Its names are the module's.** A type or an enum member named as a port, a signal, an
+  interface or submodule instance, or a localparam throws when the module is written.
+- **Everything TSSV does with an interface's type works on it:** signals, registers and their
+  resets by member name, a mux's cast X default, typed constants (`addConstSignal()` with the
+  type writes `const state_e START = RUN;`), the reset checks, and `pack()` and `unpack()` in
+  tests.
+
+A constant that only the module's text names is a constant signal,
+`addConstSignal('LAST', 7n, false, 8)`, not a localparam. A `const` isn't an elaboration-time
+constant, so it can't size a declaration or appear in a `generate`, but TSSV sizes everything
+with numbers anyway (PARAM-4). Never write a `typedef` or a `localparam` in the module's text:
+TSSV's checks and builders don't see either.
 
 ### Interface ports as plain ports: `noInterfacePorts`
 
@@ -544,7 +634,9 @@ this.setNoInterfacePorts()
   `addRegister({ ..., clk: 'apb.PCLK', reset: 'apb.PRESETn' })` works, and the reset checks
   (§7) treat `apb.PRESETn` as a reset, with or without the setting. RST-4 takes a member of an
   interface as a signal of its own: a member generated in logic fails, and logic that drives
-  another member of the interface doesn't count against it.
+  another member of the interface doesn't count against it. A reset tied to a literal of 0s and
+  1s, `assign bus.PRESETn = 1'b1;`, is a tie-off, not logic, and passes, as a reset bound to a
+  bigint does. One tied to X or Z, such as `1'bx`, fails.
 - **A parent binds such a port as it binds any interface port,** `{ regs: 'bus' }`, and its
   instance writes the binding one connection per member, to the members of its interface `bus`,
   a local instance or its own interface port: `.regs_ADDR(bus.ADDR)`, `.regs_READY(bus.READY)`.
@@ -559,6 +651,13 @@ this.setNoInterfacePorts()
   `addSubmodule()` that joins them (§2's name check).
 - **A null view** of such a module writes the same plain ports, and a tie names
   `<port>.<member>` (§9).
+- **`signalWidth()` takes a plain port's name,** such as `regs_ADDR`, as it takes any port's.
+- **A blasted slave of `ACE5`, `ACE5-Lite`, `ACE5-LiteACP`, `ACE5-LiteDVM`, `AXI5` or `AXI5-Lite`
+  doesn't lint clean under `-Wall`.** Its local instance holds the `BROADCAST*` signals, which the
+  `slave` modport leaves out, so Verilator reports each one as `UNUSEDSIGNAL`: `Signal is not
+  driven, nor used: 'BROADCASTATOMIC'`. The module's text can't drive or read them through its
+  port, so waive these warnings where the module is linted, in a design-specific waivers file
+  (SV guide LINT-3).
 
 ### Which Yosys front end a design needs
 
@@ -570,14 +669,18 @@ TSSV's tests hold, as Verilator and Verible do. Yosys's own reader fails on thre
 - **A type that uses another interface's type,** such as a field of type `Inner_d16::frame_t`. It
   stops: `Unknown identifier '\Inner_d16::frame_t' used as type name`.
 - **A field selected through an interface member of a struct or union type,** such as
-  `in.frame.valid`. It stops (`Failed to resolve identifier \in.frame.valid`), or, in another
-  design, reads the field as an undriven wire and warns only, which gives a wrong netlist.
+  `in.frame.valid`. Yosys either stops (`Failed to resolve identifier \in.frame.valid`), or reads
+  the field as an undriven wire and only warns, which gives a wrong netlist. A blasted module does
+  this when its text reads a field of a typed member: `TagSink`'s `tag_q` becomes a constant 0.
+  Look for `Wire ... is used but has no driver`. `Identifier ... is implicitly declared` alone is
+  harmless.
 - **A string or array constant,** which a class writes only on request (§2): a syntax error.
 
 So a design with types needs `read_slang`, unless its types use only plain fields and their own
 package's types, and its text selects no field through an interface member. A typed port, with
 fields selected through it, and a typed interface member read or written whole, pass both
-readers. So does a blasted module's boundary: its plain ports are the same to both.
+readers. A blasted module's plain ports are the same to both, but its text reads its interface
+ports through the local instance, so the rule above applies to it as to any module.
 
 ## 5. Submodules
 
@@ -631,16 +734,22 @@ Each binding, explicit or automatic, is checked:
 - **Type.** This checks the parent signal's `type`, with unset counting as `logic`. A child
   input can be driven by a signal of any type. A child output can't drive a `reg` or
   `const logic` signal. A child inout needs a signal declared with `type: 'wire'`.
-- **A type of an interface's package** (§4). If the port or the signal has one, both must have
-  the same type: their package and type names are equal, as an interface binding compares
-  `interfaceName()`. So `.word(bus.word)` binds a `PacketBus_d8::word_t` port to the bundle's
-  `word` of that type, even from another `PacketBus` object of the same parameters, and a member
-  select of the port's type binds too. A plain signal, a plain constant or a plain port of the
-  same width doesn't bind a typed one: `<port> type mismatch on <child>: ...`. A bigint bound to
-  a typed port becomes a constant of its type (§4), named `const_<package>_<member>` for an enum,
-  and a value the type doesn't take throws. The type sets both
-  widths, so the width and sign checks don't apply. `createMissing` declares the signal with the
-  port's type.
+- **A type of an interface's package** (§4). These two rules replace the width and sign checks if
+  the port or the signal has one, and a binding that breaks them throws `<port> type mismatch on
+  <child>: ...`:
+  - **A typed port takes only a signal of its type:** their package and type names are equal, as an
+    interface binding compares `interfaceName()`. So `.word(bus.word)` binds a
+    `PacketBus_d8::word_t` port to the bundle's `word` of that type, even from another `PacketBus`
+    object of the same parameters, and a member select of the port's type binds too. A plain signal
+    or a plain constant of the same width doesn't. A bigint becomes a constant of the port's type
+    (§4), named `const_<package>_<member>` for an enum, and a value the type doesn't take throws.
+  - **A plain, unsigned port takes a typed signal of its width,** as its bits. So a module can pass
+    a typed word through an `SFIFO`: `{ push_data: 'in_word', pop_data: 'out_word' }`. The widths
+    must be equal: `autoWidthExtension` doesn't extend a typed signal. A plain output can't drive an
+    enum, which SV assigns only from its own type; bind a plain signal, and cast it with
+    `addAssign()`.
+
+  `createMissing` declares the signal with the port's type.
 
 ### Things `addSubmodule` doesn't check
 
@@ -732,8 +841,8 @@ last. It is the only way to emit SV.
 Each file starts with its file header, comment lines that trace it back to the code that built
 it (below). Then it sits inside an include guard, `DEF__<name>__` for what it defines. A module's
 file also includes the files of the interfaces it uses, ports, local bundles, the packages of the
-types on its ports and signals, and packages it declares with `usePackage()` (§4), and of the
-modules it instantiates directly. An interface's file includes the files of the other interfaces
+types on its ports and signals and of those its own types use, and packages it declares with
+`usePackage()` (§4), and of the modules it instantiates directly. An interface's file includes the files of the other interfaces
 whose types its types or its signals use:
 
 ```systemverilog
@@ -759,6 +868,7 @@ Inside the guard and the include block, the module itself:
 - the header: ports from `IOs`, then interface ports (`type.role name`);
 - a comment block listing the parameters;
 - the parameters as `localparam`s (§2);
+- the module's own types, as `typedef`s (§4);
 - signal declarations, including local interface bundles;
 - `body`, in call order: `addAssign`, `add*Always`, `addMux`, the arithmetic helpers,
   `addBody`/`addBodyLine`;
@@ -872,11 +982,13 @@ reset branch under a `case`, and resets generated in imported SV or carried in a
 
 RST-5 follows the members of a signal of an interface's type (§4), of the module or of one of its
 interfaces. A flop that is a member of a reset register is reset, as before. A register is also
-reset when the reset branch writes members of it that together take every bit of it, by its
-type: every field of a struct, or one member of a union, since each member takes all of a
+reset when the reset branch writes members of the same signal that together take every bit of it,
+by its type: every field of a struct, or one member of a union, since each member takes all of a
 union's bits. So a struct register reset field by field, to give an enum field a member's name,
-and written whole after that, passes. Reset waivers that name members cover a register the same
-way.
+and written whole after that, passes, and so does a union reset through one member and written
+through another. Reset waivers that name members cover a register the same way, and together with
+the resets: a struct passes if each of its fields is reset or waived. A waiver that names only bits
+that a reset covers is refused, as one that names no unreset flop is.
 
 Each module is checked as it's emitted, submodules first, and SV imported with
 `addSystemVerilogSubmodule()` isn't checked: TSSV didn't generate it.
@@ -1172,6 +1284,12 @@ since a module's ports are the same in every build: an interface port in a view 
   even in branches that are never compiled together (doc/framework/concepts.md §9)`. Name each
   branch's instance for its view, such as `u_ram_xilinx` and `u_ram`. A testbench that probes it
   then needs the path of the build it runs.
+- **One module name is one definition across views too** (§2). So two files that declare one SV
+  module, such as a vendor's `ram` and a behavioral `ram`, can't be imported in two branches of one
+  `views()` call, although no build compiles both: the second throws
+  `two different modules are named ram: ...`. TSSV writes one file per module name, and the name
+  check doesn't follow views. Give the two modules different names, such as `ram_xilinx` and
+  `ram`.
 - **Constants** (`addConstSignal()`, and a `bigint` bound to a submodule port) are shared:
   - A constant declared in a view moves out to the enclosing scope when that scope uses it too.
   - A sibling view gets a copy of its own, `<name>_v2`: one shared at the top level would be
