@@ -594,11 +594,11 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   throws('Test 9: addAdder() throws for a name it made for other signals', () => {
     const m = both()
     for (const a of ['bus.valid', 'bus_valid']) m.addAdder({ a, b: 1n })
-  }, /^addAdder\(\): sum_bus_validx2d1 is already the name made for sum_bus\.validx2d1, so sum_bus_validx2d1 can't have it too$/)
+  }, /^addAdder\(\): the sum of bus_valid and 1 would be named sum_bus_validx2d1, the name of the sum of bus\.valid and 1\. Give one of the two a result$/)
   throws('Test 9: autoWidthExtension throws for a name it made for another signal', () => {
     const m = both()
     for (const p of ['bus.valid', 'bus_valid']) m.addSubmodule(`u_${p.replace('.', '')}`, new Module({ name: 'Wide' }, { p: { direction: 'input', width: 4 } }), { p }, true, false, true)
-  }, /^addSubmodule\(\): ext_w3u_bus_valid is already the name made for ext_w3u_bus\.valid/)
+  }, /^addSubmodule\(\): the extension of bus_valid to 4 bits would be named ext_w3u_bus_valid, the name of the extension of bus\.valid to 4 bits\. Rename one of the two signals$/)
   const twice = both()
   check('Test 9: two bindings of one interface member share its extension', thrown(() => {
     for (const u of ['u0', 'u1']) twice.addSubmodule(u, new Module({ name: 'Wide' }, { p: { direction: 'input', width: 4 } }), { p: 'bus.valid' }, true, false, true)

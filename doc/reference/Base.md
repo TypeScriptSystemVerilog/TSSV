@@ -2188,7 +2188,8 @@ doesn't have, or `<signal> array signal used as normal signal in addOperation()`
 
 ###### Throws
 
-`<result> must be signed` for an unsigned `result` of a signed product
+`<result> must be signed` for an unsigned `result` of a signed product, or `<result> is
+of type <type>, which can't hold a signed result: ...` for a typed one
 
 ###### Throws
 
@@ -2197,8 +2198,9 @@ constant, ...` for a `result` that takes no product
 
 ###### Throws
 
-`addMultiplier(): <name> is already the name made for <other>, ...` if, without `result`, two
-operations on different signals, such as `bus.len` and `bus_len`, would share one name
+`addMultiplier(): the product of <a> and <b> would be named <name>, the name of the product of
+<c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+signals, such as `bus.len` and `bus_len`, would share one name
 
 ###### Example
 
@@ -2259,7 +2261,8 @@ doesn't have, or `<signal> array signal used as normal signal in addOperation()`
 
 ###### Throws
 
-`<result> must be signed` for an unsigned `result` of a signed sum
+`<result> must be signed` for an unsigned `result` of a signed sum, or `<result> is
+of type <type>, which can't hold a signed result: ...` for a typed one
 
 ###### Throws
 
@@ -2268,8 +2271,9 @@ constant, ...` for a `result` that takes no sum
 
 ###### Throws
 
-`addAdder(): <name> is already the name made for <other>, ...` if, without `result`, two
-operations on different signals, such as `bus.len` and `bus_len`, would share one name
+`addAdder(): the sum of <a> and <b> would be named <name>, the name of the sum of
+<c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+signals, such as `bus.len` and `bus_len`, would share one name
 
 ###### Example
 
@@ -2327,7 +2331,8 @@ doesn't have, or `<signal> array signal used as normal signal in addOperation()`
 
 ###### Throws
 
-`<result> must be signed` for an unsigned `result` of a signed difference
+`<result> must be signed` for an unsigned `result` of a signed difference, or `<result> is
+of type <type>, which can't hold a signed result: ...` for a typed one
 
 ###### Throws
 
@@ -2336,8 +2341,9 @@ constant, ...` for a `result` that takes no difference
 
 ###### Throws
 
-`addSubtractor(): <name> is already the name made for <other>, ...` if, without `result`, two
-operations on different signals, such as `bus.len` and `bus_len`, would share one name
+`addSubtractor(): the difference of <a> and <b> would be named <name>, the name of the difference of
+<c> and <d>. Give one of the two a result` if, without `result`, two operations on different
+signals, such as `bus.len` and `bus_len`, would share one name
 
 ###### Example
 
@@ -2495,7 +2501,8 @@ the type check
 
 ###### Throws
 
-`addSubmodule(): <name> is already the name made for <signal>, ...` if
+`addSubmodule(): the extension of <signal> to <n> bits would be named <name>, the name
+of the extension of <other signal> to <n> bits. Rename one of the two signals` if
 `autoWidthExtension` would give the extensions of two signals, such as `bus.len` and
 `bus_len`, one name
 

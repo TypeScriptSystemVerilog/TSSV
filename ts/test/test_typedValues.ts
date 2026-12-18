@@ -576,7 +576,8 @@ class StructSum extends Module {
     check(`Test 9: ${name}() into a constant throws`, msg === `${name}(c): c is a constant, so nothing can drive it`, msg)
   }
   const signed = into(m => { m.addAdder({ a: 's', b: 1n, result: 'hdr' }) })
-  check('Test 9: a signed sum into a struct throws at the call', signed === 'hdr must be signed', signed)
+  check('Test 9: a signed sum into a struct throws at the call, with advice that a typed signal can follow',
+    signed === "hdr is of type PacketBus_d8::head_t, which can't hold a signed result: use a plain signed signal, and cast it to the type with addAssign()", signed)
   toLint.push(new StructSum())
 }
 
