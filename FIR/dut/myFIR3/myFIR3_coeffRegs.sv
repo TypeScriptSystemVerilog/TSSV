@@ -34,7 +34,7 @@ module myFIR3_coeffRegs (
   // regDefs = 13 registers, hash r383fuwi
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned busAddressWidth = 32;
+  localparam longint busAddressWidth = 32;
   /* verilator lint_on UNUSEDPARAM */
   logic COEFF_0_matchExpr;
   logic COEFF_0_rd_hit;

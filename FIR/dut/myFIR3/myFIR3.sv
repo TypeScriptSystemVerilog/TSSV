@@ -29,12 +29,12 @@ module myFIR3 (
   // rShift = 7
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned accumulatorWidth = 19;
-  localparam int unsigned coefficientsWidth = 8;
-  localparam int unsigned inWidth = 8;
-  localparam int unsigned numTaps = 13;
-  localparam int unsigned outWidth = 8;
-  localparam int unsigned rShift = 7;
+  localparam longint accumulatorWidth = 19;
+  localparam longint coefficientsWidth = 8;
+  localparam longint inWidth = 8;
+  localparam longint numTaps = 13;
+  localparam longint outWidth = 8;
+  localparam longint rShift = 7;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

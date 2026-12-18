@@ -18,8 +18,8 @@ module shift_8_signed_right_7 (
   // shift_val = 7
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
-  localparam int unsigned shift_val = 7;
+  localparam longint dataWidth = 8;
+  localparam longint shift_val = 7;
   /* verilator lint_on UNUSEDPARAM */
 
   assign data_out = $unsigned($signed(data_in) >>> 3'd7);

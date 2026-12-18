@@ -20,15 +20,15 @@ module LFSR_2_true_2_lv1bxcz7_3_2 (
   // loadable = true
   // outWidth = 2n
   // polynomial = x^2 + x + 1
-  // seed = 3n
+  // seed = 2'h3
   // width = 2n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned advance = 2;
+  localparam longint advance = 2;
   localparam bit loadable = 1'b1;
-  localparam int unsigned outWidth = 2;
-  localparam int unsigned seed = 3;
-  localparam int unsigned width = 2;
+  localparam longint outWidth = 2;
+  localparam logic [1:0] seed = 2'h3;
+  localparam longint width = 2;
   /* verilator lint_on UNUSEDPARAM */
   logic [1:0] state_q;
   logic [1:0] cur;

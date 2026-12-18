@@ -20,15 +20,15 @@ module LFSR_16_true_16_fgfuahzn_44257_16 (
   // loadable = true
   // outWidth = 16n
   // polynomial = x^16 + x^14 + x^13 + x^11 + 1
-  // seed = 44257n
+  // seed = 16'hace1
   // width = 16n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned advance = 16;
+  localparam longint advance = 16;
   localparam bit loadable = 1'b1;
-  localparam int unsigned outWidth = 16;
-  localparam int unsigned seed = 44257;
-  localparam int unsigned width = 16;
+  localparam longint outWidth = 16;
+  localparam logic [15:0] seed = 16'hace1;
+  localparam longint width = 16;
   /* verilator lint_on UNUSEDPARAM */
   logic [15:0] state_q;
   logic [15:0] cur;

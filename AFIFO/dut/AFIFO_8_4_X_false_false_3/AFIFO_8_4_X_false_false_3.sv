@@ -33,11 +33,11 @@ module AFIFO_8_4_X_false_false_3 (
   // syncStages = 3n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
-  localparam int unsigned depth = 4;
+  localparam longint dataWidth = 8;
+  localparam longint depth = 4;
   localparam bit inclAlmostEmpty = 1'b0;
   localparam bit inclAlmostFull = 1'b0;
-  localparam int unsigned syncStages = 3;
+  localparam longint syncStages = 3;
   /* verilator lint_on UNUSEDPARAM */
   logic push_fire;
   logic pop_fire;

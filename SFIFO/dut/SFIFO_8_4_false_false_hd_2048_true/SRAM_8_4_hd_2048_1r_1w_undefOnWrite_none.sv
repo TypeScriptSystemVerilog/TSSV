@@ -26,9 +26,9 @@ module SRAM_8_4_hd_2048_1r_1w_undefOnWrite_none (
   // writeEnableMask = none
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
-  localparam int unsigned depth = 4;
-  localparam int unsigned minMacroBits = 2048;
+  localparam longint dataWidth = 8;
+  localparam longint depth = 4;
+  localparam longint minMacroBits = 2048;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

@@ -22,8 +22,8 @@ module TwoClockRegFile_1026_4_X (
   // depth = 4n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 1026;
-  localparam int unsigned depth = 4;
+  localparam longint dataWidth = 1026;
+  localparam longint depth = 4;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

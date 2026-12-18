@@ -29,12 +29,12 @@ module FIR_42_32qzp3qp_32_8_4_9_2 (
   // rShift = 2
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned accumulatorWidth = 42;
-  localparam int unsigned coefficientsWidth = 32;
-  localparam int unsigned inWidth = 8;
-  localparam int unsigned numTaps = 4;
-  localparam int unsigned outWidth = 9;
-  localparam int unsigned rShift = 2;
+  localparam longint accumulatorWidth = 42;
+  localparam longint coefficientsWidth = 32;
+  localparam longint inWidth = 8;
+  localparam longint numTaps = 4;
+  localparam longint outWidth = 9;
+  localparam longint rShift = 2;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

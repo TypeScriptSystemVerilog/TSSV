@@ -20,7 +20,7 @@ module ROM_m06ydc55_8_big_default (
   // macroConfig = default
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

@@ -18,8 +18,8 @@ module CDCSynchronizer_3_6 (
   // width = 6n
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned stages = 3;
-  localparam int unsigned width  = 6;
+  localparam longint stages = 3;
+  localparam longint width  = 6;
   /* verilator lint_on UNUSEDPARAM */
   (* ASYNC_REG = "TRUE" *)logic [5:0] sync_0;
   (* ASYNC_REG = "TRUE" *)logic [5:0] sync_1;

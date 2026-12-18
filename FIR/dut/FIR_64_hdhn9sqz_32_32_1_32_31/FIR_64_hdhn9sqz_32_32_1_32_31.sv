@@ -29,12 +29,12 @@ module FIR_64_hdhn9sqz_32_32_1_32_31 (
   // rShift = 31
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned accumulatorWidth = 64;
-  localparam int unsigned coefficientsWidth = 32;
-  localparam int unsigned inWidth = 32;
-  localparam int unsigned numTaps = 1;
-  localparam int unsigned outWidth = 32;
-  localparam int unsigned rShift = 31;
+  localparam longint accumulatorWidth = 64;
+  localparam longint coefficientsWidth = 32;
+  localparam longint inWidth = 32;
+  localparam longint numTaps = 1;
+  localparam longint outWidth = 32;
+  localparam longint rShift = 31;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

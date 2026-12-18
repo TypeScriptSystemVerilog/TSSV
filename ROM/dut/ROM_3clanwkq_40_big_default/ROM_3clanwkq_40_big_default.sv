@@ -20,7 +20,7 @@ module ROM_3clanwkq_40_big_default (
   // macroConfig = default
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 40;
+  localparam longint dataWidth = 40;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
