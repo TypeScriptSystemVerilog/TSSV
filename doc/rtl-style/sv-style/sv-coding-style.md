@@ -529,8 +529,8 @@ written before it's read, and that no control state depends on, doesn't need a r
 it saves area and reset fan-out. Name it in a reset waiver with that reason (RST-5).
 
 **RST-4 (MUST): Never generate a reset in logic.** Don't use a combinational expression
-as a reset. Reset synchronizers live in a dedicated, reviewed module. A reset tied to a constant,
-such as an unused bus's `assign bus.PRESETn = 1'b1;`, isn't logic.
+as a reset. Reset synchronizers live in a dedicated, reviewed module. A reset tied to a constant
+of 0s and 1s, such as an unused bus's `assign bus.PRESETn = 1'b1;`, isn't logic.
 
 **RST-5 (MUST): Give every flop an async reset, unless a reset waiver names it.** Every
 register that a sequential block assigns must be assigned in the reset branch of an async reset.

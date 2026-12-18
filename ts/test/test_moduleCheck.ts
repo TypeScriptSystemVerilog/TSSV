@@ -62,6 +62,11 @@ for (const literal of ["1'b1", "'1", "~1'b0", "(1'h1)", '1']) {
     checkModule(table({ ...clocked, rst_n: { isReset: 'lowasync' } }), sv(`assign rst_n = ${literal};${flop('rst_n')}`))
   })
 }
+for (const literal of ["1'bx", "'z", "4'b10x1", "1'b?"]) {
+  checkThrows(`a reset tied to ${literal}, a mistake, not a tie-off`, () => {
+    checkModule(table({ ...clocked, rst_n: { isReset: 'lowasync' } }), sv(`assign rst_n = ${literal};${flop('rst_n')}`))
+  }, new RegExp(`reset rst_n is generated in logic: rst_n is assigned ${literal.replace('?', '\\?')} \\(RST-4`))
+}
 checkPasses('an interface reset tied to a literal and bound to a submodule\'s reset', () => {
   checkModule(table({ ...clocked }, { interfaces: ['bus'], resetBindings: [{ instance: 'u', port: 'apb_PRESETn', binding: 'bus.PRESETn' }] }),
     sv("assign bus.PRESETn = 1'b1;"))

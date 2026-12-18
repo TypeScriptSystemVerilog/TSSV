@@ -294,7 +294,7 @@ up as SystemVerilog that a linter or simulator rejects, or, for rule 7, as an un
    or another interface's (above). Mark the clocks and resets, as step 4 of "Declaring the
    types" says: without the mark, `addRegister({ clk: 'bus.ACLK' })` throws `bus.ACLK is not a
    clock signal`, and the reset checks don't see the reset
-   ([concepts.md §4](../framework/concepts.md)).
+   ([concepts.md §4](../framework/concepts.md#interface-ports-as-plain-ports-nointerfaceports)).
 7. **Make a field of your own `private`, never `#private`.** With `createMissing`, `addSubmodule`
    gives a parent a copy of a child's port
    ([concepts.md §5](../framework/concepts.md#autobind-default-true)), and a copy doesn't get the

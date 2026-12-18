@@ -119,12 +119,12 @@ function wiredFrom (expr: string): string | undefined {
   return m === null ? undefined : `${m[1]}${m[2] ?? ''}`
 }
 
-// Whether `expr` is a literal, perhaps inverted or in parentheses: a reset assigned one is tied
-// off, not generated in logic (RST-4), as one bound to a bigint is
+// Whether `expr` is a literal of 0s and 1s, perhaps inverted or in parentheses: a reset assigned
+// one is tied off, not generated in logic (RST-4), as one bound to a bigint is
 function isLiteral (expr: string): boolean {
-  // Any '(', '!' and '~'; then a based literal (1'b1, 4'hF, 'sd3), an unbased one ('0, '1), or a
-  // decimal number; then any ')'
-  return /^[(!~]*(?:\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+|'[01xXzZ]|\d+)\)*$/.test(expr.replace(/\s/g, ''))
+  // Any '(', '!' and '~'; then a based literal (1'b1, 4'hF, 'sd3), '0 or '1, or a decimal
+  // number; then any ')'. A literal with an x, z or ? digit isn't a tie-off
+  return /^[(!~]*(?:\d*'[sS]?[bBoOdDhH][0-9a-fA-F_]+|'[01]|\d+)\)*$/.test(expr.replace(/\s/g, ''))
 }
 
 /**

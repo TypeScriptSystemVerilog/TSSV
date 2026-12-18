@@ -618,9 +618,9 @@ this.setNoInterfacePorts()
   `addRegister({ ..., clk: 'apb.PCLK', reset: 'apb.PRESETn' })` works, and the reset checks
   (§7) treat `apb.PRESETn` as a reset, with or without the setting. RST-4 takes a member of an
   interface as a signal of its own: a member generated in logic fails, and logic that drives
-  another member of the interface doesn't count against it. A reset tied to a literal,
-  `assign bus.PRESETn = 1'b1;`, is a tie-off, not logic, and passes, as a reset bound to a bigint
-  does.
+  another member of the interface doesn't count against it. A reset tied to a literal of 0s and
+  1s, `assign bus.PRESETn = 1'b1;`, is a tie-off, not logic, and passes, as a reset bound to a
+  bigint does. One tied to X or Z, such as `1'bx`, fails.
 - **A parent binds such a port as it binds any interface port,** `{ regs: 'bus' }`, and its
   instance writes the binding one connection per member, to the members of its interface `bus`,
   a local instance or its own interface port: `.regs_ADDR(bus.ADDR)`, `.regs_READY(bus.READY)`.
