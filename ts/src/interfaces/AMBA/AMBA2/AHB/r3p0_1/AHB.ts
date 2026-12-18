@@ -29,15 +29,12 @@ export interface AHB_Signals extends Signals {
   HWDATA: Signal
   HWRITE: { width: 1 }
   HRDATA: Signal
-  HREADYOUT: { width: 1 }
   HRESP: Signal
-  HSELx: { width: 1 }
   HREADY: { width: 1 }
   HBUSREQ: { width: 1 }
   HLOCK: { width: 1 }
   HGRANT: { width: 1 }
   HMASTER: Signal
-  HSPLIT: Signal
   HBSTRB: Signal
 }
 
@@ -97,15 +94,12 @@ export class AHB extends Interface {
       HWDATA: { width: DATA_WIDTH },
       HWRITE: { width: 1 },
       HRDATA: { width: DATA_WIDTH },
-      HREADYOUT: { width: 1 },
       HRESP: { width: HRESP_WIDTH },
-      HSELx: { width: 1 },
       HREADY: { width: 1 },
       HBUSREQ: { width: 1 },
       HLOCK: { width: 1 },
       HGRANT: { width: 1 },
       HMASTER: { width: MASTERS ? Math.ceil(Math.log2(MASTERS)) : 0 },
-      HSPLIT: { width: MASTERS || 1 },
       HBSTRB: { width: DATA_WIDTH >> 3 }
     }
     if (USER_WIDTH > 0) {
