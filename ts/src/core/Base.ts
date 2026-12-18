@@ -811,6 +811,7 @@ function writesSVInterface (intf: Interface): boolean {
  */
 function formatParameterValue (v: ParameterValue): string {
   if (v instanceof Bits) return v.literal()
+  if (v instanceof SVType || v instanceof Interface) return referenceName(v)
   if (typeof v === 'bigint') return v.toString() + 'n'
   if (typeof v === 'string' || typeof v === 'number') return String(v)
 
@@ -862,7 +863,8 @@ function parameterCommentLines (params: NamedParameters, opts?: { prefix?: strin
 
       // Avoid recursing into arrays; those format inline.
       const isPlainObject =
-        typeof val === 'object' && val !== null && !Array.isArray(val) && !(val instanceof Bits)
+        typeof val === 'object' && val !== null && !Array.isArray(val) && !(val instanceof Bits) &&
+        !(val instanceof SVType) && !(val instanceof Interface)
 
       if (isPlainObject) {
         walk(val as Record<string, ParameterValue | undefined>, [...path, key])
@@ -875,6 +877,15 @@ function parameterCommentLines (params: NamedParameters, opts?: { prefix?: strin
 
   walk(params, [])
   return lines.join('\n')
+}
+
+/**
+ * `sv` without the Parameters comment block that {@link formatParametersAsVerilogComment} writes, in
+ * which `8n` and `8` differ although the SV doesn't
+ */
+function withoutParameterComment (sv: string): string {
+  // The block: a rule line, `// Parameters`, a rule line, then lines up to the closing rule line
+  return sv.replace(/^ *\/\/ -{66}\n *\/\/ Parameters\n *\/\/ -{66}\n[\s\S]*?^ *\/\/ -{66}\n/m, '')
 }
 
 /**
@@ -1122,17 +1133,68 @@ export interface PackageRef {
   ref: (name: string) => string
 }
 
+/** 41 bits of the SHA-256 of `text`, as 8 lowercase base-36 characters, as {@link Module.nameHash} gives */
+function textHash (text: string): string {
+  const digest = createHash('sha256').update(text).digest('hex')
+  // The digest's first 44 bits, less the lowest 3
+  return (BigInt('0x' + digest.slice(0, 11)) >> 3n).toString(36).padStart(8, '0')
+}
+
+/**
+ * Parameters as canonical JSON for a message: a value whose JSON is longer than 60 characters is
+ * cut to its first 40, with its length and its hash, so that two long values that differ still
+ * read as different
+ */
+function paramsText (params: Record<string, unknown>): string {
+  const keys = Object.keys(params).filter((key) => params[key] !== undefined).sort()
+  return '{' + keys.map((key) => {
+    const json = canonicalJSON(params[key])
+    const value = json.length <= 60 ? json : `${json.slice(0, 40)}... (${json.length} characters, hash ${textHash(json)})`
+    return `${JSON.stringify(key)}:${value}`
+  }).join(',') + '}'
+}
+
+/**
+ * The types that an interface's package and signals use, its own and other packages', each as
+ * `<full name> = <definition>`, with its whitespace collapsed: what two interfaces with one name
+ * must agree on, besides their parameters
+ */
+function typeDefinitions (intf: Interface): string[] {
+  const signalTypes = Object.values(intf.signals).flatMap(sig => sig?.type instanceof SVType ? [sig.type] : [])
+  return typeClosure([...Object.values(intf.types), ...signalTypes]).map((t) => {
+    let definition: string
+    try {
+      definition = t.definition()
+    } catch (e) {
+      definition = (e as Error).message
+    }
+    return `${referenceName(t)} = ${definition.replace(/\s+/g, ' ')}` // each run of whitespace becomes one space
+  })
+}
+
 /** A module's interface instances, by instance name */
 export type Interfaces = Record<string, Interface>
+
+/**
+ * How a parameter that is a type or an interface is named: a type by its full name, such as
+ * `PacketBus_d8::word_t`, and an interface by its expanded name, `PacketBus_d8`. Each links to
+ * objects that link back to it, so neither can be written out whole.
+ */
+function referenceName (value: SVType | Interface): string {
+  if (value instanceof Interface) return value.interfaceName()
+  return value.owner === undefined ? value.name : value.qualifiedName()
+}
 
 /**
  * A parameter value as canonical JSON, the text a derived module name hashes. Object keys are
  * sorted by plain string comparison, so key order doesn't matter. Bigints are written as integers,
  * so `8n` and `8` match and neither matches `'8'`. `undefined` is dropped from objects and written
  * as `null` in arrays, as JSON does, and a number JSON can't write (`NaN`, `Infinity`) as its text.
+ * A type or an interface is written as its name ({@link referenceName}), as a string.
  */
 function canonicalJSON (value: unknown): string {
   if (typeof value === 'bigint') return value.toString()
+  if (value instanceof SVType || value instanceof Interface) return JSON.stringify(referenceName(value))
   if (typeof value === 'number' && !Number.isFinite(value)) return String(value)
   if (Array.isArray(value)) {
     return '[' + value.map((v) => (v === undefined ? 'null' : canonicalJSON(v))).join(',') + ']'
@@ -1530,10 +1592,11 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * interface's types and constants through {@link usePackage}
      * @throws `two different interfaces are named <name>: ...` if the module, or a module above or
      * below it, already has an interface of that SV name that is another class or has other
-     * parameter values. One name is one definition, so two interfaces in one design may share a
-     * name only if they are the same class with the same parameter values
-     * (`doc/framework/concepts.md` §2). The message names both classes, both parameter sets and
-     * where each sits, as a path of instance names from the module where they meet
+     * parameter values, or uses other types. One name is one definition, so two interfaces in one
+     * design may share a name only if they are the same class with the same parameter values, and
+     * use the same types (`doc/framework/concepts.md` §2). The message names both classes, both
+     * parameter sets, or the first type that differs, and where each sits, as a path of instance
+     * names from the module where they meet
      * @example An inward Memory port
      * {@includeCode ../../doc-examples/core/addInterface.ts#example}
      *
@@ -1966,9 +2029,10 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
      * unique across a module's views when a view holds either instance
      * @throws `two different modules are named <name>: ...` or `two different interfaces are
      * named <name>: ...` for a name that the submodule, or a module or interface below it, shares
-     * with another definition in this module or above it. The message names both classes, both
-     * parameter sets (or the files that declare two imported modules) and where each sits, as a
-     * path of instance names from the module where they meet
+     * with another definition in this module or above it, also in a sibling branch of a view.
+     * The message names both classes, both parameter sets (or the files that declare two imported
+     * modules, or the first type two interfaces differ in) and where each sits, as a path of
+     * instance names from the module where they meet
      * @throws `two modules named <name> differ in noInterfacePorts: ...` for two objects of one
      * module, the same class with the same parameter values, of which one has
      * {@link setNoInterfacePorts} and the other doesn't
@@ -2280,9 +2344,7 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
    * @group Output and utilities
    */
   protected nameHash (value: unknown): string {
-    const digest = createHash('sha256').update(canonicalJSON(value)).digest('hex')
-    // The digest's first 44 bits, less the lowest 3
-    return (BigInt('0x' + digest.slice(0, 11)) >> 3n).toString(36).padStart(8, '0')
+    return textHash(canonicalJSON(value))
   }
 
   // One parameter value's segment in a derived module name (doc/framework/concepts.md §2)
@@ -2339,13 +2401,16 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
     // A `name` parameter is the name that both share, so it is left out. A module's params are
     // protected, so each branch reads its own
     const all: NamedParameters = item instanceof Module ? item.params : item.params
-    const params = canonicalJSON(Object.fromEntries(Object.entries(all).filter(([key]) => key !== 'name')))
-    return { cls: item.constructor, key: params, text: `${item.constructor.name} ${params}`, origin: item.origin }
+    const rest = Object.fromEntries(Object.entries(all).filter(([key]) => key !== 'name'))
+    return { cls: item.constructor, key: canonicalJSON(rest), text: `${item.constructor.name} ${paramsText(rest)}`, origin: item.origin }
   }
 
   // The error for two objects, met at `aWhere` and `bWhere`, that share a name but aren't one
   // definition, or undefined if they are. At emission (`emitted`), two plain Module or Interface
-  // objects, whose class and parameters don't describe them, are one only if their SV is the same
+  // objects, whose class and parameters don't describe them, are one only if their SV is the same,
+  // apart from the comment that lists their parameters. Two interfaces must also use the same
+  // types: at elaboration if a class built them, and at emission whatever built them, since a
+  // plain Interface's types may be added after addInterface()
   private static definitionClash (a: Module | Interface, aWhere: string, b: Module | Interface, bWhere: string, emitted: boolean): string | undefined {
     const kind = a instanceof Module ? 'module' : 'interface'
     const name = a instanceof Module ? a.name : a.interfaceName()
@@ -2361,23 +2426,44 @@ export class Module<P extends NamedParameters = NamedParameters, IO extends IOSi
           'TSSV writes a module once per name, and the setting is not part of the name, so a module has it everywhere or nowhere ' +
           '(types-and-blasted-ports spec §7.4)'
       }
+      if (a instanceof Interface && b instanceof Interface && (emitted || da.cls !== Interface)) {
+        const ta = typeDefinitions(a)
+        const tb = typeDefinitions(b)
+        const i = ta.findIndex((t, k) => t !== tb[k])
+        const at = i >= 0 ? i : (ta.length !== tb.length ? Math.min(ta.length, tb.length) : -1)
+        if (at >= 0) {
+          const short = (t: string | undefined): string => t === undefined ? 'nothing' : t.length <= 100 ? t : `${t.slice(0, 100)}...`
+          return `two different interfaces are named ${name}: the ${a.constructor.name} objects at ${aWhere} and ${bWhere} have the same ` +
+            `parameter values but use different types, ${short(ta[at])} and ${short(tb[at])}. TSSV writes one package per interface name, ` +
+            'so two interfaces with one name must use the same types (doc/framework/concepts.md §2)'
+        }
+      }
       if (!emitted) return undefined
       if (a instanceof Module && b instanceof Module) {
-        if (da.cls !== Module || a.importedFrom !== undefined || a.moduleSystemVerilog(false) === b.moduleSystemVerilog(false)) return undefined
+        if (da.cls !== Module || a.importedFrom !== undefined || withoutParameterComment(a.moduleSystemVerilog(false)) === withoutParameterComment(b.moduleSystemVerilog(false))) return undefined
       } else if (a instanceof Interface && b instanceof Interface) {
-        if (da.cls !== Interface || interfaceSystemVerilog(a) === interfaceSystemVerilog(b)) return undefined
+        if (da.cls !== Interface || withoutParameterComment(interfaceSystemVerilog(a)) === withoutParameterComment(interfaceSystemVerilog(b))) return undefined
       }
       const plain = kind === 'module' ? 'Module' : 'Interface'
       return `two different ${kind}s are named ${name}: the ${plain} objects at ${aWhere} and ${bWhere} write different SV. ` +
         `Two ${plain} objects built directly, not through a class, may share a name only if they write the same SV ` +
         '(doc/framework/concepts.md §2)'
     }
-    // Two classes of one name: say where each is from
+    // Two classes of one name: say where each is from, or, from one file, why they are two
     const sameClassName = da.cls !== db.cls && da.origin.className === db.origin.className
-    const from = (d: { origin: Origin }): string => sameClassName && d.origin.file !== undefined ? ` (${d.origin.file})` : ''
-    return `two different ${kind}s are named ${name}: ${da.text}${from(da)} at ${aWhere}, and ${db.text}${from(db)} at ${bWhere}. ` +
-      `Two ${kind}s in one design may share a name only if they are the same class with the same parameter values ` +
-      '(doc/framework/concepts.md §2)'
+    const sameFile = sameClassName && da.origin.file === db.origin.file
+    const from = (d: { origin: Origin }): string => sameClassName && !sameFile && d.origin.file !== undefined ? ` (${d.origin.file})` : ''
+    const twins = sameFile
+      ? ` These are two classes, both named ${da.origin.className}${da.origin.file !== undefined ? ` in ${da.origin.file}` : ''}: ` +
+        'two declarations of one name, or one declared inside a function or a loop, which is a new class each time it runs.'
+      : ''
+    const imported = (a instanceof Module && a.importedFrom !== undefined) || (b instanceof Module && b.importedFrom !== undefined)
+    const rule = imported
+      ? 'An imported module is one definition with another only if one file, by its real path, declares both, and it can\'t share ' +
+        'its name with a TSSV module (doc/framework/concepts.md §2)'
+      : `Two ${kind}s in one design may share a name only if they are the same class with the same parameter values ` +
+        '(doc/framework/concepts.md §2)'
+    return `two different ${kind}s are named ${name}: ${da.text}${from(da)} at ${aWhere}, and ${db.text}${from(db)} at ${bWhere}.${twins} ${rule}`
   }
 
   /** @internal */
@@ -3868,7 +3954,10 @@ ${caseAssignments}
    * Each name is written once. Elaboration ({@link addSubmodule}, {@link addInterface}) checks
    * that two modules, or two interfaces, with one name are one definition: the same class with the
    * same parameter values. Two `Module` or `Interface` objects built directly, not through a class,
-   * have no parameters that describe them, so here they must also write the same SV. Files already in
+   * have no parameters that describe them, so here they must also write the same SV, apart from the
+   * comment that lists their parameters, and two interfaces must use the same types. Where a
+   * module isn't written, as a second object of a name or in `options.omit`, the modules and
+   * interfaces below it are compared in the same way. Files already in
    * `outDir` that this call doesn't write are left in place. Every file is generated before
    * any is written, so a call that throws writes nothing.
    *
@@ -3926,7 +4015,12 @@ ${caseAssignments}
    * both be guarded by <guard>, ...` for two imported files that would share a guard
    * @throws `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
    * `interfaces`) for two `Module` or `Interface` objects built directly that share a name but
-   * write different SV, or for two objects whose parameters changed after elaboration's check
+   * write different SV, for two interfaces with one name that use different types, or for two
+   * objects whose parameters changed after elaboration's check; below a module that isn't written
+   * too
+   * @throws `writeSystemVerilogFiles: <module or interface> has the name of the SV interface of
+   * interface <name>, ...` for a module or interface named as an interface's
+   * {@link Interface.svInterfaceName}
    * @throws `<module or interface>.<signal>: a signal can't have type 'enum'; enum types come from an
    * interface's types ...` for a port or signal given `type: 'enum'` past the type check
    * @throws `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
@@ -3966,23 +4060,63 @@ ${caseAssignments}
     // A generated module or interface, written to `<name>.sv` inside its DEF guard, or an imported
     // file, named by its path and written under its own name inside its SVIMPORT guard
     // An interface's unit says whether its file holds a package (types-and-blasted-ports spec §4.1)
-    interface Unit { kind: 'module' | 'interface' | 'imported file', name: string, file: string, usedBy?: string, contents: () => string, writesPackage?: boolean }
+    // An interface's unit also gives its SV interface's name, if its file declares one
+    interface Unit { kind: 'module' | 'interface' | 'imported file', name: string, file: string, usedBy?: string, contents: () => string, writesPackage?: boolean, svName?: string }
     const units: Unit[] = []
     // The first module and interface met with each name, and where, by `module <name>` or
     // `interface <name>`. Elaboration checked that one name is one definition (#122). A later
     // object with the name is checked again here, where it is dropped: a plain Module or Interface
     // by its SV, which may have changed after elaboration's check, and any other by its parameters
     const met = new Map<string, { item: Module | Interface, where: string }>()
-    // Whether `item` is the first met with its name; throws if it and the first aren't one definition
-    const meet = (key: string, item: Module | Interface, where: string): boolean => {
-      const earlier = met.get(key)
-      if (earlier === undefined) {
-        met.set(key, { item, where })
-        return true
-      }
+    // The first module and interface with each name met below a module this call doesn't write,
+    // which is compared with the others but not written: below a second object of a name met
+    // before, which may hold other objects than the first, and in a module in `omit`, whose folder
+    // is compiled with this one
+    const glanced = new Map<string, { item: Module | Interface, where: string }>()
+    // Throws if `item`, met at `where`, and `earlier` aren't one definition
+    const compare = (earlier: { item: Module | Interface, where: string }, item: Module | Interface, where: string): void => {
       const clash = earlier.item === item ? undefined : Module.definitionClash(earlier.item, earlier.where, item, where, true)
       if (clash !== undefined) throw Error(`writeSystemVerilogFiles: ${clash}`)
-      return false
+    }
+    // Whether `item` is the first met with its name, so its file is written; throws if it and the
+    // first object met or glanced with its name aren't one definition
+    const meet = (key: string, item: Module | Interface, where: string): boolean => {
+      const written = met.get(key)
+      if (written !== undefined) {
+        compare(written, item, where)
+        return false
+      }
+      const seen = glanced.get(key)
+      if (seen !== undefined) compare(seen, item, where)
+      met.set(key, { item, where })
+      return true
+    }
+    // The objects glanced at, each once
+    const glancedObjects = new Set<Module | Interface>()
+    // Compares `item` with the first object met or glanced with its name, without writing it, and
+    // returns whether to look below it: not if it is an object already met or glanced
+    const glance = (key: string, item: Module | Interface, where: string): boolean => {
+      if (glancedObjects.has(item)) return false
+      glancedObjects.add(item)
+      const earlier = met.get(key) ?? glanced.get(key)
+      if (earlier === undefined) glanced.set(key, { item, where })
+      else compare(earlier, item, where)
+      return earlier?.item !== item
+    }
+    const glanceInterface = (intf: Interface, where: string): void => {
+      const name = intf.interfaceName()
+      if (!glance(`interface ${name}`, intf, where)) return
+      for (const d of intf.packageDependencies()) glanceInterface(d, `${where}, through the types of ${name}`)
+    }
+    // Compares the submodules and interfaces below module `m`, met at `where`, without writing them
+    const glanceBelow = (m: Module, where: string): void => {
+      if (m.importedFiles !== undefined) return
+      for (const [inst, { module }] of Object.entries(m.submodules)) {
+        if (glance(`module ${module.name}`, module, `${where}.${inst}`)) glanceBelow(module, `${where}.${inst}`)
+      }
+      const owners = [...Object.values(m.IOs), ...Object.values(m.signals)].flatMap(def => def?.type instanceof SVType && def.type.owner instanceof Interface ? [def.type.owner] : [])
+      for (const [inst, intf] of Object.entries(m.interfaces)) glanceInterface(intf, `${where}.${inst}`)
+      for (const intf of [...m.usedPackages, ...owners]) glanceInterface(intf, `${where}, through the types it uses`)
     }
     // Each imported file's unit and text, by its guard: a file that several imports read is
     // written once, and two different files that would share a guard throw
@@ -4034,7 +4168,7 @@ ${caseAssignments}
         visiting.push(name)
         const deps = intf.packageDependencies().map(d => visitInterface(d, `${where}, through the types of ${name}`, name))
         visiting.pop()
-        units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)), writesPackage: writesPackage(intf) })
+        units.push({ kind: 'interface', name, file: `${name}.sv`, usedBy, contents: () => guardSVFile(name, deps, this.applyFormatter(interfaceSystemVerilog(intf)), generatedHeader(name, intf.origin)), writesPackage: writesPackage(intf), svName: writesSVInterface(intf) ? intf.svInterfaceName() : undefined })
       }
       return `${name}.sv`
     }
@@ -4045,7 +4179,11 @@ ${caseAssignments}
     const modulesWritten: Module[] = []
     const visit = (m: Module, where: string, usedBy?: string): void => {
       m.portsFixed = true
-      if (!meet(`module ${m.name}`, m, where)) return
+      if (!meet(`module ${m.name}`, m, where)) {
+        // A second object of one definition: what it holds may still differ from the first's
+        if (met.get(`module ${m.name}`)?.item !== m) glanceBelow(m, where)
+        return
+      }
       modulesWritten.push(m)
       if (m.nullView !== undefined) nullViews.push(m)
       const submoduleFiles: string[] = []
@@ -4057,6 +4195,7 @@ ${caseAssignments}
         let files = [`${module.name}.sv`]
         if (omit.has(module)) {
           omitted.add(module)
+          if (glance(`module ${module.name}`, module, `${where}.${inst}`)) glanceBelow(module, `${where}.${inst}`)
           if (module.importedFiles !== undefined) files = module.importedFiles.map(({ path }) => basename(path))
         } else if (module.importedFiles === undefined) {
           visit(module, `${where}.${inst}`, m.name)
@@ -4152,6 +4291,16 @@ ${caseAssignments}
           'the same file on a case-insensitive file system')
       }
       byFileName.set(u.file.toLowerCase(), u)
+    }
+    // An interface's SV interface is <name>_intf, which no module and no other interface may be
+    // named: Verilator rejects two definitions of one name (MODDUP)
+    const svNames = new Map(units.flatMap((u): Array<[string, Unit]> => u.svName === undefined ? [] : [[u.svName, u]]))
+    for (const u of units) {
+      const owner = u.kind === 'imported file' ? undefined : svNames.get(u.name)
+      if (owner !== undefined) {
+        throw Error(`writeSystemVerilogFiles: ${describe(u)} has the name of the SV interface of ${describe(owner)}, ${u.name}, ` +
+          'and Verilator rejects two definitions of one name (MODDUP). Rename one of them')
+      }
     }
 
     // Generate everything before writing anything, so a failure leaves no partial output

@@ -497,10 +497,11 @@ interface's types and constants through [usePackage](#usepackage)
 
 `two different interfaces are named <name>: ...` if the module, or a module above or
 below it, already has an interface of that SV name that is another class or has other
-parameter values. One name is one definition, so two interfaces in one design may share a
-name only if they are the same class with the same parameter values
-(`doc/framework/concepts.md` §2). The message names both classes, both parameter sets and
-where each sits, as a path of instance names from the module where they meet
+parameter values, or uses other types. One name is one definition, so two interfaces in one
+design may share a name only if they are the same class with the same parameter values, and
+use the same types (`doc/framework/concepts.md` §2). The message names both classes, both
+parameter sets, or the first type that differs, and where each sits, as a path of instance
+names from the module where they meet
 
 ###### Example
 
@@ -2448,9 +2449,10 @@ unique across a module's views when a view holds either instance
 
 `two different modules are named <name>: ...` or `two different interfaces are
 named <name>: ...` for a name that the submodule, or a module or interface below it, shares
-with another definition in this module or above it. The message names both classes, both
-parameter sets (or the files that declare two imported modules) and where each sits, as a
-path of instance names from the module where they meet
+with another definition in this module or above it, also in a sibling branch of a view.
+The message names both classes, both parameter sets (or the files that declare two imported
+modules, or the first type two interfaces differ in) and where each sits, as a path of
+instance names from the module where they meet
 
 ###### Throws
 
@@ -3817,7 +3819,10 @@ No two files' names may differ only in case, because they are one file on macOS 
 Each name is written once. Elaboration ([addSubmodule](#addsubmodule), [addInterface](#addinterface)) checks
 that two modules, or two interfaces, with one name are one definition: the same class with the
 same parameter values. Two `Module` or `Interface` objects built directly, not through a class,
-have no parameters that describe them, so here they must also write the same SV. Files already in
+have no parameters that describe them, so here they must also write the same SV, apart from the
+comment that lists their parameters, and two interfaces must use the same types. Where a
+module isn't written, as a second object of a name or in `options.omit`, the modules and
+interfaces below it are compared in the same way. Files already in
 `outDir` that this call doesn't write are left in place. Every file is generated before
 any is written, so a call that throws writes nothing.
 
@@ -3901,7 +3906,15 @@ both be guarded by <guard>, ...` for two imported files that would share a guard
 
 `writeSystemVerilogFiles: two different modules are named <name>: ...` (or
 `interfaces`) for two `Module` or `Interface` objects built directly that share a name but
-write different SV, or for two objects whose parameters changed after elaboration's check
+write different SV, for two interfaces with one name that use different types, or for two
+objects whose parameters changed after elaboration's check; below a module that isn't written
+too
+
+###### Throws
+
+`writeSystemVerilogFiles: <module or interface> has the name of the SV interface of
+interface <name>, ...` for a module or interface named as an interface's
+[Interface.svInterfaceName](#svinterfacename)
 
 ###### Throws
 
