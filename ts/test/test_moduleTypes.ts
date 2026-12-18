@@ -215,8 +215,8 @@ const pairResetAll = "pair_q.a <= '0; pair_q.kind <= KindBus::READ;"
 
 // ---- Test 4: the reset checks follow the members ---------------------------------------------
 {
-  check('Test 4: a struct of the module\'s own, reset field by field, passes RST-5', thrown(() => emittedFiles(new Pair(pairResetAll))) === '',
-    thrown(() => emittedFiles(new Pair(pairResetAll))))
+  const resetAll = thrown(() => emittedFiles(new Pair(pairResetAll)))
+  check('Test 4: a struct of the module\'s own, reset field by field, passes RST-5', resetAll === '', resetAll)
   throws('Test 4: one whose reset misses a field fails RST-5', () => emittedFiles(new Pair("pair_q.a <= '0;")),
     /pair_q\.kind isn't assigned in the reset branch of rst_n \(RST-5/)
 }
