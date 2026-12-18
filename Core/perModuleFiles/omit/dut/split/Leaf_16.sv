@@ -15,7 +15,7 @@ module Leaf_16 (
   // width = 16
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned width = 16;
+  localparam longint width = 16;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------

@@ -9,11 +9,11 @@
 // ADDR_WIDTH = 53
 // DATA_WIDTH = 1024
 // ------------------------------------------------------------------
-/* verilator lint_off TIMESCALEMOD */  // an imported file sets a timescale; this package, compiled before it, has none (LINT-3)
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package APB_53_1024;
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned ADDR_WIDTH = 53;
-  localparam int unsigned DATA_WIDTH = 1024;
+  localparam longint ADDR_WIDTH = 53;
+  localparam longint DATA_WIDTH = 1024;
   /* verilator lint_on UNUSEDPARAM */
 endpackage
 /* verilator lint_on TIMESCALEMOD */

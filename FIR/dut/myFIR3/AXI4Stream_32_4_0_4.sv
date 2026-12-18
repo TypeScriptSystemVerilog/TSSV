@@ -11,14 +11,16 @@
 // TDEST_WIDTH = 4
 // USER_WIDTH = 0
 // ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package AXI4Stream_32_4_0_4;
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned DATA_WIDTH = 32;
-  localparam int unsigned ID_WIDTH = 4;
-  localparam int unsigned TDEST_WIDTH = 4;
-  localparam int unsigned USER_WIDTH = 0;
+  localparam longint DATA_WIDTH = 32;
+  localparam longint ID_WIDTH = 4;
+  localparam longint TDEST_WIDTH = 4;
+  localparam longint USER_WIDTH = 0;
   /* verilator lint_on UNUSEDPARAM */
 endpackage
+/* verilator lint_on TIMESCALEMOD */
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
 interface AXI4Stream_32_4_0_4_intf;

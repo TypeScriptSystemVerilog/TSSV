@@ -28,11 +28,11 @@ module SFIFO_8_1_false_false_default_1024_true (
   // simultPushPop = true
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
-  localparam int unsigned depth = 1;
+  localparam longint dataWidth = 8;
+  localparam longint depth = 1;
   localparam bit inclAlmostEmpty = 1'b0;
   localparam bit inclAlmostFull = 1'b0;
-  localparam int unsigned minMacroBits = 1024;
+  localparam longint minMacroBits = 1024;
   localparam bit simultPushPop = 1'b1;
   /* verilator lint_on UNUSEDPARAM */
 

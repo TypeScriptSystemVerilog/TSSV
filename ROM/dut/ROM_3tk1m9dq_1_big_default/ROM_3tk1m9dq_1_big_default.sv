@@ -20,7 +20,7 @@ module ROM_3tk1m9dq_1_big_default (
   // macroConfig = default
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 1;
+  localparam longint dataWidth = 1;
   /* verilator lint_on UNUSEDPARAM */
 
   // ------------------------------------------------------------------
