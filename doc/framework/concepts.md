@@ -214,12 +214,19 @@ that every module carrying it is the same module. TSSV checks the promise during
   below a module that already has a parent.
 - **What is compared.** The class, the constructor itself and not only its name, and the
   parameter values other than `name`, as canonical JSON: the encoding that a derived name hashes
-  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't. Two objects of
-  one module must also agree on `noInterfacePorts` (§4), which isn't part of the name; two that
-  don't throw `two modules named <name> differ in noInterfacePorts`, with where each sits.
+  (above). Key order doesn't matter, and `8n` and `8` match while `'8'` doesn't. A type in the
+  parameters is written as its full name, such as `PacketBus_d8::word_t`, and an interface as its
+  expanded name, so a module may take either, as a register for any payload takes the payload's
+  type; its derived name then holds a hash, and its parameter comment says
+  `payload = PacketBus_d8::word_t`. Two objects of one module must also agree on
+  `noInterfacePorts` (§4), which isn't part of the name; two that don't throw
+  `two modules named <name> differ in noInterfacePorts`, with where each sits.
 - **The error** names both classes, both parameter sets and where each sits, as a path of
-  instance names from the module where the two meet. When two classes share a class name, it
-  also gives each one's source file:
+  instance names from the module where the two meet. A parameter value longer than 60
+  characters is cut to its first 40, with its length and its hash. When two classes share a class
+  name, it also gives each one's source file. When the two also share a file, it says that they
+  are two classes: two declarations of one name, or one class declared inside a function or a
+  loop, which is a new class each time it runs. For example:
 
   ```text
   two different modules are named leaf: Leaf8 {} at top2.u8, and Leaf4 {} at top2.u4. Two modules in one design may share a name only if they are the same class with the same parameter values (doc/framework/concepts.md §2)
@@ -228,16 +235,23 @@ that every module carrying it is the same module. TSSV checks the promise during
 - **Interfaces** follow the same rule, by the expanded name from `interfaceName()` (§4), so
   two interface classes that both call their interface `bus_8` can't meet in one design. A local
   bundle that `createMissing` makes (§5) is a copy of the child's port, of its class and with its
-  parameter values, so it is the same definition.
+  parameter values, so it is the same definition. Two interfaces with one name must also use the
+  same types, their own and the other packages' types that those use, compared by full name and
+  definition, since TSSV writes one package per name. A class that takes a type from an argument
+  outside its parameters, as `Outer` takes `Inner`'s, could otherwise give two packages one name.
 - **Imported SV modules** (§8) are one definition when one file declares them, by its real path,
   whatever their `#(...)` overrides: two instances of one SV module with different widths share
   its file. An imported module can't share its name with another file's module, or with a TSSV
-  module.
+  module, in any view (§9).
 - **A `Module` or `Interface` built directly,** not through a class of its own, has parameters
   that say nothing about its ports or body: a `Module`'s are only `{ name }`. Such an object is
   also often filled in after its constructor returns, so elaboration can't compare what it
   holds. So `writeSystemVerilogFiles()` checks it where it would drop it: two such objects with
-  one name must write the same SV, or emission throws.
+  one name must write the same SV, apart from the comment that lists their parameters, or emission
+  throws. It compares what each of the two holds too, its submodules and interfaces, though it
+  writes only the first: two plain `wrap` modules write the same SV, but may hold different `leaf`
+  modules. A module in `omit` is compared the same way, with everything below it, since its folder
+  is compiled with this one.
 
 What the check can't see:
 
@@ -354,7 +368,9 @@ from `interfaceName()`, is the name followed by the parameter values: `memory_bi
 `AXI4_32_32_4_0_withQOS_noREGION`. Two instances are the same type only if those strings are
 equal. The expanded name names the interface's file and the package in it, if it has one. The SV
 interface in that file is named by `svInterfaceName()`: the expanded name followed by `_intf`, such
-as `memory_bidi_32_32_intf`, with or without a package.
+as `memory_bidi_32_32_intf`, with or without a package. No module and no other interface in a
+design may have that name: `writeSystemVerilogFiles()` throws, since Verilator rejects two
+definitions of one name (`MODDUP`).
 
 An interface gives a design more than a bundle of wires. Its file holds a package beside the SV
 interface, if the interface has constants or types, and a module can use the package with no
@@ -1268,6 +1284,12 @@ since a module's ports are the same in every build: an interface port in a view 
   even in branches that are never compiled together (doc/framework/concepts.md §9)`. Name each
   branch's instance for its view, such as `u_ram_xilinx` and `u_ram`. A testbench that probes it
   then needs the path of the build it runs.
+- **One module name is one definition across views too** (§2). So two files that declare one SV
+  module, such as a vendor's `ram` and a behavioral `ram`, can't be imported in two branches of one
+  `views()` call, although no build compiles both: the second throws
+  `two different modules are named ram: ...`. TSSV writes one file per module name, and the name
+  check doesn't follow views. Give the two modules different names, such as `ram_xilinx` and
+  `ram`.
 - **Constants** (`addConstSignal()`, and a `bigint` bound to a submodule port) are shared:
   - A constant declared in a view moves out to the enclosing scope when that scope uses it too.
   - A sibling view gets a copy of its own, `<name>_v2`: one shared at the top level would be
