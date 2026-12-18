@@ -3992,8 +3992,8 @@ ${caseAssignments}
    * - RST-4: a reset isn't generated in logic. This covers each reset that isn't an input port,
    *   and each signal bound to a submodule's reset port. Each must be driven by a submodule
    *   output or a sequential block, or be assigned one of those or an input: as it is, one bit
-   *   of it, or inverted (`!r`, `~r`). A reset assigned a literal, such as `1'b1`, is tied off,
-   *   which passes.
+   *   of it, or inverted (`!r`, `~r`). A reset assigned a literal of 0s and 1s, such as `1'b1`,
+   *   is tied off, which passes.
    * - RST-5: every flop has an async reset: each register a sequential block assigns is assigned
    *   in the reset branch of an async reset, unless a reset waiver ({@link addResetWaiver}) names
    *   it. A sync reset doesn't count. Each waiver must name such a flop. A module marked as a
@@ -4021,8 +4021,8 @@ ${caseAssignments}
    * @throws `writeSystemVerilogFiles: <module or interface> has the name of the SV interface of
    * interface <name>, ...` for a module or interface named as an interface's
    * {@link Interface.svInterfaceName}
-   * @throws `<module or interface>.<signal>: a signal can't have type 'enum'; enum types come from an
-   * interface's types ...` for a port or signal given `type: 'enum'` past the type check
+   * @throws `<module or interface>.<signal>: a signal can't have type 'enum'; ...` for a port or
+   * signal given `type: 'enum'` past the type check
    * @throws `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
    * inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
    * modport, and an error naming the declaration for a bad attribute (an illegal name, a string

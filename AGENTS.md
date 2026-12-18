@@ -7,7 +7,7 @@ TSSV (TypeScript SystemVerilog) is a meta-HDL framework that generates synthesiz
 ## Repo Structure
 
 ```
-ts/src/core/          Framework base classes: Module, Sig, Expr, Interface, Registers; the types of an interface's package (Types.ts: Enum, PackedStruct, PackedUnion)
+ts/src/core/          Framework base classes: Module, Sig, Expr, Interface, Registers; the SV types that addType() adds (Types.ts: Enum, PackedStruct, PackedUnion)
 ts/src/modules/       Pre-built parameterized modules, one folder each (FIR, SRAM, SFIFO, AFIFO, ROM, LZC, LFSR, AXI4XBar, shift, IpXactComponent, APB_to_Memory, AXI4Lite_to_Memory, ...)
 ts/src/interfaces/    Signal-bundle definitions — AMBA 2–5 (100+ specs), TileLink, Memory
 ts/src/tools/         CLI utilities: xml_interface_build (XML→TSSV)
