@@ -900,8 +900,8 @@ justification (LINT-3):
   parameters. Text may name only some of them, and Verilator's `-Wall` flags each one nothing
   uses.
 - `DECLFILENAME` around the SV interface, since the file is named after the package.
-- `TIMESCALEMOD` around a package, in a run that imports an SV file that sets a `` `timescale ``:
-  a package read before that file has none.
+- `TIMESCALEMOD` around a package, always: a package has no timescale, and Verilator flags one
+  read before a file that sets a `` `timescale ``.
 
 A localparam that a module's own text declares, such as a state encoding (TSSV guide PARAM-4),
 sits outside the waiver: if nothing uses it, Verilator flags it, as it should.
@@ -911,8 +911,8 @@ sits outside the waiver: if nothing uses it, Verilator flags it, as it should.
 ```systemverilog
 package Cfg;
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned depth = 16;
-  localparam int unsigned dataWidth = 8;
+  localparam longint depth = 16;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
 endpackage
 
@@ -928,8 +928,8 @@ endmodule
 -->
 ```systemverilog
 package Cfg;
-  localparam int unsigned depth = 16;
-  localparam int unsigned dataWidth = 8;  // Don't: no waiver, and no user names it
+  localparam longint depth = 16;
+  localparam longint dataWidth = 8;  // Don't: no waiver, and no user names it
 endpackage
 
 module last_entry (

@@ -382,7 +382,7 @@ const text = (dir: string, name: string): string => readFileSync(`${OUT}/${dir}/
   const sv = text('types', 'PacketBus_d8')
   samePackage('Test 2: PacketBus_d8', sv, `${EXAMPLES}/types/PacketBus_d8.sv`, 'PacketBus_d8')
   check('Test 2: the constants come first, in their waiver, then the types',
-    /package PacketBus_d8;\s*\/\* verilator lint_off UNUSEDPARAM \*\/[^\n]*\(LINT-3\)\s*localparam int unsigned dataWidth = 8;\s*\/\* verilator lint_on UNUSEDPARAM \*\/\s*typedef enum/.test(sv), sv)
+    /package PacketBus_d8;\s*\/\* verilator lint_off UNUSEDPARAM \*\/[^\n]*\(LINT-3\)\s*localparam longint dataWidth = 8;\s*\/\* verilator lint_on UNUSEDPARAM \*\/\s*typedef enum/.test(sv), sv)
   check('Test 2: the pad field says who padded it', /logic \[3:0\] pad;\s*\/\/ padding by TSSV, for word_t/.test(sv))
   check('Test 2: an interface with no signals writes no SV interface', !sv.includes('interface PacketBus_d8_intf'))
   check('Test 2: PacketUse\'s file includes PacketBus_d8.sv', text('types', 'PacketUse').includes('`include "PacketBus_d8.sv"'))
@@ -512,7 +512,7 @@ check('Test 4: ModConsts writes its numbers and boolean, not its string',
     }
   }
   const omitted = emittedFiles(user(new ClashOmitted())).get('ClashOmitted.sv') ?? ''
-  check('Test 7: `omit` on the interface class lifts the clash', omitted.includes('localparam int unsigned depth = 4;') && !/localparam[^;]*IDLE/.test(omitted), omitted)
+  check('Test 7: `omit` on the interface class lifts the clash', omitted.includes('localparam longint depth = 4;') && !/localparam[^;]*IDLE/.test(omitted), omitted)
 
   const i = new Interface('Types', { name: 'Types' })
   const e = new Enum('kind_e', 1, { A: 0, B: 1 })

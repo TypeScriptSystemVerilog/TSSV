@@ -262,14 +262,19 @@ its SV isn't meant to be configured. It writes its parameters as `localparam`s i
 top of its body, below the parameter comment, so that its own body text can name one, as
 `depth`, and a testbench can read one through the hierarchy, as `u_fifo.depth`:
 
-- Each parameter whose value is a whole number, a bigint or a boolean is written, with its
-  TypeScript name. A constant has no width of its own, so it takes the smallest of 32 bits, 64
-  bits or a multiple of 64 that holds its value: `int unsigned`, or `int` if it is negative;
-  `longint unsigned` or `longint`; `logic [N-1:0]`; and `bit` for a boolean. Text that uses one
-  narrower casts it, as in `5'(depth)`.
-- A string, an array of numbers, or a number that isn't whole, is written only if the class asks,
-  and an object never is. `name` is never written. A class names the parameters to add or leave
-  out once, as `static localparams = { add: ['mode'], omit: ['type'] }`
+- Each parameter whose value is a whole number, a bigint, a `Bits` or a boolean is written, with
+  its TypeScript name. Every whole number and bigint is a `longint`, whatever its value, so its
+  sign never follows its value; one outside `longint`'s range throws. A bit pattern is a
+  [`Bits`](../reference/Base.md#bits), which holds a width and a value, `new Bits(16, 0xace1n)` or
+  `Bits.from(0xace1n)` for the narrowest, and is written as `logic [width-1:0]`, or
+  `logic signed [width-1:0]`. A class's parameters interface declares such a parameter as `Bits`,
+  as `LFSR`'s `seed` is. A boolean is a `bit`. Text that uses a constant narrower casts it, as in
+  `5'(depth)`. A `longint` outside −2^31+1 to 2^31−1 is written as a sized literal, such as
+  `64'sd2147483648`, so that no literal overflows 32 bits.
+- A string or an array of whole numbers is written only if the class asks, and an object never
+  is. A number that isn't whole throws, since no localparam is `real`, unless the class leaves it
+  out. `name` is never written. A class names the parameters to add or leave out once, as
+  `static localparams = { add: ['mode'], omit: ['type'] }`
   ([`Module.localparams`](../reference/Base.md#localparams-1)).
 - The localparams sit inside a `lint_off UNUSEDPARAM` waiver, since the module may name only
   some of them (LINT-3).
@@ -417,8 +422,10 @@ with the interface's constants and types (below), then, if the interface declare
 interface `<svInterfaceName()>`. The package is written only when it holds something: an interface
 with no constants and no types writes none, and its SV interface keeps the `_intf` name. Verilator
 wants each declaration named as its file, so the SV interface sits inside a
-`DECLFILENAME` waiver. In a run that imports an SV file that sets a `` `timescale ``, the package
-sits inside a `TIMESCALEMOD` waiver too.
+`DECLFILENAME` waiver. The package always sits inside a `TIMESCALEMOD` waiver too: it has no
+timescale, and Verilator flags one compiled before a file that sets one. A port, signal or
+instance named like a package that the run writes throws, since it would hide the package's name
+in every module compiled after it.
 
 `writeSystemVerilogFiles()` writes an interface's file once, for every module that uses the
 interface: through a port, a local bundle, a type on a port or signal, `usePackage()`, or a typed

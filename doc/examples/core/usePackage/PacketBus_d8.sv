@@ -8,9 +8,10 @@
 // ------------------------------------------------------------------
 // dataWidth = 8
 // ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package PacketBus_d8;
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned dataWidth = 8;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
 
   typedef enum logic [1:0] {
@@ -24,6 +25,7 @@ package PacketBus_d8;
     logic [5:0] len;
   } head_t;
 endpackage
+/* verilator lint_on TIMESCALEMOD */
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
 interface PacketBus_d8_intf;

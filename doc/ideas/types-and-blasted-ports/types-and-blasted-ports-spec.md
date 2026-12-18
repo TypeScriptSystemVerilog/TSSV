@@ -140,9 +140,11 @@ be used at all.
 
 Each waiver carries its justification, as the SV guide's LINT-3 asks. Without a package, the
 `DECLFILENAME` waiver's justification says that the file has the interface's name without `_intf`.
-In a run that imports an SV file that sets a `` `timescale ``, the package also sits inside a
-`TIMESCALEMOD` waiver: a package compiled before that file has no timescale, and Verilator flags
-it, where it didn't flag an interface. A file with no package has no such waiver.
+The package also sits inside a `TIMESCALEMOD` waiver, always: a package has no timescale, and
+Verilator flags one compiled before a file that sets a `` `timescale ``, where it didn't flag an
+interface. Which files a build compiles, and in what order, isn't known when TSSV writes the file:
+one may come from a module that a run omits, from an `` `include ``, or from another run that
+writes into the same folder (#297 item 14). A file with no package has no such waiver.
 
 ```systemverilog
 `ifndef DEF__PacketBus_d8__                        // the guard, after the generated header
@@ -152,15 +154,17 @@ it, where it didn't flag an interface. A file with no package has no such waiver
 // ------------------------------------------------------------------
 // dataWidth = 8
 // ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package PacketBus_d8;                              // only if the interface has constants or types
   /* verilator lint_off UNUSEDPARAM */  // constants that this file's users may not all name (LINT-3)
-  localparam int unsigned dataWidth = 8;
+  localparam longint dataWidth = 8;
   /* verilator lint_on UNUSEDPARAM */
   typedef enum logic [1:0] { READ = 2'd0, WRITE = 2'd1, DATA = 2'd2 } kind_e;
   typedef struct packed { kind_e kind; logic [3:0] dest; logic [5:0] len; } head_t;  // 12 bits
   typedef struct packed { logic [3:0] pad; logic [7:0] data; } beat_t;           // padded by TSSV
   typedef union packed { head_t head; beat_t beat; } word_t;                     // 12 bits
 endpackage
+/* verilator lint_on TIMESCALEMOD */
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package (LINT-3)
 interface PacketBus_d8_intf;                         // only if the interface declares signals
@@ -173,6 +177,11 @@ endinterface
 /* verilator lint_on DECLFILENAME */
 `endif // DEF__PacketBus_d8__
 ```
+
+A package's name is seen by every module compiled after it, so a module's port, signal or
+instance with the same name hides it: Verilator's `-Wall` reports `VARHIDDEN`, and a port of that
+name doesn't compile at all. `writeSystemVerilogFiles()` throws on one, naming the module, the name
+and the interface. Rename it, or give the interface another name (#297 item 17).
 
 ### 4.2 Why this layout
 
@@ -200,32 +209,45 @@ module includes only that one file.
 
 ### 4.3 Constants
 
-- **Each parameter that is a whole number, a bigint or a boolean becomes a localparam,** with the
-  parameter's name as it is in TypeScript, such as `dataWidth`, and the value TSSV computed. Every
-  other parameter stays in the parameter comment only, unless the class asks for it. `name` is
-  never written:
+- **Each parameter that is a whole number, a bigint, a `Bits` or a boolean becomes a localparam,**
+  with the parameter's name as it is in TypeScript, such as `dataWidth`, and the value TSSV
+  computed. Every other parameter stays in the parameter comment only, unless the class asks for
+  it. `name` is never written:
 
   | Parameter value | Localparam |
   | --- | --- |
-  | A number | `localparam int unsigned dataWidth = 8;`, or `int` if it can be negative |
-  | A number or bigint that needs more than 32 bits, up to 64 | `localparam longint unsigned seed = 64'h…;` |
-  | A wider one | `localparam logic [127:0] big = 128'h…;`, its width rounded up to a multiple of 64 |
+  | A whole number or a bigint | `localparam longint dataWidth = 8;`, whatever its value, from −2^63 to 2^63−1 |
+  | A `Bits`, a bit pattern of a fixed width | `localparam logic [15:0] seed = 16'hace1;`, or `logic signed [15:0]` |
   | A boolean | `localparam bit bypass = 1'b1;` |
   | A string, if the class asks | `localparam string mode = "fast";` |
-  | An array of whole numbers or bigints, if the class asks | `localparam int unsigned depths [3] = '{4, 8, 16};`, in the smallest type that holds every element |
-  | A number that isn't whole, if the class asks | `localparam real ratio = 0.5;` |
+  | An array of whole numbers or bigints, if the class asks | `localparam longint depths [3] = '{4, 8, 16};` |
+  | A number that isn't whole | None, and writing it throws unless the class leaves it out: no localparam is `real` |
+  | A whole number or bigint outside `longint` | None, and writing it throws: the class declares it as a `Bits` |
   | An object | None: an object parameter is never written as constants |
 
+- **A constant's type never follows its value.** Every whole number and bigint is a `longint`, so
+  `threshold: 3` and `threshold: -3` are both signed, and text such as `a < 8'(threshold)`
+  compares signed for both. A `longint` holds every whole number a TypeScript `number` can hold,
+  up to 2^53.
+- **A bit pattern is a `Bits`,** a class that holds a width and a value: `new Bits(16, 0xace1n)`,
+  or `Bits.from(0xace1n)` for the narrowest width that holds it, or
+  `new Bits(8, -5n, { signed: true })`. A class's parameters interface declares such a parameter
+  as `Bits`, so the caller makes one, and a class may rewrite it at another width, as `LFSR` writes
+  its seed at the state's width. Use it for a value wider than `longint`, or one whose width is
+  part of what it means. A derived module name holds its value, as it would a bigint's.
+- **Literals don't overflow.** A `longint` from −2^31+1 to 2^31−1 is written in plain decimal, `8`
+  or `-3`, and any other is sized, `64'sd81985529216486895` or `-64'sd2147483648`, since an unsized
+  literal is 32 bits and slang warns when one overflows (#297 item 19). A `Bits` is written in hex,
+  `16'hace1`, and a negative signed one as `-16'sd5`.
 - **Strings and arrays only on request,** for two reasons. Yosys's own reader rejects a string or
   array localparam. And some such parameters are whole data sets: a ROM's contents, or the files
   an `IpXactComponent` reads. `ROM`, `IpXactComponent` and `RegisterBlock` shorten their
   parameter comment for that reason. A class names the parameters it wants written, or left out,
   with `static localparams = { add: ['mode'], omit: ['type'] }`, which a subclass inherits. An
   added value that SV can't hold throws: a string with a quote, a backslash or a newline, an
-  empty array, or an array of anything but whole numbers and bigints.
-- **A constant has no width of its own, only a value.** TSSV can't know the width a parameter
-  stands for, so it writes the smallest of 32 bits, 64 bits or a multiple of 64 that holds the
-  value. Text that uses a constant in a narrower or wider context casts it, as in `5'(depth)`.
+  empty array, or an array of anything but whole numbers and bigints in `longint`'s range.
+- **Text that uses a constant in a narrower context casts it,** as in `5'(depth)`, since a
+  `longint` is 64 bits wide.
 - **A constant names a value; it sizes nothing.** TSSV still sizes every signal, port and type
   field with numbers (PARAM-4 of the TSSV coding style). The localparam gives the same value a
   name, for a module's own text (§5.2) and for hand-written SV, such as a testbench or an
@@ -438,9 +460,9 @@ macroConfig: 'sram_1rw' }`:
   // macroConfig = sram_1rw
   // ------------------------------------------------------------------
   /* verilator lint_off UNUSEDPARAM */
-  localparam bit          bypass = 1'b0;
-  localparam int unsigned dataWidth = 32;
-  localparam int unsigned depth = 16;              // macroConfig, a string, is not written
+  localparam bit     bypass = 1'b0;
+  localparam longint dataWidth = 32;
+  localparam longint depth = 16;                   // macroConfig, a string, is not written
   /* verilator lint_on UNUSEDPARAM */
   ...
   assign full = (count == 5'(depth));             // the module's own text names it directly

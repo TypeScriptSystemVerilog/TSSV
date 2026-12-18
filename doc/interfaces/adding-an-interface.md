@@ -178,8 +178,8 @@ class PacketBus extends Interface {
 }
 ```
 
-Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam int unsigned
-dataWidth = 8;`, `kind_e` and `head_t`, then `interface PacketBus_d8_intf`, whose `head` is a
+Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam longint dataWidth =
+8;`, `kind_e` and `head_t`, then `interface PacketBus_d8_intf`, whose `head` is a
 `PacketBus_d8::head_t`. The generated file is
 [`doc/examples/core/usePackage/PacketBus_d8.sv`](../examples/core/usePackage/PacketBus_d8.sv).
 
@@ -226,9 +226,10 @@ in the package, if its value is a whole number, a bigint or a boolean, with its 
   of the package's types or enum members: that throws. Rename the parameter, or leave it out with
   `static localparams = { omit: ['type'] }`. `Memory`'s `type` parameter is a string, which isn't
   written, so it needs no `omit`.
-- **A string, an array or a number that isn't whole is written only if you ask,** with
+- **A string or an array is written only if you ask,** with
   `static localparams = { add: ['mode'] }`. Ask only when SV text needs it: Yosys's own reader
-  rejects a string or array constant, and some such parameters are whole data sets.
+  rejects a string or array constant, and some such parameters are whole data sets. A number that
+  isn't whole throws, since no constant is `real`, so leave it out with `omit`.
 - **A choice among a few names is better as an enum type** than as a string parameter. SV text
   can compare with the enum's members, `PacketBus_d8::WRITE`, and a typed signal holds one.
 - **A constant names a value; it sizes nothing.** It has no width of its own: TSSV gives it 32

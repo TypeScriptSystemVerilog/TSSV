@@ -360,9 +360,10 @@ or in the interface's package
 name that SV text can read, and that is not an SV keyword or the name of a port, a signal or an
 instance of the module, or of a type or enum member of the package. Writing the module throws on
 one that is: rename the parameter, or leave it out with `static localparams = { omit: [...] }`.
-A string, an array or a number that isn't whole is written only if the class names it in
+A string or an array is written only if the class names it in
 `static localparams = { add: [...] }`; ask only when SV text needs it, since Yosys's own reader
-rejects a string or array constant. A constant names a value and sizes nothing: widths stay
+rejects a string or array constant. A number that isn't whole has no constant, so leave it out
+with `omit`. A constant names a value and sizes nothing: widths stay
 numbers (PARAM-3).
 
 <!-- ts: dont file throws "parameter signed is an SV keyword"

@@ -2,7 +2,7 @@
 * A linear-feedback shift register of any width, in Fibonacci form: at each step the state shifts up
 * `advance` stages, and each new bit 0 is the XOR of the stages the feedback polynomial taps
 */
-import { Module, Expr, type TSSVParameters } from 'tssv/lib/core/TSSV'
+import { Module, Expr, Bits, type TSSVParameters } from 'tssv/lib/core/TSSV'
 import { gcd, isPrimitive, maximalPeriod, resolvePolynomial, type Polynomial } from './polynomial.js'
 
 /**
@@ -18,8 +18,12 @@ export interface LFSR_Parameters extends TSSVParameters {
    * `MAXIMAL_LENGTH_POLY[width]`, the library's polynomial for the width.
    */
   polynomial?: Polynomial
-  /** The state after reset: a `width`-bit value other than 0, which an LFSR never leaves */
-  seed: bigint
+  /**
+   * The state after reset: an unsigned value other than 0 that fits in `width` bits, which an LFSR
+   * never leaves. `Bits.from(0xace1n)` gives the narrowest; LFSR writes its localparam `width` bits
+   * wide, `logic [width-1:0] seed`, whatever width it is given (types-and-blasted-ports spec §4.3)
+   */
+  seed: Bits
   /** How many shifts the state makes per step, 1 or more. Each step still takes one clock. Default 1 */
   advance?: bigint
   /**
@@ -63,11 +67,18 @@ export class LFSR extends Module {
     // The polynomial in canonical form, worked out first, so that every way of writing it gives the
     // same module and name (PARAM-2). It also checks the width and the polynomial's form.
     const poly = resolvePolynomial('LFSR', params.width, params.polynomial)
+    // The seed is checked before super(), which writes it at the state's width
+    const given = params.seed
+    if (!(given instanceof Bits) || given.signed || given.value <= 0n || given.value >= 1n << params.width) {
+      const got = given instanceof Bits ? `${given.signed ? 'a signed ' : ''}${given.value}` : String(given)
+      throw Error(`LFSR: seed must be an unsigned Bits whose value is a non-zero ${Number(params.width)}-bit value ` +
+        `(0 is the lock-up state, which an LFSR never leaves), such as Bits.from(0xace1n), got ${got}`)
+    }
     super({
       name: params.name,
       width: params.width,
       polynomial: poly.text,
-      seed: params.seed,
+      seed: new Bits(params.width, given.value),
       advance: params.advance ?? 1n,
       outWidth: params.outWidth ?? params.width,
       loadable: params.loadable ?? false
@@ -75,13 +86,10 @@ export class LFSR extends Module {
 
     // parameter checks (PARAM-5)
     const w = Number(params.width)
-    const seed = params.seed
+    const seed = given.value
     const advance = params.advance ?? 1n
     const outWidth = params.outWidth ?? params.width
     const loadable = params.loadable ?? false
-    if (typeof seed !== 'bigint' || seed <= 0n || seed >= 1n << params.width) {
-      throw Error(`LFSR: seed must be a non-zero ${w}-bit value (0 is the lock-up state, which an LFSR never leaves), got ${String(seed)}`)
-    }
     if (typeof outWidth !== 'bigint' || outWidth < 1n || outWidth > params.width) {
       throw Error(`LFSR: outWidth must be 1 to ${w}, got ${String(outWidth)}`)
     }
