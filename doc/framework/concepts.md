@@ -224,8 +224,9 @@ that every module carrying it is the same module. TSSV checks the promise during
 - **The error** names both classes, both parameter sets and where each sits, as a path of
   instance names from the module where the two meet. A parameter value longer than 60
   characters is cut to its first 40, with its length and its hash. When two classes share a class
-  name, it also gives each one's source file, or, for two from one file, says that they are two
-  classes, as two declarations of one name, or a class declared inside a function, give:
+  name, it also gives each one's source file. When the two also share a file, it says that they
+  are two classes: two declarations of one name, or one class declared inside a function or a
+  loop, which is a new class each time it runs. For example:
 
   ```text
   two different modules are named leaf: Leaf8 {} at top2.u8, and Leaf4 {} at top2.u4. Two modules in one design may share a name only if they are the same class with the same parameter values (doc/framework/concepts.md §2)
