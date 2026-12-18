@@ -190,7 +190,9 @@ Its file, `PacketBus_d8.sv`, holds `package PacketBus_d8` with `localparam longi
    each before the types that use it.
 3. Add each type with `this.addType()`, after the types of this interface that it uses. It
    returns the type, so one line can build and add it: `const kind = this.addType(new Enum(...))`.
-4. Set `this.signals`. Give a typed signal `{ type: head }` and no `width`.
+4. Set `this.signals`. Give a typed signal `{ type: head }` and no `width`. Mark each clock with
+   its edge, `isClock: 'posedge'`, and each reset with its kind, such as `isReset: 'lowasync'`,
+   from the protocol's spec (rule 6 below).
 5. Set `this.modports`.
 6. Compile, write a module for each role, and lint it, as in
    ["Checking a new interface"](#checking-a-new-interface).
@@ -289,7 +291,10 @@ up as SystemVerilog that a linter or simulator rejects, or, for rule 7, as an un
    `_`: the class `AXI4_Lite` in `AXI4-Lite.ts` passes `'AXI4_Lite'`.
 6. **Widths default to 1.** Set `isSigned` on a signal only if the bundle really carries a signed
    value. The emitted declarations are `logic`, unless a signal takes one of the package's types
-   or another interface's (above).
+   or another interface's (above). Mark the clocks and resets, as step 4 of "Declaring the
+   types" says: without the mark, `addRegister({ clk: 'bus.ACLK' })` throws `bus.ACLK is not a
+   clock signal`, and the reset checks don't see the reset
+   ([concepts.md §4](../framework/concepts.md#interface-ports-as-plain-ports-nointerfaceports)).
 7. **Make a field of your own `private`, never `#private`.** With `createMissing`, `addSubmodule`
    gives a parent a copy of a child's port
    ([concepts.md §5](../framework/concepts.md#autobind-default-true)), and a copy doesn't get the
@@ -373,6 +378,7 @@ How the XML maps to the class:
 | Each `<port>`'s `logicalName` (`.` becomes `_`) | A signal |
 | `wire/onMaster/width`, else `wire/onSlave/width` | The signal's width |
 | No width given | A parameter chosen by the port's qualifier: `isAddress` → `AW`, `isData` → `DW`, `isClock`/`isReset`/`isClockEnable` → `AIW`, anything else → `DIW` |
+| `wire/qualifier/isClock`, `wire/qualifier/isReset` | `isClock: 'posedge'`, `isReset: 'lowasync'` on the signal |
 | `wire/onMaster/direction` | The `outward` modport (`in` → `input`, otherwise `output`) |
 | `wire/onSlave/direction` | The `inward` modport |
 
@@ -381,6 +387,11 @@ The output is a draft. Before committing it:
 - **Replace the parameters.** Every generated class gets the same four parameters (`AIW`,
   `AW`, `DIW`, `DW`) with defaults 8, 32, 8 and 32, whatever the protocol. Replace them with the
   protocol's real parameters, and give clocks and resets width 1 rather than `AIW`.
+- **Check each clock's edge and each reset's kind.** The XML says only that a port is a clock or
+  a reset, so the tool writes `isClock: 'posedge'` and `isReset: 'lowasync'`, which is right for
+  AMBA's `ACLK` and `ARESETn`. Correct any mark that the protocol's spec contradicts, such as an
+  active-high reset, and mark a clock or reset that the XML doesn't qualify (step 4 of
+  "Declaring the types", in §1).
 - **Make optional signals conditional.** Every port in the XML becomes a signal, including those
   the spec marks optional. Add parameters for them as `AXI4.ts` does, and follow the rules in §1.
 - **Move the file** to its AMBA path (§2) and check that its imports resolve.

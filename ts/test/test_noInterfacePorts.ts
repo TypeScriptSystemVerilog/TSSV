@@ -7,7 +7,8 @@
  * port one connection per member, `.<port>_<member>(<interface>.<member>)`.
  *
  * Test 1: the spec's RegFile writes its Memory port as plain ports, with the local instance and
- *         its assigns, while its own text names regs.<member>; ports() gives the plain ports
+ *         its assigns, while its own text names regs.<member>; ports() gives the plain ports, and
+ *         signalWidth() the width of one, in the module and through a parent (#312)
  * Test 2: the setting is on for one object, set by the code that builds it; set after
  *         addSubmodule(), ports() or writeSystemVerilogFiles(), it throws
  * Test 3: a member of a type of an interface's package stays one port, of its type
@@ -24,7 +25,8 @@
  * Test 10: a parent binds a blasted module member by member from its own interface port, whether
  *          or not the parent has the setting too
  * Test 11: a reset member of a blasted module's bound port is a reset binding to RST-4: a member of
- *          the parent's bundle generated in logic fails, logic on its other members doesn't
+ *          the parent's bundle generated in logic fails, logic on its other members doesn't, and
+ *          one tied to a literal passes (#312)
  * Test 12: two module objects of one name that differ in the setting throw where they meet: of a
  *          class, of a class with a derived name, built directly, and joined from below
  * Test 13: Verilator lints each module written here under -Wall as its own top: RegFile, the
@@ -133,6 +135,12 @@ class RegFile extends Module {
     ports.plain.map(p => `${p.direction} ${p.name}[${p.width}]`).join(', ') ===
       'input clk[1], input regs_ADDR[16], input regs_DATA_WR[32], output regs_DATA_RD[32], input regs_WE[1], input regs_RE[1], output regs_READY[1], input regs_WSTRB[4]' &&
       ports.interfaces.length === 0, JSON.stringify(ports))
+  const widths = ['regs_ADDR', 'regs_DATA_RD', 'regs_WE'].map(p => `${p}:${new RegFile().signalWidth(p)}`).join(' ')
+  check('Test 1: signalWidth() gives the width of a plain port', widths === 'regs_ADDR:16 regs_DATA_RD:32 regs_WE:1', widths)
+  const holder = new Module({ name: 'RegFileHolder' }, clk())
+  holder.addInterface('bus', new Memory(memParams))
+  holder.addSubmodule('u_regs', new RegFile(), { regs: 'bus' })
+  check('Test 1: and through a parent', holder.signalWidth('u_regs.regs_DATA_WR') === 32)
   check('Test 1: ports() says which interface port the plain ports came from',
     JSON.stringify(ports.blasted) === '[{"port":"regs","members":["ADDR","DATA_WR","DATA_RD","WE","RE","READY","WSTRB"]}]', JSON.stringify(ports.blasted))
   toLint.push(m)
@@ -477,25 +485,35 @@ class MemWrap extends Module {
 
 // ---- Test 11: a reset member in a parent -----------------------------------------------------
 // A parent of Test 7's ApbRegs with an APB bundle of its own. It drives the bundle's PRESETn from
-// rst_n, or, gated, from logic; its PADDR is logic, which RST-4 doesn't count against PRESETn
+// rst_n, or, gated, from logic, or ties it off; its PADDR is logic, which RST-4 doesn't count
+// against PRESETn
+const PRESETN = { wired: 'rst_n', gated: 'rst_n & ~test_mode', tied: "1'b1" }
 class ApbTop extends Module {
   static takesName = true
-  constructor (gated: boolean) {
-    super({ name: gated ? 'ApbTopGated' : 'ApbTop' }, { ...clkRst(), test_mode: { direction: 'input' }, irq: { direction: 'output' } })
+  constructor (presetn: keyof typeof PRESETN) {
+    super({ name: { wired: 'ApbTop', gated: 'ApbTopGated', tied: 'ApbTopTied' }[presetn] }, { ...clkRst(), test_mode: { direction: 'input' }, irq: { direction: 'output' } })
     this.addInterface('bus', new APB({ DATA_WIDTH: 32, ADDR_WIDTH: 16 }))
     this.addBody(`
   assign bus.PCLK    = clk;
-  assign bus.PRESETn = ${gated ? 'rst_n & ~test_mode' : 'rst_n'};
+  assign bus.PRESETn = ${PRESETN[presetn]};
   assign bus.PADDR   = {15'd0, test_mode} + 16'h4;`)
     this.addSubmodule('u_apb', new ApbRegs(), { apb: 'bus' })
   }
 }
 {
-  const sv = squash(emittedFiles(new ApbTop(false)).get('ApbTop.sv') ?? '')
+  const sv = squash(emittedFiles(new ApbTop('wired')).get('ApbTop.sv') ?? '')
   check('Test 11: a blasted APB port\'s reset member binds the member of the parent\'s bundle, and logic on its PADDR passes RST-4',
     sv.includes('.apb_PCLK(bus.PCLK),.apb_PRESETn(bus.PRESETn),'), sv)
-  throws('Test 11: the bundle\'s PRESETn, which the blasted module takes as its reset, generated in logic fails RST-4', () => emittedFiles(new ApbTop(true)),
+  throws('Test 11: the bundle\'s PRESETn, which the blasted module takes as its reset, generated in logic fails RST-4', () => emittedFiles(new ApbTop('gated')),
     /^ApbTopGated: reset bus\.PRESETn is generated in logic: bus\.PRESETn is assigned rst_n & ~test_mode \(RST-4/)
+  const tied = new ApbTop('tied')
+  let tiedSV = ''
+  try {
+    tiedSV = squash(emittedFiles(tied).get('ApbTopTied.sv') ?? '')
+  } catch (e) {
+    tiedSV = (e as Error).message
+  }
+  check('Test 11: the bundle\'s PRESETn tied to 1\'b1 passes RST-4', tiedSV.includes("assign bus.PRESETn=1'b1;"), tiedSV)
 }
 
 // ---- Test 12: one setting per module name ----------------------------------------------------

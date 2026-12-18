@@ -196,7 +196,10 @@ export class ${interfaceName} extends Interface {
       width = 'params.DIW || 8' // Default to DIW if DIW is defined, otherwise 8
     }
 
-    tsCode += `      ${name.replace(/\./g, '_')}: { width: ${width} }${index < signalEntries.length - 1 ? ',' : ''}\n`
+    // The XML says that a port is a clock or a reset, but not its edge or its polarity: these are
+    // AMBA's, for ACLK and ARESETn, and adding-an-interface.md says to check them
+    const marks = `${signal.isClock === true ? ", isClock: 'posedge'" : ''}${signal.isReset === true ? ", isReset: 'lowasync'" : ''}`
+    tsCode += `      ${name.replace(/\./g, '_')}: { width: ${width}${marks} }${index < signalEntries.length - 1 ? ',' : ''}\n`
   })
 
   tsCode += `    }

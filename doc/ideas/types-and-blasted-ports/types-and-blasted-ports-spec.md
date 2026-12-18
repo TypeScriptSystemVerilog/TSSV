@@ -732,14 +732,17 @@ checked against; other lint and synthesis tools aren't required.
 | [examples/blasting/](examples/blasting/) | `RegFile` blasted, as its own top and inside `MemTop`; a simulation | pass, with warnings that the local instance's members are implicitly declared; the same 39 cells as `read_slang` | pass. In `read_slang`'s netlist, `RegFile`'s ports are `regs_ADDR[15:0]`, `regs_DATA_WR[31:0]`, `regs_DATA_RD[31:0]`, `regs_WE`, `regs_RE`, `regs_READY` and `regs_WSTRB[3:0]`, plus `clk` |
 | The prototype's `ParseTile` | A blasted module whose interface member has a struct type, reading one field through the local instance (`in.word.head.kind`) | **wrong netlist, with warnings only:** the field reads as an undriven 1-bit wire, so `kind_q` is a constant 0 | pass. The port is `input [11:0] in_word`, whole, though the module reads 2 of its bits |
 | TSSV's `PacketTop`, `PacketParse` and `InnerUse` (`test_typedSignals.ts`) | The `types` example, and nesting inside one package, as TSSV writes them | pass; for `PacketTop`, with warnings that the interface members, such as `bus.word`, are implicitly declared | pass |
+| TSSV's `TagSink` (`test_noInterfacePorts.ts`) | A blasted module whose text reads a field of its typed interface member, `in.word.tag`, as PKG-4 and MOD-9 tell a blasted module to name a member | **wrong netlist, with warnings only:** `tag_q` is a constant 0. `Wire ... is used but has no driver` shows it | pass |
 | TSSV's `NestTop` (`test_typedSignals.ts`) | Nesting across packages, as TSSV writes it | **fail:** "Unknown identifier `\Inner_d16::frame_t' used as type name" | pass |
 | TSSV's `FrameTop` (`test_typedSignals.ts`) | A bundle whose member has another interface's struct type, read field by field in `FrameSink` (`in.frame.valid`, `in.frame.word.head.dest.x`) | **fail:** "Failed to resolve identifier \in.frame.valid for width detection!": the field select through a typed interface member is an error here, where `ParseTile`'s was a silent wrong netlist | pass |
 
 So Yosys's own reader rejects three things: a type in one package that names another package's
 type, a string localparam and an array localparam. A field selected through a typed interface
 member, such as `in.word.head.kind`, is worse: the reader either stops with an error, as on
-`FrameTop`, or reads the field as an undriven wire and warns only, as on `ParseTile`. The slang
-front end handles all four. So:
+`FrameTop`, or reads the field as an undriven wire and warns only, as on `ParseTile` and TSSV's
+`TagSink`. The warning that shows it is `Wire ... is used but has no driver`. `Identifier ... is
+implicitly declared` alone is harmless: `PacketTop` gives it too, and its netlist is the same as
+`read_slang`'s. The slang front end handles all four. So:
 
 - **A design with typed signals or ports needs `read_slang`,** unless it keeps to what Yosys's
   own reader takes: types whose fields are plain or the package's own types, never another
@@ -747,8 +750,9 @@ front end handles all four. So:
   `PacketParse`, and a typed member read whole are fine.
 - **A design whose classes add string or array constants needs `read_slang`.** TSSV's default
   writes only numbers, bigints and booleans (§4.3), which both readers take.
-- **A blasted module needs nothing more.** Its plain ports are read by both, and the local
-  instance inside follows the rule above.
+- **A blasted module follows the same rule.** Both readers read its plain ports, but its text
+  reads its interface ports through the local instance, so a field of a typed member that its text
+  selects needs `read_slang`, as `TagSink` shows.
 
 One more limit of Yosys's own reader: an `always_comb` that writes a union's fields inside an
 interface's signal makes it infer a latch. The same writes to a plain variable are fine, so
