@@ -188,7 +188,7 @@ or `<R>: window ... doesn't fit in the <n>-bit bus address` for an address out o
 
 ###### Overrides
 
-[`Module`](Base.md#module).[`constructor`](Base.md#constructor-3)
+[`Module`](Base.md#module).[`constructor`](Base.md#constructor-4)
 
 #### Properties
 

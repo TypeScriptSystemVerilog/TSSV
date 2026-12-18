@@ -10,12 +10,14 @@
 // DATA_WIDTH = 32
 // type = rd_only
 // ------------------------------------------------------------------
+/* verilator lint_off TIMESCALEMOD */  // a package has no timescale; Verilator flags one compiled before a file that sets one (LINT-3)
 package memory_rd_only_32_32;
   /* verilator lint_off UNUSEDPARAM */  // the parameters, for text that may name only some (LINT-3)
-  localparam int unsigned ADDR_WIDTH = 32;
-  localparam int unsigned DATA_WIDTH = 32;
+  localparam longint ADDR_WIDTH = 32;
+  localparam longint DATA_WIDTH = 32;
   /* verilator lint_on UNUSEDPARAM */
 endpackage
+/* verilator lint_on TIMESCALEMOD */
 
 /* verilator lint_off DECLFILENAME */  // the file is named after the package; the SV interface shares it (LINT-3)
 interface memory_rd_only_32_32_intf;

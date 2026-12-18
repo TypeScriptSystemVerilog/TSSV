@@ -18,6 +18,7 @@
  *     (TSSV#223), in either mode (TSSV#225);
  *   - bad parameters are refused.
  */
+import { Bits } from 'tssv/lib/core/TSSV'
 import { type Module } from 'tssv/lib/core/TSSV'
 import { RecordInjector, type RecordInjector_Parameters } from 'tssv/lib/tb/RecordInjector'
 import { RecordChecker, type RecordChecker_Parameters } from 'tssv/lib/tb/RecordChecker'
@@ -63,7 +64,7 @@ void test('the payload model restarts at each non-zero seed and continues on 0',
 void test('the payload LFSR steps the payload\'s width rounded up to a power of 2, keeping its full period', () => {
   for (const [bits, advance] of [[1, 1n], [8, 8n], [24, 32n], [32, 32n], [33, 64n], [64, 64n]] as const) {
     const p = payloadLfsr({ fields: ['data'], seed: 1n }, bits)
-    assert.deepEqual(p, { width: 64n, polynomial: undefined, seed: 1n, advance, outWidth: BigInt(bits), loadable: true })
+    assert.deepEqual(p, { width: 64n, polynomial: undefined, seed: Bits.from(1n), advance, outWidth: BigInt(bits), loadable: true })
     assert.equal(maximalPeriod(64, advance), (1n << 64n) - 1n)
   }
   // So two payloads share no bits: the second 8-bit payload is the 8 bits shifted in after the first

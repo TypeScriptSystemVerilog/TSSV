@@ -139,7 +139,7 @@ void test('a name the interface doesn\'t have is refused', () => {
 void test('a typed signal is a field of its type\'s width, and packs', () => {
   const typed = new Interface('typed_stream', {})
   const flitT = new PackedStruct('flit_t', [{ name: 'dest', width: 4 }, { name: 'data', width: 12 }])
-  typed.types = { flit_t: flitT }
+  typed.addType(flitT)
   typed.signals = { flit: { type: flitT }, last: {} }
   assert.deepEqual(recordFields(typed), [{ name: 'flit', width: 16 }, { name: 'last', width: 1 }])
   const layout = recordLayout(recordFields(typed))

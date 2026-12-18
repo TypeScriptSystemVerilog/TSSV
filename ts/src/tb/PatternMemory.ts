@@ -83,6 +83,11 @@ const PLAIN_PATH = /^[^"\\\n]+$/
  * bits of it; with `fieldFlops`, each field has its own. The module waives them all (SV guide RST-5).
  */
 export class PatternMemory extends TSSV.Module {
+  /**
+   * Each field the user names becomes a port, so the memory writes none of its own parameters as
+   * a localparam that a field could share a name with (#297 item 18)
+   */
+  static localparams = { omit: ['depth', 'fieldFlops'] }
   declare params: PatternMemory_Parameters
   constructor (params: PatternMemory_Parameters) {
     super({ name: params.name, layout: params.layout, depth: params.depth, mode: params.mode, file: params.file, ...(params.fieldFlops === true ? { fieldFlops: true } : {}) })
