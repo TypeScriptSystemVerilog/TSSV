@@ -233,7 +233,7 @@ new Interface(
 | `name` | `string` | `undefined` | the base name of the SV interface type |
 | `params` | [`NamedParameters`](#namedparameters) | `{}` | the parameters, whose values are appended to `name` to name the type. A class that takes a name ([Interface.takesName](#takesname)) may set the whole name with `params.name` |
 | `role` | `string` \| `undefined` | `undefined` | the modport the module sees; omit it for a local bundle |
-| `signals` | \{ \} | `{}` | the bundle's signals |
+| `signals` | [`Signals`](#signals) | `{}` | the bundle's signals |
 
 ###### Returns
 
@@ -1435,7 +1435,8 @@ expression` if `q` is omitted and `d` is an `Expr`
 ###### Throws
 
 `<q> is unsupported signal type <type>` for a `q` that isn't `logic`, `reg`, `wire`,
-untyped or typed
+untyped or typed, or `<module>.<q>: a signal can't have type 'enum'; ...` for one given that
+type past the type check
 
 ###### Throws
 
@@ -1701,7 +1702,9 @@ signal that is the left hand side of the assignment
 
 ###### Throws
 
-`<out> signal must be either wire or logic in assign statement` for an `out` of another type
+`<out> signal must be either wire or logic in assign statement` for an `out` of another
+type, or `<module>.<out>: a signal can't have type 'enum'; ...` for one given that type past the
+type check
 
 ###### Example
 
@@ -2492,7 +2495,9 @@ port that is signed, has another width, or is an output that would drive an enum
 
 ###### Throws
 
-`illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take
+`illegal binding <port>(<signal>)` for a signal type the port's direction doesn't take,
+or `<module>.<signal>: a signal can't have type 'enum'; ...` for a signal given that type past
+the type check
 
 ###### Throws
 
@@ -3906,6 +3911,11 @@ write different SV, or for two objects whose parameters changed after elaboratio
 
 ###### Throws
 
+`<module or interface>.<signal>: a signal can't have type 'enum'; ...` for a port or
+signal given `type: 'enum'` past the type check
+
+###### Throws
+
 `<port>: Array IOs not supported` for a port with `isArray`, `<name> has role/modport
 inconsistency` or `<name> : inconsistent modports` for an interface port whose role names no
 modport, and an error naming the declaration for a bad attribute (an illegal name, a string
@@ -3969,7 +3979,7 @@ base constructor
 | ------ | ------ | ------ | ------ |
 | `params` | `P` | `...` | parameter value bundle. Without a `name`, the module name is `<ClassName>_` followed by one segment per other key, sorted by key (`doc/framework/concepts.md` §2). Only a class that takes a name ([Module.takesName](#takesname-1)) may set it. A class passes its caller's `name` on, as `name: params.name`, whether it takes one or not, so that a name given past the type reaches the check |
 | `IOs` | `IO` | `...` | IO port bundle |
-| `signals` | \{ \} | `{}` | signal bundle: internal signals declared up front |
+| `signals` | [`Signals`](#signals) | `{}` | signal bundle: internal signals declared up front |
 | `body` | `string` | `''` | SystemVerilog body text, emitted verbatim in the module body |
 
 ###### Returns
@@ -4017,7 +4027,7 @@ A class that takes a `name` extends [NamedParameters](#namedparameters) instead.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="name"></a> `name?` | `undefined` | not taken: the name is derived from the parameters. Passing one fails to compile, and the constructor throws if the type is bypassed. A class opts in to `name` with `static takesName = true` and parameters that extend [NamedParameters](#namedparameters) |
+| <a id="name"></a> `name?` | `undefined` | not taken: the name is derived from the parameters. Passing one fails to compile. If the type is bypassed, the constructor throws if the class passes the name on to `super()`, as TSSV's modules do. TSSV's own interface classes don't pass it on, so for them it has no effect. A class opts in to `name` with `static takesName = true` and parameters that extend [NamedParameters](#namedparameters) |
 
 ***
 

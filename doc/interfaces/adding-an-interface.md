@@ -265,7 +265,7 @@ callers should pass the name, the parameters type extends `NamedParameters` inst
 ### Rules for a correct interface
 
 The core doesn't check any of these, unlike the type and constant rules above. A mistake shows
-up as SystemVerilog that a linter or simulator rejects.
+up as SystemVerilog that a linter or simulator rejects, or, for rule 7, as an unclear `TypeError`.
 
 1. **Every parameter that changes a signal, a width, a type or a constant goes into the
    parameter set passed to `super()`.** That set is the SV type name, and the type name is what
@@ -290,6 +290,12 @@ up as SystemVerilog that a linter or simulator rejects.
 6. **Widths default to 1.** Set `isSigned` on a signal only if the bundle really carries a signed
    value. The emitted declarations are `logic`, unless a signal takes one of the package's types
    or another interface's (above).
+7. **Make a field of your own `private`, never `#private`.** With `createMissing`, `addSubmodule`
+   gives a parent a copy of a child's port
+   ([concepts.md §5](../framework/concepts.md#autobind-default-true)), and a copy doesn't get the
+   `#` fields. If `interfaceName()` reads one, the copy throws `TypeError: Cannot read private
+   member ... from an object whose class did not declare it`, which names neither the port nor
+   the class. TypeScript's `private` fields are copied.
 
 ### Checking a new interface
 

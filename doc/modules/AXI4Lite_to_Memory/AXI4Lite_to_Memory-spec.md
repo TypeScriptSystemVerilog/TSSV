@@ -19,9 +19,10 @@ Defined in `AXI4Lite_to_Memory_Parameters extends TSSVParameters`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | derived: `AXI4Lite_to_Memory_<ADDR_WIDTH>_<DATA_WIDTH>` | Module name |
 | `DATA_WIDTH` | `32 \| 64` | `32` | Data bus width in bits. AXI4-Lite allows only these two; any other value throws |
 | `ADDR_WIDTH` | `IntRange<16, 64>` | `32` | Address bus width in bits |
+
+The module takes no `name`: TSSV derives its module name from the parameters, `AXI4Lite_to_Memory_<ADDR_WIDTH>_<DATA_WIDTH>`, so bridges of different widths are different modules (PARAM-2) ([concepts.md §2](../../framework/concepts.md#opting-in-to-name)).
 
 ---
 
