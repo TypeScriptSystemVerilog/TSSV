@@ -97,24 +97,24 @@ export class ACE_Lite_WO extends Interface {
    * or just a bundle of interconnect wires
    */
   constructor (params: ACE_Lite_WO_Parameters = {}, role: ACE_Lite_WO_Role = undefined) {
+    // Each default is given once, here. The name, the signals and the modports all use these values
+    const DATA_WIDTH = params.DATA_WIDTH || 32
+    const ADDR_WIDTH = params.ADDR_WIDTH || 32
+    const ID_WIDTH = params.ID_WIDTH || 4
+    const USER_WIDTH = params.USER_WIDTH || 0
+    const QOS = params.QOS || 'withQOS'
+    const REGION = params.REGION || 'noREGION'
     super(
       'ACE_Lite_WO',
-      {
-        DATA_WIDTH: params.DATA_WIDTH || 32,
-        ADDR_WIDTH: params.ADDR_WIDTH || 32,
-        ID_WIDTH: params.ID_WIDTH || 4,
-        USER_WIDTH: params.USER_WIDTH || 0,
-        QOS: params.QOS || 'withQOS',
-        REGION: params.REGION || 'noREGION'
-      },
+      { DATA_WIDTH, ADDR_WIDTH, ID_WIDTH, USER_WIDTH, QOS, REGION },
       role
     )
     this.signals = {
       ACLK: { width: 1, isClock: 'posedge' },
       ACLKEN: { width: 1 },
       ARESETn: { width: 1, isReset: 'lowasync' },
-      AWID: { width: params.ID_WIDTH || 4 },
-      AWADDR: { width: params.ADDR_WIDTH || 32 },
+      AWID: { width: ID_WIDTH },
+      AWADDR: { width: ADDR_WIDTH },
       AWDOMAIN: { width: 2 },
       AWSNOOP: { width: 3 },
       AWBAR: { width: 2 },
@@ -126,17 +126,17 @@ export class ACE_Lite_WO extends Interface {
       AWPROT: { width: 3 },
       AWVALID: { width: 1 },
       AWREADY: { width: 1 },
-      WDATA: { width: params.DATA_WIDTH || 32 },
-      WSTRB: { width: (params.DATA_WIDTH) ? params.DATA_WIDTH >> 3 : 4 },
+      WDATA: { width: DATA_WIDTH },
+      WSTRB: { width: DATA_WIDTH >> 3 },
       WLAST: { width: 1 },
       WVALID: { width: 1 },
       WREADY: { width: 1 },
-      BID: { width: params.ID_WIDTH || 4 },
+      BID: { width: ID_WIDTH },
       BRESP: { width: 2 },
       BVALID: { width: 1 },
       BREADY: { width: 1 },
-      ARID: { width: params.ID_WIDTH || 4 },
-      ARADDR: { width: params.ADDR_WIDTH || 32 },
+      ARID: { width: ID_WIDTH },
+      ARADDR: { width: ADDR_WIDTH },
       ARDOMAIN: { width: 2 },
       ARSNOOP: { width: 4 },
       ARBAR: { width: 2 },
@@ -148,25 +148,25 @@ export class ACE_Lite_WO extends Interface {
       ARPROT: { width: 3 },
       ARVALID: { width: 1 },
       ARREADY: { width: 1 },
-      RID: { width: params.ID_WIDTH || 4 },
-      RDATA: { width: params.DATA_WIDTH || 32 },
+      RID: { width: ID_WIDTH },
+      RDATA: { width: DATA_WIDTH },
       RRESP: { width: 2 },
       RLAST: { width: 1 },
       RVALID: { width: 1 },
       RREADY: { width: 1 }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
-      this.signals.AWUSER = { width: params.USER_WIDTH }
-      this.signals.WUSER = { width: params.USER_WIDTH }
-      this.signals.BUSER = { width: params.USER_WIDTH }
-      this.signals.ARUSER = { width: params.USER_WIDTH }
-      this.signals.RUSER = { width: params.USER_WIDTH }
+    if (USER_WIDTH > 0) {
+      this.signals.AWUSER = { width: USER_WIDTH }
+      this.signals.WUSER = { width: USER_WIDTH }
+      this.signals.BUSER = { width: USER_WIDTH }
+      this.signals.ARUSER = { width: USER_WIDTH }
+      this.signals.RUSER = { width: USER_WIDTH }
     }
-    if (params.QOS === 'withQOS') {
+    if (QOS === 'withQOS') {
       this.signals.ARQOS = { width: 4 }
       this.signals.AWQOS = { width: 4 }
     }
-    if (params.REGION === 'withREGION') {
+    if (REGION === 'withREGION') {
       this.signals.ARREGION = { width: 4 }
       this.signals.AWREGION = { width: 4 }
     }
@@ -177,7 +177,6 @@ export class ACE_Lite_WO extends Interface {
         ARESETn: 'input',
         AWID: 'output',
         AWADDR: 'output',
-        AWREGION: 'output',
         AWDOMAIN: 'output',
         AWSNOOP: 'output',
         AWBAR: 'output',
@@ -187,7 +186,6 @@ export class ACE_Lite_WO extends Interface {
         AWLOCK: 'output',
         AWCACHE: 'output',
         AWPROT: 'output',
-        AWQOS: 'output',
         AWVALID: 'output',
         AWREADY: 'input',
         WDATA: 'output',
@@ -201,7 +199,6 @@ export class ACE_Lite_WO extends Interface {
         BREADY: 'output',
         ARID: 'output',
         ARADDR: 'output',
-        ARREGION: 'output',
         ARDOMAIN: 'output',
         ARSNOOP: 'output',
         ARBAR: 'output',
@@ -211,7 +208,6 @@ export class ACE_Lite_WO extends Interface {
         ARLOCK: 'output',
         ARCACHE: 'output',
         ARPROT: 'output',
-        ARQOS: 'output',
         ARVALID: 'output',
         ARREADY: 'input',
         RID: 'input',
@@ -219,15 +215,10 @@ export class ACE_Lite_WO extends Interface {
         RRESP: 'input',
         RLAST: 'input',
         RVALID: 'input',
-        RREADY: 'output',
-        AWUSER: 'output',
-        WUSER: 'output',
-        BUSER: 'input',
-        ARUSER: 'output',
-        RUSER: 'input'
+        RREADY: 'output'
       }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
+    if (USER_WIDTH > 0) {
       this.modports.outward = {
         ...this.modports.outward,
         AWUSER: 'output',
@@ -238,7 +229,7 @@ export class ACE_Lite_WO extends Interface {
       }
     }
     // Add modports for QOS signals if QOS is true
-    if (params.QOS === 'withQOS') {
+    if (QOS === 'withQOS') {
       this.modports.outward = {
         ...this.modports.outward,
         ARQOS: 'output',
@@ -246,7 +237,7 @@ export class ACE_Lite_WO extends Interface {
       }
     }
 
-    if (params.REGION === 'withREGION') {
+    if (REGION === 'withREGION') {
       this.modports.outward = {
         ...this.modports.outward,
         AWREGION: 'output',

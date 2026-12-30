@@ -60,14 +60,14 @@ export class AXI4Stream extends Interface {
    * or just a bundle of interconnect wires
    */
   constructor (params: AXI4Stream_Parameters = {}, role: AXI4Stream_Role = undefined) {
+    // Each default is given once, here. The name, the signals and the modports all use these values
+    const DATA_WIDTH = params.DATA_WIDTH || 32
+    const ID_WIDTH = params.ID_WIDTH || 4
+    const USER_WIDTH = params.USER_WIDTH || 0
+    const TDEST_WIDTH = params.TDEST_WIDTH || 4
     super(
       'AXI4Stream',
-      {
-        DATA_WIDTH: params.DATA_WIDTH || 32,
-        ID_WIDTH: params.ID_WIDTH || 4,
-        USER_WIDTH: params.USER_WIDTH || 0,
-        TDEST_WIDTH: params.TDEST_WIDTH || 4
-      },
+      { DATA_WIDTH, ID_WIDTH, USER_WIDTH, TDEST_WIDTH },
       role
     )
     this.signals = {
@@ -76,16 +76,16 @@ export class AXI4Stream extends Interface {
       ARESETn: { width: 1, isReset: 'lowasync' },
       TVALID: { width: 1 },
       TREADY: { width: 1 },
-      TDATA: { width: params.DATA_WIDTH || 32 },
-      TSTRB: { width: (params.DATA_WIDTH) ? params.DATA_WIDTH >> 3 : 4 },
-      TKEEP: { width: (params.DATA_WIDTH) ? params.DATA_WIDTH >> 3 : 4 },
+      TDATA: { width: DATA_WIDTH },
+      TSTRB: { width: DATA_WIDTH >> 3 },
+      TKEEP: { width: DATA_WIDTH >> 3 },
       TLAST: { width: 1 },
-      TID: { width: params.ID_WIDTH || 8 },
-      TDEST: { width: params.TDEST_WIDTH || 4 },
+      TID: { width: ID_WIDTH },
+      TDEST: { width: TDEST_WIDTH },
       TWAKEUP: { width: 1 }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
-      this.signals.TUSER = { width: params.USER_WIDTH }
+    if (USER_WIDTH > 0) {
+      this.signals.TUSER = { width: USER_WIDTH }
     }
     this.modports = {
       outward: {
@@ -117,12 +117,14 @@ export class AXI4Stream extends Interface {
         TWAKEUP: 'input'
       }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
+    if (USER_WIDTH > 0) {
       this.modports.outward = {
-        TUSER: 'input'
+        ...this.modports.outward,
+        TUSER: 'output'
       }
       this.modports.inward = {
-        TUSER: 'output'
+        ...this.modports.inward,
+        TUSER: 'input'
       }
     }
   }

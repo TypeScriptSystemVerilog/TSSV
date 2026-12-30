@@ -90,24 +90,24 @@ export class AXI extends Interface {
    * or just a bundle of interconnect wires
    */
   constructor (params: AXI_Parameters = {}, role: AXI_Role = undefined) {
+    // Each default is given once, here. The name, the signals and the modports all use these values
+    const ID_WIDTH = params.ID_WIDTH || 4
+    const ADDR_WIDTH = params.ADDR_WIDTH || 32
+    const DATA_WIDTH = params.DATA_WIDTH || 32
+    const USER_WIDTH = params.USER_WIDTH || 0
+    const QOS = params.QOS || 'withQOS'
+    const REGION = params.REGION || 'noREGION'
     super(
       'AXI',
-      {
-        ID_WIDTH: params.ID_WIDTH || 4,
-        ADDR_WIDTH: params.ADDR_WIDTH || 32,
-        DATA_WIDTH: params.DATA_WIDTH || 32,
-        USER_WIDTH: params.USER_WIDTH || 0,
-        QOS: params.QOS || 'withQOS',
-        REGION: params.REGION || 'noREGION'
-      },
+      { ID_WIDTH, ADDR_WIDTH, DATA_WIDTH, USER_WIDTH, QOS, REGION },
       role
     )
     this.signals = {
       ACLK: { width: 1, isClock: 'posedge' },
       ACLKEN: { width: 1 },
       ARESETn: { width: 1, isReset: 'lowasync' },
-      AWID: { width: params.ID_WIDTH || 4 },
-      AWADDR: { width: params.ADDR_WIDTH || 32 },
+      AWID: { width: ID_WIDTH },
+      AWADDR: { width: ADDR_WIDTH },
       AWLEN: { width: 4 },
       AWSIZE: { width: 3 },
       AWBURST: { width: 2 },
@@ -116,18 +116,18 @@ export class AXI extends Interface {
       AWPROT: { width: 3 },
       AWVALID: { width: 1 },
       AWREADY: { width: 1 },
-      WID: { width: params.ID_WIDTH || 4 },
-      WDATA: { width: params.DATA_WIDTH || 32 },
-      WSTRB: { width: (params.DATA_WIDTH) ? params.DATA_WIDTH >> 3 : 4 },
+      WID: { width: ID_WIDTH },
+      WDATA: { width: DATA_WIDTH },
+      WSTRB: { width: DATA_WIDTH >> 3 },
       WLAST: { width: 1 },
       WVALID: { width: 1 },
       WREADY: { width: 1 },
-      BID: { width: params.ID_WIDTH || 4 },
+      BID: { width: ID_WIDTH },
       BRESP: { width: 2 },
       BVALID: { width: 1 },
       BREADY: { width: 1 },
-      ARID: { width: params.ID_WIDTH || 4 },
-      ARADDR: { width: params.ADDR_WIDTH || 32 },
+      ARID: { width: ID_WIDTH },
+      ARADDR: { width: ADDR_WIDTH },
       ARLEN: { width: 4 },
       ARSIZE: { width: 3 },
       ARBURST: { width: 2 },
@@ -136,26 +136,26 @@ export class AXI extends Interface {
       ARPROT: { width: 3 },
       ARVALID: { width: 1 },
       ARREADY: { width: 1 },
-      RID: { width: params.ID_WIDTH || 4 },
-      RDATA: { width: params.DATA_WIDTH || 32 },
+      RID: { width: ID_WIDTH },
+      RDATA: { width: DATA_WIDTH },
       RRESP: { width: 2 },
       RLAST: { width: 1 },
       RVALID: { width: 1 },
       RREADY: { width: 1 }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
-      this.signals.AWUSER = { width: params.USER_WIDTH }
-      this.signals.WUSER = { width: params.USER_WIDTH }
-      this.signals.BUSER = { width: params.USER_WIDTH }
-      this.signals.ARUSER = { width: params.USER_WIDTH }
-      this.signals.RUSER = { width: params.USER_WIDTH }
+    if (USER_WIDTH > 0) {
+      this.signals.AWUSER = { width: USER_WIDTH }
+      this.signals.WUSER = { width: USER_WIDTH }
+      this.signals.BUSER = { width: USER_WIDTH }
+      this.signals.ARUSER = { width: USER_WIDTH }
+      this.signals.RUSER = { width: USER_WIDTH }
     }
     // Add ARQOS and AWQOS if QOS is true
-    if (params.QOS === 'withQOS') {
+    if (QOS === 'withQOS') {
       this.signals.ARQOS = { width: 4 }
       this.signals.AWQOS = { width: 4 }
     }
-    if (params.REGION === 'withREGION') {
+    if (REGION === 'withREGION') {
       this.signals.ARREGION = { width: 4 }
       this.signals.AWREGION = { width: 4 }
     }
@@ -202,7 +202,7 @@ export class AXI extends Interface {
         RREADY: 'output'
       }
     }
-    if ((params.USER_WIDTH || 0) > 0) {
+    if (USER_WIDTH > 0) {
       this.modports.outward = {
         ...this.modports.outward,
         AWUSER: 'output',
@@ -214,14 +214,14 @@ export class AXI extends Interface {
     }
     // Add modports for QOS signals if QOS is true
     // Add modports for QOS signals if QOS is true
-    if (params.QOS === 'withQOS') {
+    if (QOS === 'withQOS') {
       this.modports.outward = {
         ...this.modports.outward,
         ARQOS: 'output',
         AWQOS: 'output'
       }
     }
-    if (params.REGION === 'withREGION') {
+    if (REGION === 'withREGION') {
       this.modports.outward = {
         ...this.modports.outward,
         AWREGION: 'output',
